@@ -229,7 +229,15 @@ class MobileTests(unittest.TestCase):
             headers = dict(reply.headers)
             if "Set-Cookie" in headers:
                 headers["Set-Cookie"] = reply.headers.getlist("Set-Cookie")[-1]
-            route.fulfill(status=reply.status_code, headers=headers, body=reply.data)
+            if reply.status_code == 303:
+                # Playwright does not reliably route a redirect's next hop
+                # offline. Validate it, then navigate explicitly in Chromium.
+                self.assertEqual(req.url, self.origin + "/mobile/login")
+                self.assertEqual(headers.pop("Location"), "/")
+                headers.pop("Content-Length", None)
+                route.fulfill(status=200, headers=headers, body="<p>Signed in</p>")
+            else:
+                route.fulfill(status=reply.status_code, headers=headers, body=reply.data)
 
         with patch.object(os, "environ", self.original), sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"), headless=True,
@@ -243,7 +251,12 @@ class MobileTests(unittest.TestCase):
                 page.on("pageerror", lambda e: failures.append(str(e)))
                 page.goto(self.origin + "/")
                 page.fill("input[name=password]", PASSWORD)
-                page.click("button[type=submit]")
+                with page.expect_response(self.origin + "/mobile/login") as login:
+                    page.click("button[type=submit]")
+                self.assertEqual(login.value.status, 200, failures)
+                expect(page.locator("p")).to_have_text("Signed in")
+                self.assertIn(COOKIE, [c["name"] for c in context.cookies(self.origin)])
+                page.goto(self.origin + "/")
                 expect(page.locator("#edge-discover")).to_be_visible()
                 page.click("#edge-discover")
                 page.click("#edge-connect")
