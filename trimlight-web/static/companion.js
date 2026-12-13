@@ -1,0 +1,234 @@
+// Separate command channel. Simulator clicks never use these routes.
+(() => {
+  'use strict';
+  const el = id => document.getElementById('edge-' + id);
+  if (!isSimulation || !csrf || location.origin !== 'http://127.0.0.1:5003') throw Error('Invalid Companion origin');
+  const show = (text, error=false) => {
+    el('result').textContent = text;
+    el('result').dataset.error = error ? 'yes' : 'no';
+  };
+  let session, state, library, devices, zones, busy=false, linked=false, dirty=false;
+  const modes = ['Off','Manual','Native timer'];
+  async function request(action, body={}) {
+    const reply = await fetch('/edge/api/' + action, {
+      method:'POST', mode:'same-origin', redirect:'error', cache:'no-store',
+      headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+      body:JSON.stringify(action === 'info' ? {} : {session,...body})
+    });
+    const data = await reply.json().catch(() => ({}));
+    if (!reply.ok) throw Error(data.error || 'Access refused or unavailable. Reload Companion.');
+    return data;
+  }
+  function controls(ok) {
+    el('controls').disabled = el('schedule').disabled = !ok;
+  }
+  function mode(live) {
+    linked = live;
+    document.getElementById('edge').dataset.live = live ? 'yes':'no';
+    el('title').textContent = live ? 'Live controller' : 'Offline simulator';
+    el('discover').hidden = live;
+    for (const id of ['connected','stop','refresh']) el(id).hidden = !live;
+    el('picker').hidden = true;
+    controls(false);
+    if (!live) {
+      state = null;
+      el('status').textContent = 'No controller selected. Discovery reads your account without changing lights.';
+    }
+  }
+  function fail(error) {
+    controls(false);
+    el('status').textContent = 'Controls locked. Review current state before sending.';
+    show(error.message, true);
+  }
+  async function run(fn) {
+    if (busy) return;
+    busy = true;
+    const buttons = [...document.querySelectorAll('#edge button:not(:disabled)')];
+    buttons.forEach(button => button.disabled=true);
+    el('status').setAttribute('aria-busy','true');
+    try { await fn(); }
+    catch (error) { fail(error); }
+    finally {
+      busy = false;
+      buttons.forEach(button => button.disabled=false);
+      el('status').removeAttribute('aria-busy');
+      if (state) updateButtons();
+    }
+  }
+  const on = (id,fn) => el(id).onclick = () => run(fn);
+  function updateButtons() {
+    el('restore').disabled = !state.canRestore;
+    el('forget').disabled = !state.backup;
+    el('view').disabled = !state.native.length;
+    el('send').disabled = !el('preset').value;
+    el('arm').disabled = dirty || state.plan.owner !== 'dashboard' || state.backup;
+    el('pause').disabled = !state.armed;
+  }
+  function presets(select, value) {
+    const items = Object.entries(library.identities).map(([name,id]) => new Option(name,id));
+    select.replaceChildren(...items);
+    if (value) {
+      if (!items.some(o => o.value === value)) select.add(new Option('Missing preset — replace or remove',value));
+      select.value = value;
+    }
+  }
+  function field(row,text,type,value) {
+    const label = document.createElement('label');
+    const input = document.createElement(type === 'select' ? 'select':'input');
+    if (type !== 'select') input.type = type;
+    if (type === 'checkbox') input.checked = value;
+    else if (value !== undefined) input.value = value;
+    label.append(input, text);
+    row.append(label);
+    return input;
+  }
+  function row(parent) {
+    const node = document.createElement('div');
+    node.className = 'row';
+    el(parent).append(node);
+    return node;
+  }
+  function edited() { dirty=true; updateButtons(); }
+  function addRule(rule={days:[0,1,2,3,4,5,6],enabled:false,start:'18:00',end:'22:00'}) {
+    const node = row('rules');
+    const enabled = field(node,'Enabled','checkbox',rule.enabled);
+    const select = field(node,'Preset','select');
+    presets(select,rule.identity);
+    const start=field(node,'Start','time',rule.start), end=field(node,'End','time',rule.end);
+    const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((d,i) =>
+      field(node,d,'checkbox',rule.days.includes(i)));
+    const remove = document.createElement('button');
+    remove.textContent='Remove';
+    remove.onclick=()=>{ node.remove(); edited(); };
+    node.append(remove);
+    node.readRule=()=>({enabled:enabled.checked,identity:select.value,start:start.value,end:end.value,
+      days:days.flatMap((d,i)=>d.checked?[i]:[])});
+  }
+  function buildZones() {
+    el('zones').replaceChildren();
+    zones = [...library.document.zones].sort((a,b)=>a.Zone-b.Zone).map(zone => {
+      const node = row('zones');
+      const check = field(node,zone.Name+' · '+zone.Start+'–'+zone.End,'checkbox',false);
+      const color = field(node,'','color','#007aff');
+      const level = field(node,'','number',255);
+      level.min=0; level.max=255;
+      color.setAttribute('aria-label',zone.Name+' color');
+      level.setAttribute('aria-label',zone.Name+' brightness');
+      return {check,color,level,zone:Number(zone.Zone)};
+    });
+  }
+  function render(actual) {
+    state=actual;
+    const effect = state.effect;
+    el('status').textContent = state.name+' · '+state.firmware+' · '+(state.matched?'Identity and layout approved':'Layout mismatch — writes blocked');
+    el('actual').textContent = 'Last read: '+modes[state.mode]+(effect?
+      ' · '+(effect.category?'Custom':'Built-in')+' '+effect.mode+' · brightness '+effect.brightness:'');
+    el('note').textContent = state.note+' Native daily rules enabled: '+(state.daily ?? 'unknown')+
+      (state.backup?' · Original playback captured':'');
+    controls(state.matched && !state.armed);
+    updateButtons();
+  }
+  async function review(actual) {
+    controls(false);
+    const result = actual || await request('status');
+    const response = await dashboardRequest('library');
+    library = await response.json();
+    if (library.recovery || result.revision !== library.revision) throw Error('Library changed. Reload to review.');
+    presets(el('preset'));
+    el('native').replaceChildren(...result.native.map(e=>new Option(e.name,e.id)));
+    const animations = await (await dashboardRequest('animations')).json();
+    el('animation').replaceChildren(...animations.builtin.map(e=>new Option(e.name,e.mode)));
+    buildZones();
+    el('owner').value=result.plan.owner;
+    el('tz').value=result.plan.zone;
+    el('rules').replaceChildren();
+    result.plan.rules.forEach(addRule);
+    dirty=false;
+    render(result);
+  }
+  function selection() {
+    const device=devices.devices.find(d=>d.key===el('device').value);
+    el('connect').disabled=!device?.online || !device.approved;
+    el('pin').textContent=device?'Compare with your locally approved controller and layout. Pin: '+device.key+':'+devices.layout:'No controllers found.';
+  }
+  el('device').onchange=selection;
+  on('discover',async()=>{
+    el('picker').hidden=true;
+    devices=await request('discover');
+    el('device').replaceChildren(...devices.devices.map(d=>new Option(
+      d.name+' · '+d.firmware+' · '+(d.online?'Online':'Offline')+' · '+d.key.slice(0,12),d.key)));
+    el('picker').hidden=false;
+    selection();
+    show('Select a controller. Unapproved devices require a local pin and restart.');
+  });
+  on('connect',async()=>{
+    const actual=await request('connect',{key:el('device').value});
+    session=actual.session;
+    mode(true);
+    show('Connected. No lighting changes sent.');
+    await review(actual);
+  });
+  on('stop',async()=>{
+    if (!confirm('Disconnect and pause automation? Current lights will stay as they are. The restoration snapshot will be discarded.')) return;
+    session=(await request('disconnect')).session;
+    mode(false);show('Disconnected.');
+  });
+  on('refresh',async()=>{
+    if (dirty && !confirm('Discard unsaved schedule changes and reload?')) return;
+    await review();show('Current controller state reviewed.');
+  });
+  on('pause',async()=>{ show((await request('pause')).message); await review(); });
+  async function send(action,body,description) {
+    if (!confirm(state.name+' · '+state.key.slice(0,12)+'\n'+description)) return;
+    const response=await request(action,{...body,confirm:true,state:state.state,
+      planRevision:state.planRevision,revision:state.revision});
+    show(response.message);
+    if (action==='save') await review();
+    else render(await request('status'));
+  }
+  for (const [id,value] of [['on',1],['off',0],['timer',2]]) {
+    on(id,()=>send('mode',{mode:value},'Switch physical lights to '+modes[value]+'?'));
+  }
+  on('restore',()=>send('restore',{},'Restore captured physical playback?'));
+  on('forget',()=>send('forget',{},'Discard the original playback snapshot without changing lights?'));
+  on('send',()=>send('preset',{identity:el('preset').value},'Send '+el('preset').selectedOptions[0].text+' to physical lights?'));
+  on('view',()=>send('native',{id:Number(el('native').value)},'Activate native effect '+el('native').selectedOptions[0].text+'?'));
+  on('dim',()=>send('brightness',{brightness:el('brightness').valueAsNumber},'Change physical brightness?'));
+  on('animate',()=>send('builtin',{mode:Number(el('animation').value),speed:el('speed').valueAsNumber,
+    brightness:el('brightness').valueAsNumber,pixelLen:el('length').valueAsNumber,reverse:el('reverse').checked},
+    'Send built-in animation to physical lights?'));
+  for (const id of ['all','none','fill']) on(id,()=>{
+    for (const z of zones) {
+      if (id==='fill') { if (z.check.checked) z.color.value=el('color').value; }
+      else z.check.checked=id==='all';
+    }
+  });
+  for (const id of ['apply','dark']) on(id,()=>{
+    const changes=zones.filter(z=>z.check.checked).map(z=>({zone:z.zone,color:z.color.value,
+      brightness:id==='dark'?0:z.level.valueAsNumber}));
+    return send('zones',{changes},'Change '+changes.length+' physical zones?');
+  });
+  el('schedule').oninput=edited;
+  on('add',()=>{addRule();edited();});
+  on('save',()=>send('save',{plan:{owner:el('owner').value,zone:el('tz').value,
+    rules:[...el('rules').children].map(node=>node.readRule())}},'Replace this controller’s local schedule?'));
+  on('arm',()=>send('arm',{},'Authorize physical writes for saved weekly windows, including any active now? Lights turn off at the end. Closing this tab will not pause automation.'));
+  run(async()=>{
+    const info=await request('info');
+    session=info.session;
+    mode(Boolean(info.key));
+    if (info.recovery) {
+      el('discover').hidden=true;
+      show('Recover the local library in Preset Studio first.',true);
+    } else if (linked) await review();
+  });
+  setInterval(()=>{
+    if (!linked || busy || !state) return;
+    run(async()=>{
+      const fresh=await request('status');
+      if (fresh.revision!==state.revision || fresh.planRevision!==state.planRevision ||
+          (!state.armed && fresh.state!==state.state)) throw Error('State changed. Review current state.');
+      render(fresh);
+    });
+  },30000);
+})();

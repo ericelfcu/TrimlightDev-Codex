@@ -1,0 +1,68 @@
+<link rel="stylesheet" href="/offline/assets/companion.css">
+<section id="edge" aria-labelledby="edge-title">
+  <header><div><small>TRIMLIGHT COMPANION</small><h2 id="edge-title">Offline simulator</h2></div>
+    <div class="row">
+      <button id="edge-discover">Discover controllers</button>
+      <button id="edge-refresh" hidden>Review current state</button>
+      <button id="edge-stop" hidden>Disconnect to simulator</button>
+    </div>
+  </header>
+  <output id="edge-status" role="status">Checking local session…</output>
+  <div id="edge-picker" hidden>
+    <label>Discovered controllers<select id="edge-device"></select></label>
+    <p id="edge-pin"></p>
+    <button id="edge-connect" disabled>Connect read-only</button>
+  </div>
+  <div id="edge-connected" hidden>
+    <div class="row"><strong id="edge-actual"></strong><button id="edge-pause">Pause automation</button></div>
+    <p id="edge-note"></p>
+    <p>Live actions below affect physical lights. Controls below this panel always simulate. Check the official app before taking control.</p>
+    <fieldset id="edge-controls" disabled>
+      <legend>Live controls</legend>
+      <div class="row">
+        <button id="edge-on">Manual on</button><button id="edge-off">Off</button>
+        <button id="edge-timer">Native timer</button>
+        <button id="edge-restore">Restore previous state</button>
+        <button id="edge-forget">Discard snapshot</button>
+      </div>
+      <div class="row">
+        <label>Desired brightness (0–255)<input id="edge-brightness" type="number" min="0" max="255" value="128"></label>
+        <button id="edge-dim">Apply brightness</button>
+      </div>
+      <div class="row">
+        <label>Dashboard preset<select id="edge-preset"></select></label>
+        <button id="edge-send" class="primary">Activate on lights</button>
+      </div>
+      <p><a href="#library">Edit or preview in Preset Studio</a>. Save there, review current state here, then activate. Effects are sent temporarily and stay saved locally.</p>
+      <details><summary>Controller effects &amp; animations</summary>
+        <div class="row"><label>Native saved effect<select id="edge-native"></select></label>
+          <button id="edge-view">Activate saved effect</button></div>
+        <div class="row"><label>Built-in animation<select id="edge-animation"></select></label>
+          <label>Speed<input id="edge-speed" type="number" min="0" max="255" value="127"></label>
+          <label>Pixel length<input id="edge-length" type="number" min="1" max="90" value="10"></label>
+          <label><input id="edge-reverse" type="checkbox"> Reverse</label>
+          <button id="edge-animate">Apply with desired brightness</button></div>
+      </details>
+      <details><summary>Physical zones</summary>
+        <p>Choose one or more zones. Set colors individually or fill the selection. Partial changes require static Manual lighting or Off.</p>
+        <div class="row"><button id="edge-all">Select all</button><button id="edge-none">Clear selection</button>
+          <input id="edge-color" type="color" value="#007aff" aria-label="Fill color"><button id="edge-fill">Fill selected</button></div>
+        <div id="edge-zones"></div>
+        <div class="row"><button id="edge-apply">Apply selected zones</button><button id="edge-dark">Turn selection off</button></div>
+      </details>
+    </fieldset>
+    <details><summary>Weekly schedules</summary>
+      <p>Days mark the start of a window. Earlier end times continue overnight. Overlaps are rejected. At the end, lights turn off. No native schedules are changed.</p>
+      <fieldset id="edge-schedule" disabled>
+        <div class="row"><label>Owner<select id="edge-owner"><option value="native">Native / dashboard paused</option><option value="dashboard">Dashboard</option></select></label>
+          <label>IANA time zone<input id="edge-tz" value="America/Chicago"></label></div>
+        <div id="edge-rules"></div>
+        <div class="row"><button id="edge-add">Add window</button><button id="edge-save">Save local plan</button>
+          <button id="edge-arm" class="primary">Arm saved plan</button></div>
+      </fieldset>
+      <p>Keep Companion running. Closing this tab does not stop armed schedules. Restart pauses automation until you review and arm again.</p>
+    </details>
+  </div>
+  <output id="edge-result" role="alert"></output>
+</section>
+<script defer src="/offline/assets/companion.js"></script>

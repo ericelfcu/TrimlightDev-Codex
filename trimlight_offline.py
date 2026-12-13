@@ -264,7 +264,7 @@ def reject_number(value):
     raise ValueError("Only integer numbers are supported")
 
 
-def parse_command(path):
+def request_object():
     if request.mimetype != "application/json":
         abort(415)
     try:
@@ -272,6 +272,11 @@ def parse_command(path):
                                   parse_float=reject_number, parse_constant=reject_number))
     except RecursionError as error:
         raise ValueError("Excessive nesting") from error
+    return data
+
+
+def parse_command(path):
+    data = request_object()
     if path == "reset":
         if data:
             exact_fields(data, ("discardBackup",))
@@ -324,10 +329,18 @@ def parse_command(path):
 def create_dashboard(*, store=None):
     if not offline():
         raise OfflineError("Offline flag required")
-    token = os.environ.get("TRIMLIGHT_SIMULATOR_TOKEN", "")
+    return _dashboard(store, None)
+
+
+def _dashboard(store, companion):
+    # The dedicated simulator never imports a live adapter or registers live routes.
+    user = "companion" if companion else "simulator"
+    host = "127.0.0.1:5003" if companion else HOST
+    variable = f"TRIMLIGHT_{user.upper()}_TOKEN"
+    token = os.environ.get(variable, "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
-        raise OfflineError("A separate random TRIMLIGHT_SIMULATOR_TOKEN is required")
-    authorization = b"Basic " + b64encode(("simulator:" + token).encode("ascii"))
+        raise OfflineError(f"A separate random {variable} is required")
+    authorization = b"Basic " + b64encode((user + ":" + token).encode("ascii"))
     csrf = secrets.token_urlsafe(32)
     app = Flask(__name__, static_folder=None)
     app.config.update(MAX_CONTENT_LENGTH=65536, TRUSTED_HOSTS=["127.0.0.1"])
@@ -359,24 +372,33 @@ def create_dashboard(*, store=None):
                 or any(r["category"] != category or not isinstance(r["name"], str) for r in rows)):
             raise OfflineError("Invalid simulator catalog")
     assets = {name: resource("static/" + name) for name in ASSETS}
+    panel = resource("simulator.html")
+    if companion:
+        panel = resource("companion.html") + panel
+        for name in ("companion.css", "companion.js"):
+            assets[name] = resource("static/" + name)
+        companion.register(app, store, lock, lambda: None if recovery else adapter)
     with app.app_context():
         page = render_template_string(resource("dashboard.html"), simulation=True,
-                                      panel=resource("simulator.html"), csrf=csrf,
+                                      panel=panel, csrf=csrf,
                                       api_base="/offline/api/", asset_base="/offline/assets/")
 
     @app.before_request
     def check_mode():
-        if not offline():
+        if companion:
+            if not companion.available():
+                return jsonify(error="Companion disabled. Restart required."), 503
+        elif not offline():
             return jsonify(error="Simulator disabled. Restart in offline mode."), 503
         if (request.remote_addr != "127.0.0.1" or request.scheme != "http"
-                or request.environ.get("HTTP_HOST") != HOST):
+                or request.environ.get("HTTP_HOST") != host):
             abort(403)
         supplied = request.headers.get("Authorization", "").encode("utf-8")
         if not secrets.compare_digest(supplied, authorization):
             return Response("Simulator authorization required", 401,
                             {"WWW-Authenticate": 'Basic realm="Trimlight simulator"'})
         if request.method == "POST":
-            if request.headers.get("Origin") != ORIGIN:
+            if request.headers.get("Origin") != "http://" + host:
                 abort(403)
             supplied = request.headers.get("X-CSRF-Token", "").encode("utf-8")
             if not secrets.compare_digest(supplied, csrf.encode("ascii")):
@@ -401,7 +423,7 @@ def create_dashboard(*, store=None):
     def asset(name):
         if name not in assets:
             abort(404)
-        return Response(assets[name], mimetype=ASSETS[name])
+        return Response(assets[name], mimetype=ASSETS.get(name, "text/css" if name.endswith(".css") else "text/javascript"))
 
     @app.get("/offline/api/<path:path>")
     def read(path):
@@ -441,6 +463,8 @@ def create_dashboard(*, store=None):
             candidate.sync_clock()
             result = {} if path == "reset" else command(candidate, path, data)
             if candidate.record != adapter.record:
+                if companion and companion.armed:
+                    raise library.LibraryError("Pause live schedules before changing the library.")
                 store.commit(adapter.record, candidate.record)
             adapter = candidate
             return jsonify(success=True, message="Simulation updated.", **result)

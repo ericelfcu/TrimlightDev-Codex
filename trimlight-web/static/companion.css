@@ -1,0 +1,26 @@
+#edge {color-scheme:dark;background:#10283a;border:1px solid #467893;border-radius:18px;padding:18px;margin:0 auto 18px;overflow-wrap:anywhere}
+#edge[data-live=yes] {background:#302421;border-color:#e4a662}
+#edge [hidden] {display:none}
+#edge h2 {margin:4px 0;color:#fff}
+#edge small,#edge a,#edge-status {color:#92eed7}
+#edge[data-live=yes] small,#edge[data-live=yes] #edge-status {color:#ffd299}
+#edge header,#edge .row {display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}
+#edge header {justify-content:space-between}
+#edge label {display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:14px;min-width:0}
+#edge :is(input,select,button) {box-sizing:border-box;margin:0;padding:9px;min-height:36px;border:1px solid #687685;border-radius:8px;background:#101b2c;color:#fff;font:14px system-ui;width:auto;max-width:100%}
+#edge input[type=color]{width:48px;padding:4px}
+#edge input[type=number]{width:82px}
+#edge button {cursor:pointer;background:#334a60}
+#edge button.primary {background:#954315;border-color:#e8ab75}
+#edge button:hover {border-color:white}
+#edge :disabled:not(fieldset) {opacity:.55;cursor:default}
+#edge fieldset {min-width:0;border:0;padding:0;margin:14px 0}
+#edge :is(output,legend,summary) {display:block;font-weight:bold;line-height:1.5}
+#edge details {padding:12px 0;border-top:1px solid #766868}
+#edge summary {cursor:pointer;display:list-item}
+#edge p {font-size:14px;line-height:1.5;color:#d6dbe4}
+#edge-result {color:#ffe6bc}
+#edge-result[data-error=yes] {color:#ffafa5}
+#edge-zones {display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))}
+#edge-zones .row,#edge-rules .row {padding:10px;background:#151e2c;border-radius:10px;margin:0 0 8px}
+#edge-zones label {flex:1}
