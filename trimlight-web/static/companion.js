@@ -125,7 +125,7 @@
     const effect = state.effect;
     el('status').textContent = state.name+' · '+state.firmware+' · '+(state.matched?'Identity and layout approved':'Layout mismatch — writes blocked');
     el('actual').textContent = 'Last read: '+modes[state.mode]+(effect?
-      ' · '+(effect.category?'Custom':'Built-in')+' '+effect.mode+' · brightness '+effect.brightness:'');
+      ' · '+(effect.category?'Custom mode':'Built-in')+' '+effect.mode+' · brightness '+effect.brightness:'');
     el('note').textContent = state.note+' Native daily rules enabled: '+(state.daily ?? 'unknown')+
       (state.backup?' · Original playback captured':'');
     el('playback').hidden = !state.backup;

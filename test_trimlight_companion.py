@@ -444,6 +444,13 @@ class CompanionTests(unittest.TestCase):
                 page.click("#edge-restore")
                 expect(page.locator("#edge-actual")).to_contain_text("Off")
                 expect(page.locator("#edge-playback")).to_be_hidden()
+                self.service.edge.pause = lambda seconds: (
+                    self.api.data.update(currentEffect=pattern([456])) if seconds == 1 else None)
+                page.click("#edge-send")
+                expect(page.locator("#edge-result")).to_contain_text("ACT-07")
+                expect(page.locator("#edge-result")).to_contain_text("colors or pixel assignments")
+                self.assertEqual(len(failures), 1, failures)
+                self.assertEqual(failures.pop()[:2], (ORIGIN + "/edge/api/preset", 409))
                 page.click("#edge-stop")
                 expect(page.locator("#edge-connected")).to_be_hidden()
                 self.assertIsNone(self.service.edge.selected)
@@ -501,6 +508,117 @@ class CompanionTests(unittest.TestCase):
                 self.assertEqual(self.service.backup is not None, number != 1)
                 self.assertFalse(self.post("status")["canRestore"])
                 self.send("forget")
+
+    def test_custom_patterns_delayed_then_padded_and_restore_timer(self):
+        self.api.data.update(switchState=2, daily=[dict(enable=True)])
+        initial = deepcopy(self.api.data)
+        self.connect()
+        for name, width in (("CandyCane", 3), ("Nebraska", 1)):
+            self.studio("edit", source=name, name=name,
+                        preset=dict(Colors=["#ff0000", "#ffffff"], BulbsPerColor=width))
+        identities = self.store.read()["identities"]
+        for name, width in (("CandyCane", 3), ("Nebraska", 1)):
+            prior = deepcopy(self.api.data["currentEffect"])
+            original = self.api.read
+            count = 0
+            writes = len(self.api.writes)
+
+            def delayed(device):
+                nonlocal count
+                result = original(device)
+                if any(op == "preview" for op, _ in self.api.writes[writes:]):
+                    count += 1
+                    if count < 3:
+                        result["currentEffect"] = prior
+                    else:
+                        effect = self.api.data["currentEffect"]
+                        effect["name"] = "fixture"
+                        effect["pixels"].append(dict(index=2, color=0, count=0, disable=False))
+                        result = original(device)
+                return result
+
+            with patch.object(self.api, "read", delayed):
+                self.send("preset", identity=identities[name])
+            self.assertEqual(count, 3)
+            expected = [0xff0000] * width + [0xffffff] * width
+            self.assertEqual(static_frame(self.post("status")["effect"]), (expected * 387)[:387])
+            self.assertTrue(self.post("status")["canRestore"])
+            self.assertEqual(self.service.backup, playback(initial))
+        self.send("restore")
+        self.assertEqual([op for op, _ in self.api.writes], ["mode", "preview", "preview", "mode"])
+        for key in ("switchState", "daily", "effects"):
+            self.assertEqual(self.api.data[key], initial[key])
+
+    def test_stale_custom_readback_exhaustion_and_review(self):
+        self.api.data["switchState"] = 1
+        state = self.connect()
+        stale = deepcopy(self.api.data)
+        with patch.object(self.api, "read", return_value=stale) as reads:
+            reply = self.send("brightness", 409, actual=state, brightness=42)
+        self.assertEqual(reads.call_count, 4)  # preflight and three readbacks
+        self.assertIn("ACT-07", reply["error"])
+        self.assertIn("Previous playback still reported", reply["error"])
+        self.assertIn("brightness", reply["error"])
+        self.assertFalse(self.post("status")["canRestore"])
+        self.session = self.send("resume")["session"]
+        self.assertEqual(len(self.api.writes), 1)
+        self.send("restore")
+        self.assertEqual(playback(self.api.data), playback(stale))
+
+    def test_delayed_preview_read_failure_stops_at_act06(self):
+        self.api.data["switchState"] = 1
+        state = self.connect()
+        old = deepcopy(self.api.data)
+        with patch.object(self.api, "read", side_effect=[old, old, TimeoutError("private")]) as reads:
+            reply = self.send("brightness", 409, actual=state, brightness=42)
+        self.assertEqual(reads.call_count, 3)
+        self.assertIn("ACT-06", reply["error"])
+        self.assertIn("TimeoutError", reply["error"])
+        self.assertNotIn("private", reply["error"])
+        self.assertEqual(len(self.api.writes), 1)
+        self.assertFalse(self.post("status")["canRestore"])
+
+    def test_custom_readback_conflicts_stop_before_later_match(self):
+        api = Fake()
+        api.data.update(switchState=1, daily=[dict(enable=True)])
+        edge = Controller(api, {KEY}, lambda _: None)
+        edge.selected = KEY
+        row, initial = edge.read()
+        target = pattern([0xff0000, 0xffffff])
+        matching = dict(initial, currentEffect=target)
+        def pixels(**change):
+            value = deepcopy(target)
+            value["pixels"][0].update(change)
+            return dict(initial, currentEffect=value)
+
+        for conflict, diagnosis in (
+                (dict(matching, switchState=2), "Operating mode"),
+                (dict(matching, daily=[]), "Native settings"),
+                (dict(matching, effects=[]), "Native settings"),
+                (dict(matching, currentEffect=None), "Incomplete"),
+                (dict(matching, currentEffect=dict(category=1, mode=0, brightness=255)), "Incomplete"),
+                (dict(matching, currentEffect=dict(target, speed=None)), "Incomplete"),
+                (dict(matching, currentEffect=dict(category=0, brightness=255, mode=0, speed=127,
+                                                   reverse=False, pixelLen=10)), "Effect type"),
+                (dict(matching, currentEffect=dict(target, brightness=42)), "brightness"),
+                (dict(matching, currentEffect=dict(target, mode=1)), "animation parameters"),
+                (dict(matching, currentEffect=dict(target, speed=42)), "animation parameters"),
+                (pixels(color=0x123456), "colors or pixel assignments"),
+                (pixels(count=3), "colors or pixel assignments"),
+                (pixels(disable=True), "colors or pixel assignments"),
+                (pixels(index=1), "Incomplete"),
+                (dict(initial, currentEffect=dict(initial["currentEffect"], name="private")), "colors")):
+            with self.subTest(diagnosis=diagnosis):
+                api.log.clear()
+                with patch.object(api, "read", side_effect=[initial, conflict, matching]) as reads:
+                    with self.assertRaises(EdgeError) as caught:
+                        edge.apply(row, initial, dict(mode=1, effect=target))
+                message = str(caught.exception)
+                self.assertIn("ACT-07", message)
+                self.assertIn(diagnosis, message)
+                self.assertNotRegex(message, "private|mock-device|1193046|Native settings.*enable")
+                self.assertEqual(reads.call_count, 2)
+                self.assertEqual(api.writes, [("preview", target)])
 
     def test_delayed_timer_to_manual_consecutive_presets_and_restore(self):
         self.api.data.update(switchState=2, daily=[dict(enable=True)])

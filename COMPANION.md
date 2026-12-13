@@ -142,6 +142,45 @@ Once HTTP transmission is attempted, a timeout cannot establish whether the
 controller acted. Companion never replays a failed write. Scheduled failures
 pause automation.
 
+### Custom preview verification on Edge
+
+**What is known.** On firmware 1.17.79 the operator observed both a repeating
+three-red/three-white pattern and alternating red/white while Companion
+reported Manual, Custom 0 and brightness 255. The displayed number is the
+animation mode. Many different patterns share it. The dashboard now labels
+it **Custom mode**. A successful preview response alone confirms neither
+the pattern nor permanent storage.
+
+Companion compiles the preset into the validated effect sent once to
+`device/effect/preview`. It compares the complete normalized Manual playback
+with that target. The existing parser omits metadata outside its playback
+fields and trims validated trailing zero-count padding. Category, mode,
+speed, brightness and every remaining ordered segment's index, color, count
+and disable flag must match. Missing fields are never filled from the target.
+Static frames that merely look similar do not justify merging, reordering or
+rescaling segments. The raw state hash still includes metadata for P4-1,
+recovery and conflict detection.
+
+**Timing and diagnostics.** After one second, a matching readback verifies
+reported playback. Only a custom preview that still reports the exact
+pre-preview Manual state (including native lists and raw effect) permits
+up to two extra reads, one second apart plus network time. No write is
+repeated. A read failure stops at ACT-06. ACT-07 reports a mode, native
+settings, effect type, brightness, animation or pixel mismatch, incomplete
+or invalid information, or an unchanged previous state. Any new conflicting
+observation ends verification immediately. Saved-effect and built-in commands
+retain one readback. Identical before/after playback cannot prove which
+command caused it. Always check the physical lights.
+
+**What remains unknown.** No actual 1.17.79 API response was available.
+Delayed visibility, missing fields, firmware normalization and a genuine
+conflict are hypotheses. During a controlled test record only the diagnostic
+label and category, visual match, and whether a later **Review current state**
+changes the displayed summary. If further analysis is needed, compare field
+presence, types, segment counts and which parameters differ locally at first
+and later readback. A matching summary cannot resolve segment differences.
+Do not share raw replies, headers, identifiers, credentials or configuration.
+
 ### Continue after a delayed or uncertain command
 
 A reported ACT-03 followed later by Manual on firmware 1.17.79 is consistent
