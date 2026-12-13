@@ -305,6 +305,7 @@ class Controller:
         """No write retries. Check readback before claiming success."""
         with stage("ACT-01 initial validation"):
             device = row["id"]
+            before = state_hash(data)
             settings = native_hash(data)
             switching = target["mode"] != data["switchState"]
             manual = target["mode"] == 1
@@ -327,9 +328,16 @@ class Controller:
             with stage(label, "Mode outcome uncertain. No effect sent.", sending=True):
                 self.api.mode(device, target["mode"])
             with stage("ACT-03 mode readback", "Mode outcome uncertain. No effect sent.", attempted=True):
-                self.pause(2)
-                data = self.api.read(device)
-                check(bounded(data.get("switchState"), 2) == target["mode"], "Mode unconfirmed.")
+                # A delayed read may still show the entire old state. Never
+                # poll past conflicting evidence, even if it later disappears.
+                for delay in (2, 1, 1):
+                    self.pause(delay)
+                    data = self.api.read(device)
+                    if bounded(data.get("switchState"), 2) == target["mode"]:
+                        break
+                    check(state_hash(data) == before, "Conflicting mode readback.")
+                else:
+                    raise EdgeError("Mode unconfirmed.")
                 if manual and not activate:
                     playback(data)
             with stage("ACT-04 native settings", "Mode confirmed. Native settings changed. No effect sent.",

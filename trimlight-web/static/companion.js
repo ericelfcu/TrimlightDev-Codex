@@ -20,7 +20,8 @@
     return data;
   }
   function controls(ok) {
-    el('controls').disabled = el('schedule').disabled = !ok;
+    el('playback').disabled = el('schedule').disabled = !ok;
+    el('controls').disabled = !ok || (state.backup && !state.canRestore);
   }
   function mode(live) {
     linked = live;
@@ -60,6 +61,7 @@
   function updateButtons() {
     el('restore').disabled = !state.canRestore;
     el('forget').disabled = !state.backup;
+    el('resume').disabled = !state.canResume;
     el('view').disabled = !state.native.length;
     el('send').disabled = !el('preset').value;
     el('arm').disabled = dirty || state.plan.owner !== 'dashboard' || state.backup;
@@ -126,6 +128,12 @@
       ' · '+(effect.category?'Custom':'Built-in')+' '+effect.mode+' · brightness '+effect.brightness:'');
     el('note').textContent = state.note+' Native daily rules enabled: '+(state.daily ?? 'unknown')+
       (state.backup?' · Original playback captured':'');
+    el('playback').hidden = !state.backup;
+    el('resume').hidden = !state.canResume;
+    el('recovery').textContent = state.backup ? 'Original playback: '+modes[state.originalMode]+'. '+
+      (state.canRestore ? 'Restore previous state is available. You can keep changing presets.' :
+       state.canResume ? 'Playback changed or was not verified. Check the lights and make sure no other app is in control before continuing.' :
+       'Native settings changed or unavailable. Live commands locked. Check the controller before discarding playback.') : '';
     controls(state.matched && !state.armed);
     updateButtons();
   }
@@ -183,6 +191,7 @@
     if (!confirm(state.name+' · '+state.key.slice(0,12)+'\n'+description)) return;
     const response=await request(action,{...body,confirm:true,state:state.state,
       planRevision:state.planRevision,revision:state.revision});
+    if (action==='resume') session=response.session;
     show(response.message);
     if (action==='save') await review();
     else render(await request('status'));
@@ -191,6 +200,8 @@
     on(id,()=>send('mode',{mode:value},'Switch physical lights to '+modes[value]+'?'));
   }
   on('restore',()=>send('restore',{},'Restore captured physical playback?'));
+  on('resume',()=>send('resume',{},'Take control from the reviewed '+modes[state.mode]+
+    ' state? Confirm the lights are stable and no other app is making changes. This keeps original playback, sends no lighting command and requires other tabs to reload.'));
   on('forget',()=>send('forget',{},'Discard the original playback snapshot without changing lights?'));
   on('send',()=>send('preset',{identity:el('preset').value},'Send '+el('preset').selectedOptions[0].text+' to physical lights?'));
   on('view',()=>send('native',{id:Number(el('native').value)},'Activate native effect '+el('native').selectedOptions[0].text+'?'));

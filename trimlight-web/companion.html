@@ -17,13 +17,19 @@
     <div class="row"><strong id="edge-actual"></strong><button id="edge-pause">Pause automation</button></div>
     <p id="edge-note"></p>
     <p>Live actions below affect physical lights. Controls below this panel always simulate. Review current state before taking control.</p>
+    <fieldset id="edge-playback" hidden disabled>
+      <legend>Playback recovery</legend>
+      <p id="edge-recovery"></p>
+      <p>Only the original playback is held in memory. Controller configuration, schedules and saved presets are excluded.</p>
+      <button id="edge-resume" hidden>Continue from reviewed playback</button>
+      <button id="edge-forget">Discard playback snapshot</button>
+    </fieldset>
     <fieldset id="edge-controls" disabled>
       <legend>Live controls</legend>
       <div class="row">
         <button id="edge-on">Manual on</button><button id="edge-off">Off</button>
         <button id="edge-timer">Native timer</button>
         <button id="edge-restore">Restore previous state</button>
-        <button id="edge-forget">Discard snapshot</button>
       </div>
       <div class="row">
         <label>Desired brightness (0–255)<input id="edge-brightness" type="number" min="0" max="255" value="128"></label>
