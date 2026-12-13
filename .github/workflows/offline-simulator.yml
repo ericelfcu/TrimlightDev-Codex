@@ -36,9 +36,10 @@ jobs:
           import sys
           import unittest
           sys.path.insert(0, ".")
-          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover("."))
-          for test, trace in result.errors + result.failures:
-              detail = trace[-1500:].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-              print(f"::error title=Offline test failure::{test.id()} {detail}")
-          print(f"::notice::{result.testsRun} tests, {len(result.skipped)} skipped")
-          sys.exit(not result.wasSuccessful() or bool(result.skipped) or not result.testsRun)
+          if __name__ == "__main__":
+              result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover("."))
+              for test, trace in result.errors + result.failures:
+                  detail = trace[-1500:].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                  print(f"::error title=Offline test failure::{test.id()} {detail}")
+              print(f"::notice::{result.testsRun} tests, {len(result.skipped)} skipped")
+              sys.exit(not result.wasSuccessful() or bool(result.skipped) or not result.testsRun)
