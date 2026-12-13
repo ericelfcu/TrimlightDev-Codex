@@ -1,0 +1,204 @@
+# Trimlight Companion — controlled live operation
+
+The opt-in Companion serves one installation on **http://127.0.0.1:5003/**.
+The original [offline launcher](OFFLINE.md) on port 5002 has no Edge routes.
+Use a separate terminal for Companion. Never change the simulator's offline
+flag to switch modes in a running process. No account or controller access
+occurs at Companion startup.
+
+## Local setup
+
+Start from a private checkout with a trusted parent directory. Use one
+Companion process. Stop any old dashboard using this library before switching
+launchers. They use the same transactional `.simulator-data` directory.
+Export a library backup first. If using a fresh checkout, import the v1
+backup via Preset Studio. Avoid cloud-synced or network directories.
+
+Use a password manager to make a separate, random **64-character hexadecimal**
+dashboard password. Keep it private and use it for HTTP Basic login with
+username **companion**. This password and your Trimlight API keys are different.
+Do not put either in Git, browser storage, scripts, command arguments or chat.
+
+### Windows 11 (Python 3.13+, local NTFS, PowerShell)
+
+From the repository root in a private, interactive terminal:
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-companion.txt
+Remove-Item Env:TRIMLIGHT_OFFLINE -ErrorAction SilentlyContinue
+.\.venv\Scripts\python.exe companion_config.py
+$env:TRIMLIGHT_COMPANION_TOKEN = [System.Net.NetworkCredential]::new('', (Read-Host 'Dashboard password' -AsSecureString)).Password
+$env:TRIMLIGHT_LIVE = '1'
+.\.venv\Scripts\python.exe companion_app.py
+```
+
+The enrollment tool stores a single JSON entry in Windows Credential Manager
+via the Windows Vault backend for your login. Re-run enrollment to rotate.
+Use Credential Manager to remove the Trimlight Companion entry. Keep this
+checkout private to the same user. Windows write-through moves have the
+power-loss limitations described in OFFLINE.md.
+
+### Ubuntu and Raspberry Pi OS (Bash, Python 3.10+)
+
+Run under a dedicated unprivileged account with a private home directory,
+local storage and a working timezone database. Install Python venv support
+and CA certificates using the OS package manager if needed.
+
+```bash
+umask 077
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-companion.txt
+unset TRIMLIGHT_OFFLINE
+.venv/bin/python companion_config.py
+read -rs -p 'Dashboard password: ' TRIMLIGHT_COMPANION_TOKEN
+export TRIMLIGHT_COMPANION_TOKEN TRIMLIGHT_LIVE=1
+.venv/bin/python companion_app.py
+```
+
+Enrollment stores the client ID and secret in
+`~/.config/trimlight-companion/edge.json` (0600, directory 0700). This is
+permission-protected plaintext. Use full-disk encryption and protected backups.
+Companion never imports the production CLI or reads its credential file.
+The enrollment tool uses hidden prompts for locally supplied API credentials,
+requires explicit SAVE confirmation, and makes no network request. Do not
+use your official app login password as an API secret.
+
+Use the password and launch steps on subsequent starts. Enrollment and
+dependency installation are one-time steps. Any presence of
+`TRIMLIGHT_OFFLINE`, including 0 or false, prevents live access. Close the
+shell after stopping to clear its environment. A future phone client requires
+a separate authenticated TLS boundary and security review. Do not expose
+this server via LAN binding, reverse proxy, tunnels or port forwarding.
+
+## Controlled connection and lighting test
+
+1. Open the loopback address above. Check the local wiring order, names and
+   counts. This release supports the Phase 3 geometry of 18 contiguous zones
+   and 387 bulbs. Names and boundaries come from your library. Never approve
+   a sample layout unless independently verified. Another installation needs
+   its own account, checkout, local library, credentials and controller pins.
+2. **Discover controllers** performs a signed read. Select the intended Edge
+   using its name, firmware, connectivity and fingerprint. The pin shown is
+   SHA-256 of the exact device ID string, a colon, and SHA-256 of the
+   normalized local layout. Independently compare identity with your trusted
+   device inventory or account records. Do not approve an ambiguous device.
+   No device ID or credential is required in the browser. No API field in the
+   reference scripts proves physical bulb count or wiring. Check these by
+   inspection before trusting the layout hash.
+3. Stop Companion (Ctrl+C). Set the displayed pin in that terminal and restart.
+   For Windows use `$env:TRIMLIGHT_EDGE_PINS = 'paste-the-reviewed-pair-here'`.
+   For Bash use `export TRIMLIGHT_EDGE_PINS='paste-the-reviewed-pair-here'`.
+   Multiple controller/layout pairs can be space separated. These pins are
+   local configuration. Recheck and repin after a layout change. Discovery
+   remains possible without pins, selection and writes do not.
+4. Discover and **Connect read-only**. Check the reported controller name,
+   firmware, operating mode, available native effects, active brightness
+   (Manual) and enabled daily rule count. Status refreshes every 30 seconds.
+   No command has changed the lights. Read failures lock the controls. Check
+   credentials, system clock and connectivity, then review current state.
+5. Choose a quiet test window with no official app changes or native timer
+   transitions. Record the original state independently. In Preset Studio
+   create or select a preset, preview locally, then save. **Play saved** and
+   the entire simulator below the live panel always act locally. In the top
+   panel choose **Review current state**, select the saved preset again and
+   verify its name. To send it, press **Activate on lights** and confirm the
+   physical command. Test a low-brightness static preset first.
+6. Require both the readback confirmation and a visual match at the house.
+   Compare the physical zone boundaries and colors. A successful API
+   response alone is insufficient. If the result is uncertain, stop, check
+   the official app and avoid repeating the command blindly.
+7. **Restore previous state** returns to the initial Off/Timer mode or
+   captured Manual effect if the last verified playback still matches.
+   Mode restoration cannot rewind the native timer clock. The snapshot is
+   in memory only and shared across authorized tabs. External changes block
+   restoration. If blocked or the process was stopped, use the official app
+   to select the prior state. Alternatively review the new state, explicitly
+   discard the obsolete snapshot, then confirm Off or Native timer.
+   Disconnect pauses automation and clears the snapshot without sending
+   any lighting command. Already in-flight commands may finish first.
+
+## API capability matrix
+
+The evidence below is the existing development source and mocked protocol
+tests. Hardware behavior and vendor support still need the above local test.
+All requests use the fixed HTTPS origin and HMAC-SHA256 timestamp signature
+from `trimlight-cli.py` (`api_get`, `api_post`). No bearer refresh flow is
+documented there. Each request reloads local keys and signs afresh. Clock
+skew, expired authorization and rejected keys require operator review.
+
+| Operation under /trimlight/v1/oauth/resources/ | Companion behavior | Evidence or limit |
+|---|---|---|
+| GET devices | Discovery and identity check before each operation | CLI status |
+| POST device/get | Read mode, current effect, daily schedules and saved effects | CLI show_schedule, capture_current_effect |
+| POST device/update | Only switchState 0 Off, 1 Manual, 2 Timer | CLI set_timer_mode and app preview/restore |
+| POST device/effect/preview | Temporary pattern or built-in animation in Manual mode | CLI activate_preset and app animation preview validation |
+| POST device/effect/view | Activate one existing effect by verified numeric ID | CLI view_saved_effect |
+| Device-side permanent effect save | Unverified, disabled | Presets are owned by the transactional dashboard library |
+| Native daily schedule save | Never called | Dashboard-owned automation only |
+| Firmware, resets, deletions, unknown configuration | Unsupported | No transport methods |
+
+The six original named presets and Test Blue are ordinary local records.
+Import the user's actual files or backup. No installation-specific definition
+is embedded here. Activations bind to the immutable identity, library version,
+connection session, plan and observed device state. Edits never send writes.
+
+Custom effects use modes 0–16 and up to 30 segments of up to 60 bulbs.
+Repeating patterns follow physical order across zone boundaries. Built-ins
+use modes 0–179. Brightness resends the validated current Manual effect.
+For static zone overrides and selected-zone changes, brightness is baked
+into RGB, using the exact 387-bulb frame. Off starts from black. Partial
+changes require representable static Manual lighting or Off. Independent
+animated zones, incompatible mixed effects and frames requiring more than
+30 segments are refused, never silently simplified. Unknown Manual effect
+shapes must be resolved in the official app before Companion can take control.
+
+## Schedule ownership and other clients
+
+- Native ownership is the default. Saving a plan is local only. Select
+  Dashboard ownership, add enabled windows with start weekdays and save.
+  Times use IANA America/Chicago by default. Earlier ends cross midnight.
+  Intervals include the start and exclude the end. Enabled overlaps and
+  equal endpoints are rejected. Local wall time follows DST, so skipped
+  minutes are absent and repeated minutes follow the local clock.
+- Disable conflicting native automation yourself in the official app.
+  Dashboard arming requires reported disabled daily rules, Off or Manual
+  mode, no pending restoration, a matching pin and a separate confirmation.
+  Check for any vendor automations outside the reported daily data as well.
+- Plans are atomically stored per fingerprint in the private
+  `.companion-plans/` directory. **Arm saved plan** authorizes lighting
+  writes including the currently active window. The local worker checks
+  every 30 seconds while armed, applies a preset at entry and turns Off at
+  exit. Contiguous windows switch directly. Leave the host running. The
+  browser can close. Pause leaves lights as they are. After restart, review
+  and explicitly re-arm. Missed windows are not replayed and lights left
+  on during downtime may need manual cleanup.
+- Failed reads are retried while armed. Identity, plan, library revision
+  and previously observed state must match before resuming. Observed app
+  changes pause automation. Failed or ambiguous writes pause without retry.
+  Storage recovery blocks new live operations. Reassign missing presets
+  after deletions or full imports. An edited preset with the same identity
+  uses the updated definition on the next approved activation.
+- For Off or Timer → Manual followed by preview, restoration or saved-effect
+  activation, Companion requires readable current playback and native lists
+  before switching. After the delay it requires Manual and unchanged raw
+  `currentEffect`, `daily` and `effects`. Even firmware resuming a different
+  effect looks like interference. Companion stops before the effect write.
+  Manual alone allows the device to resume playback without a second write.
+- If the baseline is unavailable, select Manual separately, inspect playback
+  and confirm a new action. If a write was attempted, the mode may already
+  have changed. Inspect the official app and review any blocked restoration
+  snapshot before discarding it. Companion never retries or rolls back an
+  uncertain write automatically. Automation pauses. Native list changes
+  during effect readback also invalidate the result.
+- There is no verified remote compare-and-swap, exclusive controller lease
+  or physical feedback. Cached reads, changes reverted between observations,
+  commands with identical reported state and changes after the last check
+  can escape detection. Do not operate both clients simultaneously.
+
+## Verification without hardware
+
+Install the test dependencies listed in the CI workflow, including Chromium,
+and run `python -m unittest discover -v`. Tests use a fake Edge, temporary
+libraries and plans, an intercepted browser and synthetic credentials.
+Never run an unattended hardware smoke test. CI has no live secrets.

@@ -1,0 +1,547 @@
+"""No server or controller is used. All device I/O is an injected fake."""
+from base64 import b64encode
+from copy import deepcopy
+from datetime import datetime, timezone
+import hmac
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import trimlight_automation as automation
+import trimlight_library as lib
+from trimlight_companion import create_companion
+from trimlight_edge import (Controller, EdgeAPI, EdgeError, clean_effect, compile_live, fingerprint,
+                            paint, playback, static_frame)
+from trimlight_safety import OfflineError
+from trimlight_simulator import pattern
+
+ORIGIN = "http://127.0.0.1:5003"
+KEY = fingerprint("mock-device")
+TOKEN = "fixture"*7
+AUTH = "Basic " + b64encode(("companion:"+TOKEN).encode()).decode()
+ENV = dict(TRIMLIGHT_LIVE="1", TRIMLIGHT_COMPANION_TOKEN=TOKEN,
+           TRIMLIGHT_EDGE_PINS=KEY+":"+lib.revision(lib.samples()["zones"]))
+
+
+class Fake:
+    def __init__(self):
+        self.log = []
+        self.online = True
+        self.missing = False
+        self.data = dict(switchState=0, daily=[], currentEffect=pattern([123]),
+                         effects=[dict(pattern([0x123456]), name="Native", id=7)])
+
+    def discover(self):
+        self.log.append("read")
+        if self.missing:
+            return {}
+        return {KEY:dict(id="mock-device", name="Mock <b>Edge</b>", firmware="demo", online=self.online)}
+
+    def read(self, device):
+        assert device == "mock-device"
+        self.log.append("read")
+        return deepcopy(self.data)
+
+    def mode(self, device, mode):
+        self.log.append(("mode", mode))
+        self.data["switchState"] = mode
+
+    def preview(self, device, effect):
+        self.log.append(("preview", effect))
+        self.data["currentEffect"] = deepcopy(effect)
+
+    def view(self, device, number):
+        self.log.append(("view", number))
+        self.data["currentEffect"] = self.data["effects"][0]
+
+    @property
+    def writes(self):
+        return [v for v in self.log if v != "read"]
+
+
+class TransportTests(unittest.TestCase):
+    def setUp(self):
+        env = patch.object(os, "environ", ENV.copy())
+        env.start()
+        self.addCleanup(env.stop)
+        self.connection = Mock()
+        self.response = self.connection.return_value.getresponse.return_value
+        self.response.status = 200
+        self.keys = Mock(return_value=("fixture", "synthetic"))
+        self.api = EdgeAPI(self.keys, self.connection)
+
+    def test_signature_headers_paths_envelope_and_fresh_timestamp(self):
+        self.response.read.return_value = lib.encode(dict(code=0,payload=dict(data=[
+            dict(deviceId="mock-device", connectivity=1),dict(deviceId=2, connectivity=0)])))
+        with patch("trimlight_edge.time.time_ns",side_effect=[1000000,2000000]):
+            devices = self.api.discover()
+            self.assertTrue(devices[KEY]["online"])
+            self.assertFalse(devices[fingerprint(2)]["online"])
+            self.api.read("mock-device")
+        calls = self.connection.return_value.request.call_args_list
+        self.connection.assert_called_with("trimlight.ledhue.com", timeout=12)
+        self.assertEqual(calls[0].args, ("GET","/trimlight/v1/oauth/resources/devices"))
+        self.assertEqual(calls[0].kwargs["headers"], {"S-Timestamp":"1","S-ClientId":"fixture",
+            "Authorization":b64encode(hmac.digest(b"synthetic",b"Trimlight|fixture|1","sha256")).decode()})
+        self.assertEqual(calls[1].kwargs["headers"]["S-Timestamp"],"2")
+        self.api.mode("mock-device",1)
+        self.api.preview("mock-device",pattern([42]))
+        self.api.view("mock-device",7)
+        expected = [("get",{}),("update",{"switchState":1}),("effect/preview",pattern([42])),("effect/view",{"id":7})]
+        for call,(endpoint,payload) in zip(self.connection.return_value.request.call_args_list[1:],expected):
+            self.assertEqual(call.args, ("POST","/trimlight/v1/oauth/resources/device/"+endpoint))
+            self.assertEqual(json.loads(call.kwargs["body"]),dict(deviceId="mock-device",payload=payload))
+
+    def test_no_redirect_or_retry_and_error_redaction(self):
+        for status in (302,401,403,500):
+            self.response.status = status
+            with self.assertRaises(EdgeError):
+                self.api.discover()
+        self.assertEqual(self.connection.call_count,4)
+        self.response.status=200
+        for raw in (b'{"code":true}',b'{"code":401,"desc":"private"}',b'{"code":0,"code":0}', b'bad'):
+            self.response.read.return_value=raw
+            with self.assertRaises(EdgeError) as error:
+                self.api.discover()
+            self.assertNotIn("private",str(error.exception))
+        self.connection.return_value.request.side_effect=TimeoutError()
+        with self.assertRaises(EdgeError):
+            self.api.mode("mock-device",0)
+
+    def test_identity_and_offline_guard(self):
+        self.response.read.return_value=lib.encode(dict(code=0,payload=dict(deviceId="unexpected")))
+        with self.assertRaises(EdgeError):
+            self.api.read("mock-device")
+        self.response.read.return_value=lib.encode(dict(code=0,payload=dict(data=[dict(deviceId=1)]*2)))
+        with self.assertRaises(EdgeError):
+            self.api.discover()
+        self.keys.reset_mock()
+        for flag in ("","false","0","1"):
+            os.environ["TRIMLIGHT_OFFLINE"]=flag
+            with self.assertRaises(OfflineError):
+                self.api.discover()
+            with self.assertRaises(OfflineError):
+                create_companion(api=self.api)
+        self.keys.assert_not_called()
+
+
+class CompilerTests(unittest.TestCase):
+    def test_nonuniform_layout_and_all_bulbs(self):
+        layout=lib.samples()["zones"]
+        layout[0].update(Count=23,End=23)
+        layout[1].update(Start=24,Count=26)
+        raw=dict(Colors=["Blue","Red"],BulbsPerColor="7")
+        self.assertEqual(static_frame(compile_live(raw,layout)),[(255,0xff0000)[i//7%2] for i in range(387)])
+        overrides={"02":dict(Colors=["Blue"],Brightness=17),"018":dict(Colors=["Green"])}
+        effect=compile_live(dict(Colors=["Red"],ZoneEffects=overrides),layout)
+        self.assertEqual(static_frame(effect),[0xff0000]*23+[17]*26+[0xff0000]*328+[0xff00]*10)
+        edited=paint(dict(mode=1,effect=effect),layout,[dict(zone=1,color="Off",brightness=255),
+                                                      dict(zone=18,color="#ffffff",brightness=16)])
+        self.assertEqual(static_frame(edited),[0]*23+[17]*26+[0xff0000]*328+[0x101010]*10)
+
+    def test_unsupported_mixed_motion_and_segment_overflow(self):
+        layout=lib.samples()["zones"]
+        with self.assertRaises(EdgeError):
+            compile_live(dict(Colors=["Red"], ZoneEffects={"1":dict(Colors=["Blue"],Mode=1)}),layout)
+        with self.assertRaises(EdgeError):
+            paint(dict(mode=1,effect=pattern([1,2])),layout,[dict(zone=2,color="Off",brightness=255)])
+        effect=pattern([1])
+        padded=deepcopy(effect)
+        padded["pixels"].append(dict(index=1,color=0,count=0,disable=False))
+        self.assertEqual(clean_effect(padded),effect)
+
+
+class CompanionTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root=Path(tmp.name).resolve()
+        self.store=lib.LibraryStore(root/"library")
+        self.plans=automation.Plans(root/"plans")
+        self.api=Fake()
+        self.original_env=os.environ
+        env=patch.object(os,"environ",ENV.copy())
+        env.start()
+        self.addCleanup(env.stop)
+        for target in ("http.client.HTTPSConnection.request","trimlight_safety.load_live_cli","trimlight_safety.read_credentials"):
+            guard=patch(target,side_effect=AssertionError(target))
+            guard.start()
+            self.addCleanup(guard.stop)
+        self.start()
+
+    def start(self):
+        self.app=create_companion(store=self.store,plans=self.plans,api=self.api,pause=lambda _:None)
+        self.app.testing=True
+        self.service=self.app.extensions["companion"]
+        self.client=self.app.test_client()
+        self.client.environ_base.update(HTTP_AUTHORIZATION=AUTH,HTTP_ORIGIN=ORIGIN)
+        page=self.client.get("/",base_url=ORIGIN).text
+        self.client.environ_base["HTTP_X_CSRF_TOKEN"]=re.search('name="csrf-token" content="([^"]+)"',page)[1]
+        self.session=self.post("info")["session"]
+
+    def post(self,op,code=200,**data):
+        if op!="info":
+            data.setdefault("session",self.session)
+        reply=self.client.post("/edge/api/"+op,base_url=ORIGIN,json=data)
+        self.assertEqual(reply.status_code,code,reply.data)
+        return reply.json
+
+    def connect(self):
+        data=self.post("connect",key=KEY)
+        self.session=data["session"]
+        return data
+
+    def send(self,op,code=200,actual=None,**data):
+        state=actual or self.post("status")
+        return self.post(op,code,confirm=True,**{k:state[k] for k in ("state","revision","planRevision")},**data)
+
+    def studio(self,op,**body):
+        res=self.client.post("/offline/api/library/"+op,base_url=ORIGIN,
+                             json=dict(revision=lib.revision(self.store.read()),**body))
+        self.assertEqual(res.status_code,200,res.data)
+
+    def test_no_startup_access_session_and_security(self):
+        self.service.tick()
+        self.assertFalse(self.api.log)
+        url="/edge/api/discover"
+        self.assertEqual(self.app.test_client().post(url,base_url=ORIGIN).status_code,401)
+        for options in (dict(headers={"Origin":"http://127.0.0.1:5002"}),dict(headers={"X-CSRF-Token":"invalid"}),
+                        dict(environ_overrides={"REMOTE_ADDR":"192.0.2.1"}),dict(headers={"Host":"127.0.0.1:5002"})):
+            self.assertEqual(self.client.post(url,base_url=ORIGIN,json={},**options).status_code,403)
+        for body in ('{"session":1,"session":1}', '{"session":NaN}', '{"session":true,"id":4}'):
+            self.assertEqual(self.client.post(url,base_url=ORIGIN,data=body,content_type="application/json").status_code,400)
+        self.assertFalse(self.api.log)
+        self.assertEqual(self.client.post("/api/action",base_url=ORIGIN).status_code,404)
+        self.assertEqual(self.client.post("/offline/api/power",base_url=ORIGIN,json={"mode":1}).status_code,200)
+        self.assertFalse(self.api.log)
+        old=self.session
+        self.connect()
+        self.post("status",409,session=old)
+        os.environ["TRIMLIGHT_OFFLINE"]="false"
+        self.post("status",503)
+        del os.environ["TRIMLIGHT_OFFLINE"]
+        self.post("status",503)
+        self.assertFalse(self.api.writes)
+
+    def test_discovery_pins_and_disconnect(self):
+        self.post("connect",409,key="bad")
+        self.api.online=False
+        self.post("connect",409,key=KEY)
+        self.api.online=True
+        info=self.post("discover")
+        self.assertNotIn("mock-device",json.dumps(info))
+        self.connect()
+        self.api.missing=True
+        self.post("status",409)
+        self.api.missing=False
+        self.service.edge.pins[KEY]="invalid"
+        self.send("mode",409,mode=1)
+        self.post("disconnect")
+        self.service.tick()
+        self.assertFalse(self.api.writes)
+
+    def test_all_presets_crud_readback_manual_restore(self):
+        self.connect()
+        self.studio("create",name="Test Blue",preset=dict(Colors=["Blue"]))
+        self.studio("duplicate",name="Copy",source="Test Blue")
+        self.studio("edit",name="Copy",source="Copy",preset=dict(Colors=["Red"]))
+        self.studio("delete",name="Copy",confirm="Copy")
+        record=self.store.read()
+        self.assertEqual(len(record["identities"]),7)
+        for name,identity in record["identities"].items():
+            self.send("preset",identity=identity)
+            self.assertEqual(self.api.data["currentEffect"],compile_live(record["document"]["presets"][name],
+                              lib.zones(record["document"]["zones"])))
+        self.send("restore")
+        self.assertEqual(self.api.data["switchState"],0)
+        self.send("native",id=7)
+        self.send("brightness",brightness=26)
+        self.assertEqual(self.api.data["currentEffect"]["brightness"],26)
+        self.send("forget")
+        before=playback(self.api.data)
+        self.send("builtin",mode=3,speed=5,brightness=90,pixelLen=8,reverse=True)
+        self.send("restore")
+        self.assertEqual(playback(self.api.data),before)
+
+    def test_stale_selection_invalid_json_external_change_and_uncertain_write(self):
+        data=self.connect()
+        fields=dict(state=data["state"],revision=data["revision"],planRevision=data["planRevision"])
+        self.post("mode",400,mode=1,**fields)
+        self.post("mode",409,mode=1,confirm=False,**fields)
+        self.send("mode",400,mode=True)
+        self.send("preset",409,identity="missing")
+        self.studio("create",name="Test",preset=dict(Colors=["Blue"]))
+        self.send("mode",409,actual=data,mode=1)
+        self.assertFalse(self.api.writes)
+        self.send("mode",mode=1)
+        before=self.post("status")
+        self.api.data["currentEffect"]=pattern([99])
+        self.send("restore",409,actual=before)
+        self.send("restore",409)
+        self.assertEqual(len(self.api.writes),1)
+        self.send("forget")
+        with patch.object(self.api,"preview",side_effect=TimeoutError("private")) as preview:
+            reply=self.send("brightness",409,brightness=22)
+            self.assertNotIn("private",reply["error"])
+            preview.assert_called_once()
+        self.assertFalse(self.post("status")["canRestore"])
+
+    def plan(self):
+        return dict(zone="America/Chicago",owner="dashboard",rules=[dict(
+            days=[6],start="22:00",end="02:00",enabled=True,identity=self.store.read()["identities"]["Everyday"])])
+
+    def test_schedule_restart_reconnect_and_app_override(self):
+        self.connect()
+        plan=self.plan()
+        self.send("save",plan=plan)
+        self.start()
+        self.assertEqual(self.connect()["plan"],plan)
+        now=datetime(2026,1,5,7,tzinfo=timezone.utc)
+        self.service.tick(now)
+        self.assertFalse(self.api.writes)
+        self.send("arm")
+        self.assertFalse(self.api.writes)
+        self.api.online=False
+        self.service.tick(now)
+        self.assertFalse(self.api.writes)
+        self.api.online=True
+        self.service.tick(now)
+        self.service.tick(now)
+        self.assertEqual(len(self.api.writes),2)
+        self.api.data["currentEffect"]=pattern([88])
+        self.service.tick(now)
+        self.assertIsNone(self.service.armed)
+        self.assertEqual(len(self.api.writes),2)
+
+    def test_conflicts_native_ownership_and_end(self):
+        self.connect()
+        plan=self.plan()
+        overlap=dict(plan["rules"][0],days=[0],start="01:00")
+        self.send("save",409,plan=dict(plan,rules=plan["rules"]+[overlap]))
+        self.send("save",plan=plan)
+        self.api.data["daily"]=[dict(enable=True)]
+        self.send("arm",409)
+        self.api.data["daily"]=[dict(enable=False)]
+        self.send("arm")
+        self.service.tick(datetime(2026,1,5,6,tzinfo=timezone.utc))
+        self.service.tick(datetime(2026,1,5,8,tzinfo=timezone.utc))
+        self.assertEqual(self.api.writes[-1],("mode",0))
+        self.post("pause")
+        self.assertFalse(self.service.armed)
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "Requires Playwright")
+    def test_browser_live_session_with_fake_controller(self):
+        from playwright.sync_api import sync_playwright, expect
+        failures = []
+        app_client = self.app.test_client()
+
+        def intercept(route):
+            req = route.request
+            if not req.url.startswith(ORIGIN + "/"):
+                failures.append("Unexpected network access")
+                route.abort()
+                return
+            headers = {"Authorization": AUTH}
+            for key in ("origin","content-type","x-csrf-token"):
+                if key in req.headers:
+                    headers[key] = req.headers[key]
+            with patch.object(os, "environ", ENV.copy()):
+                reply = app_client.open(req.url[len(ORIGIN):], base_url=ORIGIN, headers=headers,
+                                        method=req.method, data=req.post_data)
+            if reply.status_code != 200:
+                failures.append((req.url, reply.status_code, reply.data[:150]))
+            route.fulfill(status=reply.status_code, headers=dict(reply.headers), body=reply.data)
+
+        with patch.object(os,"environ",self.original_env), sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=shutil.which("chromium"), headless=True,
+                args=["--disable-background-networking","--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND"])
+            try:
+                context=browser.new_context(offline=True,service_workers="block",reduced_motion="reduce")
+                context.route("**/*",intercept)
+                page=context.new_page()
+                page.set_default_timeout(6000)
+                page.on("pageerror",lambda error:failures.append(str(error)))
+                page.on("dialog",lambda dialog:dialog.accept())
+                page.goto(ORIGIN+"/")
+                expect(page.locator("#edge-status")).to_contain_text("No controller selected")
+                self.assertFalse(self.api.log)
+                page.click("#edge-discover")
+                expect(page.locator("#edge-device")).to_contain_text("Mock <b>Edge</b>")
+                page.click("#edge-connect")
+                expect(page.locator("#edge-send")).to_be_enabled()
+                self.assertFalse(self.api.writes)
+                page.click("#lib-new")
+                page.fill("#lib-name","Test Blue")
+                page.fill("#lib-base .lib-colors input","Blue")
+                page.click("#lib-preview")
+                expect(page.locator("#sim-map i").first).to_have_css("color","rgb(0, 0, 255)")
+                page.click("#lib-save")
+                expect(page.locator("#lib-message")).to_contain_text("Saved locally")
+                self.assertFalse(self.api.writes)
+                page.click("#edge-refresh")
+                page.select_option("#edge-preset",label="Test Blue")
+                page.click("#edge-send")
+                expect(page.locator("#edge-result")).to_contain_text("readback verified")
+                expect(page.locator("#edge-restore")).to_be_enabled()
+                self.assertEqual(static_frame(self.api.data["currentEffect"]),[255]*387)
+                page.click("#edge-restore")
+                expect(page.locator("#edge-actual")).to_contain_text("Off")
+                page.locator("#edge summary").nth(1).click()
+                expect(page.locator("#edge-zones input[type=checkbox]")).to_have_count(18)
+                page.locator("#edge-zones input[type=checkbox]").last.check()
+                page.click("#edge-apply")
+                expect(page.locator("#edge-actual")).to_contain_text("Manual")
+                self.assertEqual(static_frame(self.api.data["currentEffect"]),[0]*377+[0x007aff]*10)
+                page.locator("#edge summary").last.click()
+                page.click("#edge-add")
+                page.click("#edge-save")
+                expect(page.locator("#edge-result")).to_contain_text("Local plan saved")
+                page.click("#edge-stop")
+                expect(page.locator("#edge-connected")).to_be_hidden()
+                self.assertIsNone(self.service.edge.selected)
+                self.assertFalse(failures,failures)
+            finally:
+                browser.close()
+
+    def test_transition_interference_stops_both_effect_routes(self):
+        for mode in (0, 2):
+            for native in (None, 7):
+                for field, value in (("currentEffect", pattern([0xff0000])),
+                                     ("currentEffect", None), ("switchState", mode),
+                                     ("daily", [dict(enable=True)]), ("effects", [])):
+                    with self.subTest(mode=mode, native=native, field=field, value=value):
+                        api = Fake()
+                        api.data["switchState"] = mode
+                        def compete(seconds):
+                            if seconds == 2:
+                                api.data[field] = value
+                        edge = Controller(api, {KEY}, compete)
+                        edge.selected = KEY
+                        row, data = edge.read()
+                        target = dict(mode=1, effect=pattern([0x123456 if native else 255]))
+                        with self.assertRaises(EdgeError):
+                            edge.apply(row, data, target, native)
+                        self.assertEqual(api.writes, [("mode", 1)])
+                        self.assertEqual(api.data[field], value)
+
+    def test_manual_restore_and_native_transition(self):
+        self.api.data["switchState"] = 1
+        initial = playback(self.api.data)
+        self.connect()
+        for mode in (0, 2):
+            self.send("mode", mode=mode)
+            self.send("restore")
+            self.assertEqual(playback(self.api.data), initial)
+        self.send("mode", mode=2)
+        self.send("native", id=7)
+        self.assertEqual(self.api.writes[-2:], [("mode", 1), ("view", 7)])
+
+    def test_missing_transition_baseline_requires_separate_manual_on(self):
+        self.connect()
+        for field in ("currentEffect", "daily", "effects"):
+            value = self.api.data.pop(field)
+            self.send("preset", 409, identity=self.store.read()["identities"]["Everyday"])
+            self.assertEqual(self.api.writes, [])
+            self.assertIsNone(self.service.backup)
+            self.api.data[field] = value
+        del self.api.data["currentEffect"]
+        self.service.edge.pause = lambda _: self.api.data.update(currentEffect=pattern([1]))
+        self.send("mode", mode=1)
+        self.assertEqual(self.api.writes, [("mode", 1)])
+
+    def test_external_change_during_restore_blocks_replay(self):
+        self.api.data["switchState"] = 1
+        self.connect()
+        self.send("mode", mode=0)
+        self.service.edge.pause = lambda _: self.api.data.update(currentEffect=pattern([888]))
+        self.send("restore", 409)
+        self.send("restore", 409)
+        self.assertEqual(self.api.writes, [("mode", 0), ("mode", 1)])
+        self.assertEqual(self.api.data["currentEffect"], pattern([888]))
+
+    def test_scheduler_never_retries_interrupted_transition(self):
+        self.connect()
+        self.send("save", plan=self.plan())
+        self.send("arm")
+        self.service.edge.pause = lambda _: self.api.data.update(currentEffect=pattern([888]))
+        now = datetime(2026, 1, 5, 7, tzinfo=timezone.utc)
+        self.service.tick(now)
+        self.service.tick(now)
+        self.assertIsNone(self.service.armed)
+        self.assertEqual(self.api.writes, [("mode", 1)])
+
+    def test_final_readback_rejects_native_drift(self):
+        self.api.data["switchState"] = 1
+        self.connect()
+        self.service.edge.pause = lambda _: self.api.data.update(daily=[dict(enable=True)])
+        self.send("native", 409, id=7)
+        self.assertEqual(self.api.writes, [("view", 7)])
+        self.assertFalse(self.post("status")["canRestore"])
+
+    def test_controller_change_between_mode_and_preview(self):
+        self.connect()
+        original = self.api.mode
+        def concurrent_change(device, mode):
+            original(device, mode)
+            self.api.data["daily"] = [dict(enable=True)]
+        with patch.object(self.api, "mode", side_effect=concurrent_change):
+            self.send("preset",409,identity=self.store.read()["identities"]["Everyday"])
+        self.assertEqual(self.api.writes,[("mode",1)])
+        self.assertFalse(self.post("status")["canRestore"])
+
+    def test_pause_if_schedule_write_fails_and_no_automatic_replay(self):
+        self.connect()
+        self.send("save",plan=self.plan())
+        self.send("arm")
+        now=datetime(2026,1,5,7,tzinfo=timezone.utc)
+        with patch.object(self.api,"preview",side_effect=TimeoutError()) as attempted:
+            self.service.tick(now)
+            self.service.tick(now)
+            attempted.assert_called_once()
+        self.assertIsNone(self.service.armed)
+        self.assertIn("uncertain",self.service.note)
+
+    def test_recovery_blocks_edge_and_rejects_stale_plans(self):
+        self.connect()
+        before=self.post("status")
+        self.send("save",plan=self.plan())
+        self.send("save",409,actual=before,plan=self.plan())
+        self.studio("create",name="New",preset=dict(Colors=["Green"]))
+        (self.store.directory/(lib.revision(self.store.read())+".json")).unlink()
+        self.start()
+        self.api.log.clear()
+        self.post("discover",409)
+        self.assertFalse(self.api.log)
+
+
+class EnrollmentTests(unittest.TestCase):
+    def test_private_synthetic_enrollment_and_rotation(self):
+        from companion_config import save
+        from trimlight_edge import credentials
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(os,"environ",ENV.copy()))
+            if os.name == "nt":
+                vault=stack.enter_context(patch("keyring.backends.Windows.WinVaultKeyring")).return_value
+                vault.get_password.side_effect=lambda *args:vault.set_password.call_args.args[2]
+            else:
+                root=Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+                stack.enter_context(patch.object(Path,"home",return_value=root))
+            for value in ("synthetic-a","synthetic-b"):
+                save(json.dumps(dict(client_id="fixture",client_secret=value)))
+                self.assertEqual(credentials(),("fixture",value))
+            if os.name != "nt":
+                file=root/".config"/"trimlight-companion"/"edge.json"
+                self.assertEqual(file.stat().st_mode & 0o777,0o600)
+                file.chmod(0o644)
+                with self.assertRaises(EdgeError):
+                    credentials()
+            os.environ["TRIMLIGHT_OFFLINE"]="0"
+            with self.assertRaises(OfflineError):
+                credentials()
