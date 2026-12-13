@@ -1,0 +1,26 @@
+# Credentials and secrets
+credentials.json
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Python generated files
+__pycache__/
+*.pyc
+.venv/
+
+# Backups and temporary files
+*.bak
+*.backup*
+*.before-*
+*.tar.gz
+*.log
+
+# Controller state and session data
+zone-control-state*.json
+active-effect.json
+animated-zone-state.json
+animation-preview-session*.json

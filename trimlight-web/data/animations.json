@@ -1,0 +1,993 @@
+{
+  "version": 1,
+  "source": "Trimlight V2 API Documentation",
+  "custom": [
+    {
+      "mode": 0,
+      "name": "Static",
+      "category": 1
+    },
+    {
+      "mode": 1,
+      "name": "Chase Forward",
+      "category": 1
+    },
+    {
+      "mode": 2,
+      "name": "Chase Backward",
+      "category": 1
+    },
+    {
+      "mode": 3,
+      "name": "Chase Middle to Out",
+      "category": 1
+    },
+    {
+      "mode": 4,
+      "name": "Chase Out to Middle",
+      "category": 1
+    },
+    {
+      "mode": 5,
+      "name": "Stars",
+      "category": 1
+    },
+    {
+      "mode": 6,
+      "name": "Breath",
+      "category": 1
+    },
+    {
+      "mode": 7,
+      "name": "Comet Forward",
+      "category": 1
+    },
+    {
+      "mode": 8,
+      "name": "Comet Backward",
+      "category": 1
+    },
+    {
+      "mode": 9,
+      "name": "Comet Middle to Out",
+      "category": 1
+    },
+    {
+      "mode": 10,
+      "name": "Comet Out to Middle",
+      "category": 1
+    },
+    {
+      "mode": 11,
+      "name": "Wave Forward",
+      "category": 1
+    },
+    {
+      "mode": 12,
+      "name": "Wave Backward",
+      "category": 1
+    },
+    {
+      "mode": 13,
+      "name": "Wave Middle to Out",
+      "category": 1
+    },
+    {
+      "mode": 14,
+      "name": "Wave Out to Middle",
+      "category": 1
+    },
+    {
+      "mode": 15,
+      "name": "Strobe",
+      "category": 1
+    },
+    {
+      "mode": 16,
+      "name": "Solid Fade",
+      "category": 1
+    }
+  ],
+  "builtin": [
+    {
+      "mode": 0,
+      "name": "Rainbow Gradual Chase",
+      "category": 0
+    },
+    {
+      "mode": 1,
+      "name": "Rainbow Comet",
+      "category": 0
+    },
+    {
+      "mode": 2,
+      "name": "Rainbow Segment",
+      "category": 0
+    },
+    {
+      "mode": 3,
+      "name": "Rainbow Wave",
+      "category": 0
+    },
+    {
+      "mode": 4,
+      "name": "Rainbow Meteor",
+      "category": 0
+    },
+    {
+      "mode": 5,
+      "name": "Rainbow Gradual",
+      "category": 0
+    },
+    {
+      "mode": 6,
+      "name": "Rainbow Jump",
+      "category": 0
+    },
+    {
+      "mode": 7,
+      "name": "Rainbow Stars",
+      "category": 0
+    },
+    {
+      "mode": 8,
+      "name": "Rainbow Fade In Out",
+      "category": 0
+    },
+    {
+      "mode": 9,
+      "name": "Rainbow Spin",
+      "category": 0
+    },
+    {
+      "mode": 10,
+      "name": "Red Stacking",
+      "category": 0
+    },
+    {
+      "mode": 11,
+      "name": "Green Stacking",
+      "category": 0
+    },
+    {
+      "mode": 12,
+      "name": "Blue Stacking",
+      "category": 0
+    },
+    {
+      "mode": 13,
+      "name": "Yellow Stacking",
+      "category": 0
+    },
+    {
+      "mode": 14,
+      "name": "Cyan Stacking",
+      "category": 0
+    },
+    {
+      "mode": 15,
+      "name": "Purple Stacking",
+      "category": 0
+    },
+    {
+      "mode": 16,
+      "name": "White Stacking",
+      "category": 0
+    },
+    {
+      "mode": 17,
+      "name": "Full Color Stack",
+      "category": 0
+    },
+    {
+      "mode": 18,
+      "name": "Red to Green Stack",
+      "category": 0
+    },
+    {
+      "mode": 19,
+      "name": "Green to Blue Stack",
+      "category": 0
+    },
+    {
+      "mode": 20,
+      "name": "Blue to Yellow Stack",
+      "category": 0
+    },
+    {
+      "mode": 21,
+      "name": "Yellow to Cyan Stack",
+      "category": 0
+    },
+    {
+      "mode": 22,
+      "name": "Cyan to Purple Stack",
+      "category": 0
+    },
+    {
+      "mode": 23,
+      "name": "Purple to White Stack",
+      "category": 0
+    },
+    {
+      "mode": 24,
+      "name": "Red Comet",
+      "category": 0
+    },
+    {
+      "mode": 25,
+      "name": "Green Comet",
+      "category": 0
+    },
+    {
+      "mode": 26,
+      "name": "Blue Comet",
+      "category": 0
+    },
+    {
+      "mode": 27,
+      "name": "Yellow Comet",
+      "category": 0
+    },
+    {
+      "mode": 28,
+      "name": "Cyan Comet",
+      "category": 0
+    },
+    {
+      "mode": 29,
+      "name": "Purple Comet",
+      "category": 0
+    },
+    {
+      "mode": 30,
+      "name": "White Comet",
+      "category": 0
+    },
+    {
+      "mode": 31,
+      "name": "Red Meteor",
+      "category": 0
+    },
+    {
+      "mode": 32,
+      "name": "Green Meteor",
+      "category": 0
+    },
+    {
+      "mode": 33,
+      "name": "Blue Meteor",
+      "category": 0
+    },
+    {
+      "mode": 34,
+      "name": "Yellow Meteor",
+      "category": 0
+    },
+    {
+      "mode": 35,
+      "name": "Cyan Meteor",
+      "category": 0
+    },
+    {
+      "mode": 36,
+      "name": "Purple Meteor",
+      "category": 0
+    },
+    {
+      "mode": 37,
+      "name": "White Meteor",
+      "category": 0
+    },
+    {
+      "mode": 38,
+      "name": "Red Wave",
+      "category": 0
+    },
+    {
+      "mode": 39,
+      "name": "Green Wave",
+      "category": 0
+    },
+    {
+      "mode": 40,
+      "name": "Blue Wave",
+      "category": 0
+    },
+    {
+      "mode": 41,
+      "name": "Yellow Wave",
+      "category": 0
+    },
+    {
+      "mode": 42,
+      "name": "Cyan Wave",
+      "category": 0
+    },
+    {
+      "mode": 43,
+      "name": "Purple Wave",
+      "category": 0
+    },
+    {
+      "mode": 44,
+      "name": "White Wave",
+      "category": 0
+    },
+    {
+      "mode": 45,
+      "name": "Red Green Wave",
+      "category": 0
+    },
+    {
+      "mode": 46,
+      "name": "Red Blue Wave",
+      "category": 0
+    },
+    {
+      "mode": 47,
+      "name": "Red Yellow Wave",
+      "category": 0
+    },
+    {
+      "mode": 48,
+      "name": "Red Cyan Wave",
+      "category": 0
+    },
+    {
+      "mode": 49,
+      "name": "Red Purple Wave",
+      "category": 0
+    },
+    {
+      "mode": 50,
+      "name": "Red White Wave",
+      "category": 0
+    },
+    {
+      "mode": 51,
+      "name": "Green Blue Wave",
+      "category": 0
+    },
+    {
+      "mode": 52,
+      "name": "Green Yellow Wave",
+      "category": 0
+    },
+    {
+      "mode": 53,
+      "name": "Green Cyan Wave",
+      "category": 0
+    },
+    {
+      "mode": 54,
+      "name": "Green Purple Wave",
+      "category": 0
+    },
+    {
+      "mode": 55,
+      "name": "Green White Wave",
+      "category": 0
+    },
+    {
+      "mode": 56,
+      "name": "Blue Yellow Wave",
+      "category": 0
+    },
+    {
+      "mode": 57,
+      "name": "Blue Cyan Wave",
+      "category": 0
+    },
+    {
+      "mode": 58,
+      "name": "Blue Purple Wave",
+      "category": 0
+    },
+    {
+      "mode": 59,
+      "name": "Blue White Wave",
+      "category": 0
+    },
+    {
+      "mode": 60,
+      "name": "Yellow Cyan Wave",
+      "category": 0
+    },
+    {
+      "mode": 61,
+      "name": "Yellow Purple Wave",
+      "category": 0
+    },
+    {
+      "mode": 62,
+      "name": "Yellow White Wave",
+      "category": 0
+    },
+    {
+      "mode": 63,
+      "name": "Cyan Purple Wave",
+      "category": 0
+    },
+    {
+      "mode": 64,
+      "name": "Cyan White Wave",
+      "category": 0
+    },
+    {
+      "mode": 65,
+      "name": "Purple White Wave",
+      "category": 0
+    },
+    {
+      "mode": 66,
+      "name": "Red Dot Pulse",
+      "category": 0
+    },
+    {
+      "mode": 67,
+      "name": "Green Dot Pulse",
+      "category": 0
+    },
+    {
+      "mode": 68,
+      "name": "Blue Dot Pulse",
+      "category": 0
+    },
+    {
+      "mode": 69,
+      "name": "Yellow Dot Pulse",
+      "category": 0
+    },
+    {
+      "mode": 70,
+      "name": "Cyan Dot Pulse",
+      "category": 0
+    },
+    {
+      "mode": 71,
+      "name": "Purple Dot Pulse",
+      "category": 0
+    },
+    {
+      "mode": 72,
+      "name": "White Dot Pulse",
+      "category": 0
+    },
+    {
+      "mode": 73,
+      "name": "Red Green Blank Pulse",
+      "category": 0
+    },
+    {
+      "mode": 74,
+      "name": "Green Blue Blank Pulse",
+      "category": 0
+    },
+    {
+      "mode": 75,
+      "name": "Blue Yellow Blank Pulse",
+      "category": 0
+    },
+    {
+      "mode": 76,
+      "name": "Yellow Cyan Blank Pulse",
+      "category": 0
+    },
+    {
+      "mode": 77,
+      "name": "Cyan Purple Blank Pulse",
+      "category": 0
+    },
+    {
+      "mode": 78,
+      "name": "Purple White Blank Pulse",
+      "category": 0
+    },
+    {
+      "mode": 79,
+      "name": "Red with Purple Pulse",
+      "category": 0
+    },
+    {
+      "mode": 80,
+      "name": "Green with Cyan Pulse",
+      "category": 0
+    },
+    {
+      "mode": 81,
+      "name": "Blue with Yellow Pulse",
+      "category": 0
+    },
+    {
+      "mode": 82,
+      "name": "Yellow with Blue Pulse",
+      "category": 0
+    },
+    {
+      "mode": 83,
+      "name": "Cyan with Green Pulse",
+      "category": 0
+    },
+    {
+      "mode": 84,
+      "name": "Purple with Purple Pulse",
+      "category": 0
+    },
+    {
+      "mode": 85,
+      "name": "Red Comet Spin",
+      "category": 0
+    },
+    {
+      "mode": 86,
+      "name": "Green Comet Spin",
+      "category": 0
+    },
+    {
+      "mode": 87,
+      "name": "Blue Comet Spin",
+      "category": 0
+    },
+    {
+      "mode": 88,
+      "name": "Yellow Comet Spin",
+      "category": 0
+    },
+    {
+      "mode": 89,
+      "name": "Cyan Comet Spin",
+      "category": 0
+    },
+    {
+      "mode": 90,
+      "name": "Purple Comet Spin",
+      "category": 0
+    },
+    {
+      "mode": 91,
+      "name": "White Comet Spin",
+      "category": 0
+    },
+    {
+      "mode": 92,
+      "name": "Red Dot Spin",
+      "category": 0
+    },
+    {
+      "mode": 93,
+      "name": "Green Dot Spin",
+      "category": 0
+    },
+    {
+      "mode": 94,
+      "name": "Blue Dot Spin",
+      "category": 0
+    },
+    {
+      "mode": 95,
+      "name": "Yellow Dot Spin",
+      "category": 0
+    },
+    {
+      "mode": 96,
+      "name": "Cyan Dot Spin",
+      "category": 0
+    },
+    {
+      "mode": 97,
+      "name": "Purple Dot Spin",
+      "category": 0
+    },
+    {
+      "mode": 98,
+      "name": "White Dot Spin",
+      "category": 0
+    },
+    {
+      "mode": 99,
+      "name": "Red Segment Spin",
+      "category": 0
+    },
+    {
+      "mode": 100,
+      "name": "Green Segment Spin",
+      "category": 0
+    },
+    {
+      "mode": 101,
+      "name": "Blue Segment Spin",
+      "category": 0
+    },
+    {
+      "mode": 102,
+      "name": "Yellow Segment Spin",
+      "category": 0
+    },
+    {
+      "mode": 103,
+      "name": "Cyan Segment Spin",
+      "category": 0
+    },
+    {
+      "mode": 104,
+      "name": "Purple Segment Spin",
+      "category": 0
+    },
+    {
+      "mode": 105,
+      "name": "White Segment Spin",
+      "category": 0
+    },
+    {
+      "mode": 106,
+      "name": "Red Green Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 107,
+      "name": "Red Blue Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 108,
+      "name": "Red Yellow Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 109,
+      "name": "Red Cyan Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 110,
+      "name": "Red Purple Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 111,
+      "name": "Red White Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 112,
+      "name": "Green Blue Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 113,
+      "name": "Green Yellow Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 114,
+      "name": "Green Cyan Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 115,
+      "name": "Green Purple Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 116,
+      "name": "Green White Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 117,
+      "name": "Blue Yellow Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 118,
+      "name": "Blue Cyan Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 119,
+      "name": "Blue Purple Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 120,
+      "name": "Blue White Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 121,
+      "name": "Yellow Cyan Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 122,
+      "name": "Yellow Purple Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 123,
+      "name": "Yellow White Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 124,
+      "name": "Cyan Purple Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 125,
+      "name": "Cyan White Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 126,
+      "name": "Purple White Gradual Snake",
+      "category": 0
+    },
+    {
+      "mode": 127,
+      "name": "Red White Blank Snake",
+      "category": 0
+    },
+    {
+      "mode": 128,
+      "name": "Green White Blank Snake",
+      "category": 0
+    },
+    {
+      "mode": 129,
+      "name": "Blue White Blank Snake",
+      "category": 0
+    },
+    {
+      "mode": 130,
+      "name": "Yellow White Blank Snake",
+      "category": 0
+    },
+    {
+      "mode": 131,
+      "name": "Cyan White Blank Snake",
+      "category": 0
+    },
+    {
+      "mode": 132,
+      "name": "Purple White Blank Snake",
+      "category": 0
+    },
+    {
+      "mode": 133,
+      "name": "Green Yellow White Snake",
+      "category": 0
+    },
+    {
+      "mode": 134,
+      "name": "Red Green White Snake",
+      "category": 0
+    },
+    {
+      "mode": 135,
+      "name": "Red Yellow Snake",
+      "category": 0
+    },
+    {
+      "mode": 136,
+      "name": "Red White Snake",
+      "category": 0
+    },
+    {
+      "mode": 137,
+      "name": "Green White Snake",
+      "category": 0
+    },
+    {
+      "mode": 138,
+      "name": "Red Stars",
+      "category": 0
+    },
+    {
+      "mode": 139,
+      "name": "Green Stars",
+      "category": 0
+    },
+    {
+      "mode": 140,
+      "name": "Blue Stars",
+      "category": 0
+    },
+    {
+      "mode": 141,
+      "name": "Yellow Stars",
+      "category": 0
+    },
+    {
+      "mode": 142,
+      "name": "Cyan Stars",
+      "category": 0
+    },
+    {
+      "mode": 143,
+      "name": "Purple Stars",
+      "category": 0
+    },
+    {
+      "mode": 144,
+      "name": "White Stars",
+      "category": 0
+    },
+    {
+      "mode": 145,
+      "name": "Red Background Stars",
+      "category": 0
+    },
+    {
+      "mode": 146,
+      "name": "Green Background Stars",
+      "category": 0
+    },
+    {
+      "mode": 147,
+      "name": "Blue Background Stars",
+      "category": 0
+    },
+    {
+      "mode": 148,
+      "name": "Yellow Background Stars",
+      "category": 0
+    },
+    {
+      "mode": 149,
+      "name": "Cyan Background Stars",
+      "category": 0
+    },
+    {
+      "mode": 150,
+      "name": "Purple Background Stars",
+      "category": 0
+    },
+    {
+      "mode": 151,
+      "name": "Red White Background Stars",
+      "category": 0
+    },
+    {
+      "mode": 152,
+      "name": "Green White Background Stars",
+      "category": 0
+    },
+    {
+      "mode": 153,
+      "name": "Blue White Background Stars",
+      "category": 0
+    },
+    {
+      "mode": 154,
+      "name": "Yellow White Background Stars",
+      "category": 0
+    },
+    {
+      "mode": 155,
+      "name": "Cyan White Background Stars",
+      "category": 0
+    },
+    {
+      "mode": 156,
+      "name": "Purple White Background Stars",
+      "category": 0
+    },
+    {
+      "mode": 157,
+      "name": "White White Background Stars",
+      "category": 0
+    },
+    {
+      "mode": 158,
+      "name": "Red Breath",
+      "category": 0
+    },
+    {
+      "mode": 159,
+      "name": "Green Breath",
+      "category": 0
+    },
+    {
+      "mode": 160,
+      "name": "Blue Breath",
+      "category": 0
+    },
+    {
+      "mode": 161,
+      "name": "Yellow Breath",
+      "category": 0
+    },
+    {
+      "mode": 162,
+      "name": "Cyan Breath",
+      "category": 0
+    },
+    {
+      "mode": 163,
+      "name": "Purple Breath",
+      "category": 0
+    },
+    {
+      "mode": 164,
+      "name": "White Breath",
+      "category": 0
+    },
+    {
+      "mode": 165,
+      "name": "Red Yellow Fire",
+      "category": 0
+    },
+    {
+      "mode": 166,
+      "name": "Red Purple Fire",
+      "category": 0
+    },
+    {
+      "mode": 167,
+      "name": "Green Yellow Fire",
+      "category": 0
+    },
+    {
+      "mode": 168,
+      "name": "Green Cyan Fire",
+      "category": 0
+    },
+    {
+      "mode": 169,
+      "name": "Blue Purple Fire",
+      "category": 0
+    },
+    {
+      "mode": 170,
+      "name": "Blue Cyan Fire",
+      "category": 0
+    },
+    {
+      "mode": 171,
+      "name": "Red Strobe",
+      "category": 0
+    },
+    {
+      "mode": 172,
+      "name": "Green Strobe",
+      "category": 0
+    },
+    {
+      "mode": 173,
+      "name": "Blue Strobe",
+      "category": 0
+    },
+    {
+      "mode": 174,
+      "name": "Yellow Strobe",
+      "category": 0
+    },
+    {
+      "mode": 175,
+      "name": "Cyan Strobe",
+      "category": 0
+    },
+    {
+      "mode": 176,
+      "name": "Purple Strobe",
+      "category": 0
+    },
+    {
+      "mode": 177,
+      "name": "White Strobe",
+      "category": 0
+    },
+    {
+      "mode": 178,
+      "name": "Red Blue White Strobe",
+      "category": 0
+    },
+    {
+      "mode": 179,
+      "name": "Full Color Strobe",
+      "category": 0
+    }
+  ]
+}
