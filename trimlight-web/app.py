@@ -1,8 +1,26 @@
+import sys
 from pathlib import Path
+
+# Direct execution puts only the web directory on the application search path.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+try:
+    from trimlight_safety import (live_call, load_live_cli, offline_response,
+                                  require_live, run_controller)
+finally:
+    sys.path.pop(0)
+
+require_live()
+
 from flask import Flask, jsonify, render_template_string, request
 from importlib.metadata import version
 
 app = Flask(__name__)
+
+
+@app.before_request
+def block_offline_requests():
+    return offline_response(jsonify)
+
 
 HTML = r"""
 <!DOCTYPE html>
@@ -2073,16 +2091,9 @@ def home():
 @app.route("/api/controller")
 def controller():
     try:
-        import importlib.util
+        cli = load_live_cli()
 
-        cli_path = str(Path.home() / "trimlight-cli.py")
-        spec = importlib.util.spec_from_file_location(
-            "trimlight_cli", cli_path
-        )
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
-
-        response = cli.api_get("oauth/resources/devices")
+        response = live_call(cli.api_get, "oauth/resources/devices")
         devices = response.get("data") or []
 
         if not devices:
@@ -2345,7 +2356,7 @@ def action():
         return jsonify({"error": "Invalid command"}), 400
 
     try:
-        result = subprocess.run(
+        result = run_controller(
             args,
             capture_output=True,
             text=True,
@@ -2398,7 +2409,7 @@ def start_zone_mode():
     ]
 
     try:
-        result = subprocess.run(
+        result = run_controller(
             args,
             capture_output=True,
             text=True,
@@ -2433,7 +2444,6 @@ def api_zone_on():
             error="Static color commands are disabled during animated control."
         ), 409
 
-    import subprocess
     import sys
 
     data = request.get_json(silent=True) or {}
@@ -2442,7 +2452,7 @@ def api_zone_on():
     if type(zone) is not int or not 1 <= zone <= 18:
         return jsonify(success=False, error="Invalid zone number"), 400
 
-    result = subprocess.run(
+    result = run_controller(
         [sys.executable, str(Path.home() / "trimlight-cli.py"),
          "zone-on", str(zone)],
         capture_output=True,
@@ -2498,7 +2508,7 @@ def set_zone_color():
     ]
 
     try:
-        result = subprocess.run(
+        result = run_controller(
             args,
             capture_output=True,
             text=True,
@@ -2528,10 +2538,9 @@ def set_zone_color():
 
 
 def _run_animated_zone_command(*arguments):
-    import subprocess
     import sys
 
-    result = subprocess.run(
+    result = run_controller(
         [
             sys.executable,
             str(Path.home() / "trimlight-cli.py"),
@@ -2805,22 +2814,15 @@ def get_zones():
 @app.route("/api/schedules")
 def schedules():
     try:
-        import importlib.util
+        cli = load_live_cli()
 
-        spec = importlib.util.spec_from_file_location(
-            "trimlight_cli",
-            str(Path.home() / "trimlight-cli.py")
-        )
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
-
-        devices = cli.api_get("oauth/resources/devices").get("data") or []
+        devices = live_call(cli.api_get, "oauth/resources/devices").get("data") or []
 
         if len(devices) != 1:
             return jsonify({"error": "Controller not found"}), 502
 
         device_id = devices[0]["deviceId"]
-        result = cli.api_post("device/get", device_id, {})
+        result = live_call(cli.api_post, "device/get", device_id, {})
 
         if result.get("code") != 0:
             return jsonify({"error": "Schedule retrieval failed"}), 502
@@ -2875,7 +2877,6 @@ def schedules():
 
 @app.route("/api/schedules/save", methods=["POST"])
 def save_schedule():
-    import importlib.util
 
     def valid_time(value):
         return (
@@ -2946,21 +2947,16 @@ def save_schedule():
         if not valid_time(proposed.get("endTime")):
             return jsonify({"error": "Invalid end time"}), 400
 
-        spec = importlib.util.spec_from_file_location(
-            "trimlight_cli",
-            str(Path.home() / "trimlight-cli.py")
-        )
-        cli = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cli)
+        cli = load_live_cli()
 
-        devices = cli.api_get("oauth/resources/devices").get("data") or []
+        devices = live_call(cli.api_get, "oauth/resources/devices").get("data") or []
 
         if len(devices) != 1:
             return jsonify({"error": "Controller not found"}), 502
 
         device_id = devices[0]["deviceId"]
 
-        before = cli.api_post("device/get", device_id, {}).get("payload") or {}
+        before = live_call(cli.api_post, "device/get", device_id, {}).get("payload") or {}
 
         matching = [
             item for item in before.get("daily") or []
@@ -3034,9 +3030,9 @@ def save_schedule():
             "currentDate": {"month": month, "day": day}
         }
 
-        cli.api_post("device/daily/save", device_id, save_payload)
+        live_call(cli.api_post, "device/daily/save", device_id, save_payload)
 
-        after = cli.api_post("device/get", device_id, {}).get("payload") or {}
+        after = live_call(cli.api_post, "device/get", device_id, {}).get("payload") or {}
 
         verified = [
             item for item in after.get("daily") or []
@@ -3305,20 +3301,12 @@ _animation_preview_lock = __import__("threading").Lock()
 
 
 def _animation_preview_cli():
-    import importlib.util
-
-    path = Path.home() / "trimlight-cli.py"
-    spec = importlib.util.spec_from_file_location(
-        "trimlight_preview_cli", str(path)
-    )
-    cli = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cli)
-    return cli
+    return load_live_cli("trimlight_preview_cli")
 
 
 def _animation_preview_controller(cli):
     devices = (
-        cli.api_get("oauth/resources/devices").get("data") or []
+        live_call(cli.api_get, "oauth/resources/devices").get("data") or []
     )
 
     if len(devices) != 1:
@@ -3326,7 +3314,7 @@ def _animation_preview_controller(cli):
 
     device_id = devices[0]["deviceId"]
 
-    result = cli.api_post("device/get", device_id, {})
+    result = live_call(cli.api_post, "device/get", device_id, {})
     payload = result.get("payload") or {}
 
     mode = payload.get("switchState")
@@ -3429,13 +3417,13 @@ def animation_preview_start():
                 ), 409
 
         if payload["switchState"] != 1:
-            cli.api_post(
+            live_call(cli.api_post,
                 "device/update",
                 device_id,
                 {"switchState": 1}
             )
 
-        cli.api_post(
+        live_call(cli.api_post,
             "device/effect/preview",
             device_id,
             effect
@@ -3517,13 +3505,13 @@ def animation_preview_restore():
             effect = _validate_animation_preview(effect)
 
             if payload["switchState"] != 1:
-                cli.api_post(
+                live_call(cli.api_post,
                     "device/update",
                     device_id,
                     {"switchState": 1}
                 )
 
-            cli.api_post(
+            live_call(cli.api_post,
                 "device/effect/preview",
                 device_id,
                 effect
@@ -3532,7 +3520,7 @@ def animation_preview_restore():
             message = "Previous Manual effect restored."
 
         elif original_mode == 2:
-            cli.api_post(
+            live_call(cli.api_post,
                 "device/update",
                 device_id,
                 {"switchState": 2}
@@ -3541,7 +3529,7 @@ def animation_preview_restore():
             message = "Controller returned to Timer mode."
 
         elif original_mode == 0:
-            cli.api_post(
+            live_call(cli.api_post,
                 "device/update",
                 device_id,
                 {"switchState": 0}
