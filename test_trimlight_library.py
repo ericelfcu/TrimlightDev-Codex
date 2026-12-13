@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import trimlight_storage as storage
 from test_trimlight_offline import ENV, activation, authorized
 from trimlight_library import LibraryStore, LibraryError, samples, revision
 from trimlight_offline import create_dashboard, ORIGIN
@@ -114,9 +115,12 @@ class LibraryTests(unittest.TestCase):
         self.post("library/import", document=edited)
         self.restart()
         self.assertEqual(self.get()["document"], edited)
-        self.assertEqual(self.directory.stat().st_mode & 0o777, 0o700)
-        for path in self.directory.iterdir():
-            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        if os.name == "nt":
+            self.assertTrue(all(storage.safe_entry(p.lstat()) for p in [self.directory, *self.directory.iterdir()]))
+        else:
+            self.assertEqual(self.directory.stat().st_mode & 0o777, 0o700)
+            for path in self.directory.iterdir():
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_zone_effects_preview_without_writes_and_scheduling(self):
         original = self.get()
@@ -172,7 +176,7 @@ class LibraryTests(unittest.TestCase):
     def test_failed_write_never_replaces_library(self):
         self.post("library/create", name="Keep", preset=dict(Colors=["White"]))
         old = self.get()
-        with patch("trimlight_library.os.replace", side_effect=OSError("mock")):
+        with patch("trimlight_storage.publish", side_effect=OSError("mock")):
             self.post("library/delete", 503, name="Keep", confirm="Keep")
         self.assertEqual(old, self.get())
         self.restart()
@@ -182,7 +186,14 @@ class LibraryTests(unittest.TestCase):
 
     def test_linked_store_fails_closed(self):
         self.directory.mkdir(mode=0o700)
-        (self.directory / "library.json").symlink_to(self.directory / "missing.json")
+        linked = self.directory / "library.json"
+        if os.name == "nt":
+            # Hard links do not require Developer Mode or elevated privileges.
+            target = self.directory.parent / "target.json"
+            target.write_text(json.dumps(samples()))
+            os.link(target, linked)
+        else:
+            linked.symlink_to(self.directory / "missing.json")
         with self.assertRaises(LibraryError):
             self.restart()
 
@@ -213,10 +224,17 @@ class LibraryTests(unittest.TestCase):
         self.post("library/create", name="Lamp", preset=dict(Colors=["Blue"]))
         refs = json.loads((self.directory/"manifest.json").read_text())
         path = self.directory/(refs["current"]+".json")
-        path.chmod(0o644)
+        if os.name == "nt":
+            alias = self.directory.parent / "linked.json"
+            os.link(path, alias)
+        else:
+            path.chmod(0o644)
         self.restart()
         self.assertTrue(self.get()["recovery"])
-        path.chmod(0o600)
+        if os.name == "nt":
+            alias.unlink()
+        else:
+            path.chmod(0o600)
         path.write_text("{}")
         self.restart()
         self.assertTrue(self.get()["recovery"])
@@ -245,12 +263,12 @@ class LibraryTests(unittest.TestCase):
     def test_failed_publication_preserves_both_versions(self):
         self.post("library/create", name="Keep", preset=dict(Colors=["White"]))
         before, backup = self.get(), self.get("library/backup")
-        replace = os.replace
+        replace = storage.publish
         def fail_publish(src, dest):
             if dest.name in ("library.json", "manifest.json"):
                 raise OSError("injected")
             replace(src, dest)
-        with patch("trimlight_library.os.replace", side_effect=fail_publish):
+        with patch("trimlight_storage.publish", side_effect=fail_publish):
             self.post("library/delete", 503, name="Keep", confirm="Keep")
         self.restart()
         self.assertEqual(before, self.get())
@@ -318,8 +336,11 @@ class LibraryTests(unittest.TestCase):
     def test_transaction_fault_matrix(self):
         # Inject at each file sync, directory sync and atomic publication.
         # A fault after the commit point may leave the new complete pair visible.
-        for initial, stages in ((True, {"fsync": 6, "replace": 4}),
-                                (False, {"fsync": 4, "replace": 2})):
+        matrix = ((True, {"fsync": 6, "replace": 4}), (False, {"fsync": 4, "replace": 2}))
+        if os.name == "nt":
+            # Each MoveFileExW is itself a write-through publication.
+            matrix = ((True, {"fsync": 3, "move": 4}), (False, {"fsync": 2, "move": 2}))
+        for initial, stages in matrix:
             for method, count in stages.items():
                 for fail_at in range(1, count+1):
                     with self.subTest(initial=initial, method=method, fail_at=fail_at):
@@ -331,7 +352,8 @@ class LibraryTests(unittest.TestCase):
                             backup = self.get("library/backup")
                         before = self.get()
                         calls = 0
-                        original = getattr(os, method)
+                        target = storage if method == "move" else os
+                        original = getattr(target, method)
 
                         def inject(*args):
                             nonlocal calls
@@ -340,12 +362,12 @@ class LibraryTests(unittest.TestCase):
                                 raise OSError("internal path must stay private")
                             return original(*args)
 
-                        with patch.object(os, method, side_effect=inject):
+                        with patch.object(target, method, side_effect=inject):
                             error = self.post("library/create", 503, name="New", preset=dict(Colors=["Red"]))
                             self.assertNotIn("internal path", error["error"])
                         self.assertEqual(calls, fail_at)
                         self.restart()
-                        if method == "fsync" and fail_at == count:
+                        if os.name == "posix" and method == "fsync" and fail_at == count:
                             self.assertIn("New", self.get()["document"]["presets"])
                             self.assertEqual(self.get("library/backup")["document"], before["document"])
                         else:
@@ -429,7 +451,7 @@ class LibraryTests(unittest.TestCase):
     def test_staging_failure_and_cleanup_retry(self):
         self.post("library/create", name="Keep", preset=dict(Colors=["Blue"]))
         before, previous = self.get(), self.get("library/backup")
-        for target in ("trimlight_library.tempfile.NamedTemporaryFile", "trimlight_library.fcntl.flock"):
+        for target in ("trimlight_library.tempfile.NamedTemporaryFile", "trimlight_storage.exclusive"):
             with patch(target, side_effect=OSError("injected")):
                 self.post("library/delete", 503, name="Keep", confirm="Keep")
             self.restart()
