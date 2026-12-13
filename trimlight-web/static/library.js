@@ -19,16 +19,27 @@
     return response.json();
   }
   async function write(operation, data) {
-    const body = JSON.stringify({revision, ...data});
-    if (new Blob([body]).size > 65536) throw Error('Request exceeds 64 KiB. Remove extra JSON formatting.');
-    await dashboardRequest('library/' + operation, {method:'POST', body});
+    // Keep raw JSON tokens for server-side duplicate-key detection. Parse each
+    // file first so it cannot inject sibling fields into the request envelope.
+    const fields = Object.entries(data).map(([key, value]) => {
+      const raw = operation === 'import' || operation === 'house';
+      if (raw) {
+        try { JSON.parse(value); }
+        catch { throw Error('Invalid JSON file. Check syntax and try again.'); }
+      }
+      return JSON.stringify(key) + ':' + (raw ? value : JSON.stringify(value));
+    });
+    const body = ['"revision":' + JSON.stringify(revision), ...fields].join(',');
+    const payload = '{' + body + '}';
+    if (new Blob([payload]).size > 65536) throw Error('Request exceeds 64 KiB. Remove extra JSON formatting.');
+    await dashboardRequest('library/' + operation, {method:'POST', body:payload});
   }
   function action(id, fn) {
     ui(id).onclick = async () => {
       ui('controls').disabled = true;
       try { await fn(); }
       catch (error) {
-        msg(error.message + ' Check settings, schedule references and library version. Reload if stale.', true);
+        msg(error.message, true);
         ui('message').scrollIntoView({block:'center'});
       } finally { ui('controls').disabled = !doc; }
     };
@@ -203,23 +214,22 @@
     doc = result.document;
     revision = result.revision;
     document.getElementById('library').dataset.revision = revision;
+    if (result.recovery) {
+      msg('Storage recovery required. Only the validated previous version is available. Writes are blocked.', true);
+      ui('recover').hidden = false;
+      action('recover', async () => {
+        if (!confirm('Restore the previous library and restart this dashboard view?')) return;
+        await write('recover', {});
+        location.reload();
+      });
+      doc = null;
+      return;
+    }
     palette = result.colors;
     doc.zones.sort((a,b) => Number(a.Zone)-Number(b.Zone));
     const names = Object.keys(doc.presets);
     ui('source').textContent = result.samples ? 'Sample data · import your house below' : 'Local library · ' + names.length + ' presets';
     ui('list').replaceChildren(new Option('New preset',''), ...names.map(n => new Option(n,n)));
-    Object.assign(trimlightColors, palette);
-    for (const preset of Object.values(doc.presets)) {
-      for (const c of [...(preset.Colors || []), ...Object.values(preset.Zones || {})]) {
-        if (c.startsWith('#')) trimlightColors[c] = parseInt(c.slice(1),16);
-      }
-    }
-    const counts = [];
-    for (const zone of doc.zones) {
-      for (let remaining = Number(zone.Count); remaining > 0; remaining -= 60)
-        counts.push(Math.min(remaining, 60));
-    }
-    trimlightZoneCounts.splice(0, trimlightZoneCounts.length, ...counts);
     document.querySelectorAll('[data-preset]').forEach(b => b.hidden = !names.includes(b.dataset.preset));
     document.getElementById('edit-christmas-animation').hidden = !names.includes('Christmas');
     edit(names.includes(selected) ? selected : names[0]);
@@ -261,7 +271,8 @@
   async function file(id) {
     const item = ui(id).files[0];
     if (!item || item.size > 65536 || !/\.json$/i.test(item.name)) throw Error('Select a JSON file up to 64 KiB.');
-    return item.text();
+    try { return new TextDecoder('utf-8', {fatal:true}).decode(await item.arrayBuffer()); }
+    catch { throw Error('Select a UTF-8 JSON file.'); }
   }
   action('import-house', async () => {
     const zones = await file('zones'), presets = await file('presets');

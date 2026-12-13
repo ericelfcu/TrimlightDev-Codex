@@ -27,3 +27,4 @@ animation-preview-session*.json
 
 # Private simulator library and backup
 /.simulator-data/
+/.library-*/

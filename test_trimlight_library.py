@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from test_trimlight_offline import ENV, authorized
-from trimlight_library import LibraryStore, LibraryError, samples
+from trimlight_library import LibraryStore, LibraryError, samples, revision
 from trimlight_offline import create_dashboard, ORIGIN
 
 
@@ -25,6 +25,20 @@ def house():
     presets["Nebraska"] = dict(Type="Zone", Brightness="190",
                                Zones={str(i): "Green" if i == 2 else "Red" for i in range(1,19)})
     return layout, presets
+
+
+def large_export():
+    from trimlight_library import LIMIT, encode, validate
+    doc = samples()
+    for i in range(40):
+        doc["presets"][str(i)] = dict(Colors=["Blue"], Description='"\\'*255+'雪🌟')
+        doc["ids"][str(i)] = 10+i
+    while len(encode(doc)) < LIMIT-600:
+        i += 1
+        doc["presets"][str(i)] = dict(Colors=["Blue"], Description='x'*512)
+        doc["ids"][str(i)] = 10+i
+    exported = encode(validate(doc))
+    return exported
 
 
 class LibraryTests(unittest.TestCase):
@@ -62,7 +76,7 @@ class LibraryTests(unittest.TestCase):
 
     def test_import_exact_legacy_definitions_and_wiring(self):
         layout, originals = house()
-        self.post("library/house", zones=json.dumps(layout), presets="\ufeff"+json.dumps(originals))
+        self.post("library/house", zones=layout, presets=originals)
         self.restart()
         doc = self.get()["document"]
         self.assertEqual(doc["presets"], originals)
@@ -96,8 +110,8 @@ class LibraryTests(unittest.TestCase):
         backup = self.get("library/backup")
         self.assertEqual(backup["document"], edited)
         self.assertEqual(backup["changes"]["removed"], ["Porch"])
-        self.assertEqual(backup["changes"]["revision"], self.get()["revision"])
-        self.post("library/import", document=json.dumps(edited))
+        self.assertEqual(backup["changes"]["revision"], revision(self.get()["document"]))
+        self.post("library/import", document=edited)
         self.restart()
         self.assertEqual(self.get()["document"], edited)
         self.assertEqual(self.directory.stat().st_mode & 0o777, 0o700)
@@ -125,7 +139,10 @@ class LibraryTests(unittest.TestCase):
         effect = self.get()["document"]["ids"]["Festive"]
         slot = dict(id=0, enable=False, effectId=1, repetition=1,
                     startTime=dict(hours=18,minutes=0), endTime=dict(hours=22,minutes=0))
-        self.post("schedules/save", original=slot, proposed=dict(slot, enable=True, effectId=effect))
+        state = self.get("schedules")
+        self.post("schedules/save", original=slot, proposed=dict(slot, enable=True, effectId=effect),
+                  revision=state["revision"], identity=next(e["identity"] for e in state["effects"]
+                                                            if e["id"] == effect))
         self.post("clock", value="2026-01-05T19:00")
         self.post("power", mode=2)
         self.assertEqual(self.get("frame")["bulbs"], first)
@@ -160,7 +177,8 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(old, self.get())
         self.restart()
         self.assertEqual(old, self.get())
-        self.assertEqual({f.name for f in self.directory.iterdir()}, {"library.json","previous.json"})
+        self.assertTrue((self.directory / "manifest.json").is_file())
+        self.assertEqual(len(list(self.directory.iterdir())), 3)
 
     def test_linked_store_fails_closed(self):
         self.directory.mkdir(mode=0o700)
@@ -181,7 +199,7 @@ class LibraryTests(unittest.TestCase):
         rows[1].update(Start=62, End=63, Count=2)
         rows[2].update(Start=64, Count=2)
         self.post("library/zones", zones=rows)
-        self.post("preset/christmas", mode=5, speed=17, brightness=23)
+        self.post("preset/christmas", revision=self.get()["revision"], mode=5, speed=17, brightness=23)
         self.post("reset")
         self.restart()
         self.assertEqual(self.get("zones")["zones"], rows)
@@ -193,11 +211,241 @@ class LibraryTests(unittest.TestCase):
 
     def test_corrupt_or_untrusted_store_never_loads(self):
         self.post("library/create", name="Lamp", preset=dict(Colors=["Blue"]))
-        path = self.directory/"library.json"
+        refs = json.loads((self.directory/"manifest.json").read_text())
+        path = self.directory/(refs["current"]+".json")
         path.chmod(0o644)
-        with self.assertRaises(LibraryError):
-            self.restart()
+        self.restart()
+        self.assertTrue(self.get()["recovery"])
         path.chmod(0o600)
         path.write_text("{}")
+        self.restart()
+        self.assertTrue(self.get()["recovery"])
+        self.assertNotIn("Lamp", self.get()["document"]["presets"])
+
+    def test_missing_legacy_primary_requires_recovery(self):
+        self.directory.mkdir(mode=0o700)
+        backup = self.directory / "previous.json"
+        doc = samples()
+        doc["zones"][0]["Name"] = "Recover me"
+        backup.write_text(json.dumps(doc))
+        backup.chmod(0o600)
+        self.restart()
+        state = self.get()
+        self.assertTrue(state["recovery"])
+        self.post("library/create", 409, name="Bad", preset=dict(Colors=["Blue"]))
+        self.post("power", 409, mode=1)
+        backup.write_text("{}")
+        self.post("library/recover", 400)
+        backup.write_text(json.dumps(doc))
+        self.post("library/recover")
+        self.restart()
+        self.assertEqual(self.get()["document"], doc)
+        self.assertFalse(self.get()["recovery"])
+
+    def test_failed_publication_preserves_both_versions(self):
+        self.post("library/create", name="Keep", preset=dict(Colors=["White"]))
+        before, backup = self.get(), self.get("library/backup")
+        replace = os.replace
+        def fail_publish(src, dest):
+            if dest.name in ("library.json", "manifest.json"):
+                raise OSError("injected")
+            replace(src, dest)
+        with patch("trimlight_library.os.replace", side_effect=fail_publish):
+            self.post("library/delete", 503, name="Keep", confirm="Keep")
+        self.restart()
+        self.assertEqual(before, self.get())
+        self.assertEqual(backup, self.get("library/backup"))
+
+    def test_stale_schedule_after_reuse(self):
+        self.post("library/create", name="A", preset=dict(Colors=["Blue"]))
+        data = self.get("schedules")
+        selected = next(e for e in data["effects"] if e["name"] == "A")
+        slot = dict(id=0, enable=False, effectId=1, repetition=1,
+                    startTime=dict(hours=18,minutes=0), endTime=dict(hours=22,minutes=0))
+        body = dict(original=slot, proposed=dict(slot, enable=True, effectId=selected["id"]))
+        self.post("library/delete", name="A", confirm="A")
+        self.post("library/create", name="B", preset=dict(Colors=["Blue"]))
+        self.assertEqual(self.get()["document"]["ids"]["B"], selected["id"])
+        self.post("schedules/save", 400, **body)
+        self.post("schedules/save", 400, **body, revision=data["revision"], identity=selected["identity"])
+        self.post("schedules/save", 400, **body, revision=self.get()["revision"], identity=selected["identity"])
+        self.assertEqual(self.get("schedules")["schedules"], data["schedules"])
+
+    def test_stale_christmas(self):
+        old = self.get("preset/christmas")
+        self.post("library/edit", source="Christmas", name="Christmas", preset=dict(Colors=["Blue"], Brightness=33))
+        fields = {k: old[k] for k in ("mode","speed","brightness")}
+        self.post("preset/christmas", 400, **fields)
+        self.post("preset/christmas", 400, revision=old["revision"], **fields)
+        self.assertEqual(self.get("preset/christmas")["brightness"], 33)
+
+    def test_export_roundtrip_at_limit(self):
+        from trimlight_library import LIMIT
+        exported = large_export()
+        doc = json.loads(exported)
+        self.assertGreater(len(exported), LIMIT-601)
+        body = b'{"revision":"' + self.get()["revision"].encode() + b'","document":' + exported + b'}'
+        url = "/offline/api/library/import"
+        for value, status in [(body.replace(b'"version":1', b'"version":1,"version":1'),400), (body,200)]:
+            self.assertEqual(self.client.post(url, base_url=ORIGIN, data=value,
+                                              content_type="application/json").status_code, status)
+        self.restart()
+        self.assertEqual(self.get()["document"], doc)
+        self.post("library/import", 400, document=exported.decode()[:100])
+
+    def test_exact_spacing_all_paths(self):
+        layout, presets = house()
+        self.post("library/house", zones=layout, presets=presets)
+        expected = ([200]*3 + [0xc8c800]*3 + [0]*3)*43
+        self.post("action", command="preset", name="Everyday")
+        self.assertEqual(self.get("frame")["bulbs"], expected)
+        self.post("library/preview", preset=presets["Everyday"])
+        self.assertEqual(self.get("frame")["bulbs"], expected)
+        self.post("animation-preview/start", name="Everyday", revision=self.get()["revision"],
+                  mode=0, speed=0, brightness=200)
+        self.assertEqual(self.get("frame")["bulbs"], expected)
+        self.post("animation-preview/restore")
+        schedules = self.get("schedules")
+        effect = next(e for e in schedules["effects"] if e["name"] == "Everyday")
+        slot = dict(id=0, enable=False, effectId=1, repetition=1,
+                    startTime=dict(hours=18,minutes=0), endTime=dict(hours=22,minutes=0))
+        self.post("schedules/save", revision=schedules["revision"], identity=effect["identity"],
+                  original=slot, proposed=dict(slot, enable=True, effectId=effect["id"]))
+        self.post("clock", value="2026-01-05T19:00")
+        self.post("power", mode=2)
+        self.assertEqual(self.get("frame")["bulbs"], expected)
+
+    def test_transaction_fault_matrix(self):
+        # Inject at each file sync, directory sync and atomic publication.
+        # A fault after the commit point may leave the new complete pair visible.
+        for initial, stages in ((True, {"fsync": 6, "replace": 4}),
+                                (False, {"fsync": 4, "replace": 2})):
+            for method, count in stages.items():
+                for fail_at in range(1, count+1):
+                    with self.subTest(initial=initial, method=method, fail_at=fail_at):
+                        self.directory = self.directory.parent / f"store-{initial}-{method}-{fail_at}"
+                        self.store = LibraryStore(self.directory)
+                        self.restart()
+                        if not initial:
+                            self.post("library/create", name="Keep", preset=dict(Colors=["Blue"]))
+                            backup = self.get("library/backup")
+                        before = self.get()
+                        calls = 0
+                        original = getattr(os, method)
+
+                        def inject(*args):
+                            nonlocal calls
+                            calls += 1
+                            if calls == fail_at:
+                                raise OSError("internal path must stay private")
+                            return original(*args)
+
+                        with patch.object(os, method, side_effect=inject):
+                            error = self.post("library/create", 503, name="New", preset=dict(Colors=["Red"]))
+                            self.assertNotIn("internal path", error["error"])
+                        self.assertEqual(calls, fail_at)
+                        self.restart()
+                        if method == "fsync" and fail_at == count:
+                            self.assertIn("New", self.get()["document"]["presets"])
+                            self.assertEqual(self.get("library/backup")["document"], before["document"])
+                        else:
+                            self.assertEqual(before, self.get())
+                            if not initial:
+                                self.assertEqual(self.get("library/backup"), backup)
+                        self.post("library/create", name="Retry", preset=dict(Colors=["Blue"]))
+
+    def test_competing_edits_rename_delete_and_recovery(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.post("library/create", name="Porch", preset=dict(Colors=["Blue"]))
+        state = self.get("schedules")
+        selected = next(e for e in state["effects"] if e["name"] == "Porch")
+        clients = [authorized(self.app), authorized(self.app)]
+
+        def submit(index):
+            return clients[index].post("/offline/api/library/edit", base_url=ORIGIN,
+                json=dict(revision=state["revision"], name=f"Renamed{index}", source="Porch",
+                          preset=dict(Colors=["Blue"]))).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            codes = list(pool.map(submit, range(2)))
+        self.assertEqual(sorted(codes), [200, 400])
+        name = f"Renamed{codes.index(200)}"
+        self.restart()
+        current = self.get("schedules")
+        self.assertIn(dict(selected, name=name), current["effects"])
+        slot = dict(id=0, enable=False, effectId=1, repetition=1,
+                    startTime=dict(hours=18,minutes=0), endTime=dict(hours=22,minutes=0))
+        body = dict(original=slot, proposed=dict(slot, enable=True, effectId=selected["id"]),
+                    identity=selected["identity"])
+        self.post("schedules/save", 400, revision=state["revision"], **body)
+        self.post("schedules/save", revision=current["revision"], **body)
+        self.post("library/delete", 400, name=name, confirm=name)
+        refs = json.loads((self.directory/"manifest.json").read_bytes())
+        (self.directory/(refs["current"]+".json")).unlink()
+        self.post("library/delete", 409, name=name, confirm=name)
+        self.restart()
+        self.post("schedules/save", 409, revision=state["revision"], **body)
+        self.post("library/recover")
+        self.post("schedules/save", 400, revision=state["revision"], **body)
+        self.assertIn(selected, self.get("schedules")["effects"])
+        self.post("schedules/save", revision=self.get()["revision"], **body)
+        self.post("library/delete", 400, name="Porch", confirm="Porch")
+
+    def test_tampered_backup_and_manifest_fail_closed(self):
+        self.post("library/create", name="Lamp", preset=dict(Colors=["Blue"]))
+        manifest = self.directory/"manifest.json"
+        refs = json.loads(manifest.read_bytes())
+        (self.directory/(refs["current"]+".json")).unlink()
+        self.restart()
+        previous = self.directory/(refs["previous"]+".json")
+        record = json.loads(previous.read_bytes())
+        record["document"]["zones"][0]["Name"] = "Tampered"
+        previous.write_text(json.dumps(record))
+        self.post("library/recover", 400)
+        self.assertTrue(self.get()["recovery"])
+        manifest.write_text(json.dumps(dict(refs, previous="../outside")))
         with self.assertRaises(LibraryError):
             self.restart()
+
+    def test_legacy_migration_retires_stale_files(self):
+        self.directory.mkdir(mode=0o700)
+        old = samples()
+        old["zones"][0]["Name"] = "Legacy porch"
+        for filename, doc in (("library.json", old), ("previous.json", samples())):
+            path = self.directory / filename
+            path.write_text(json.dumps(doc))
+            path.chmod(0o600)
+        self.restart()
+        self.assertEqual(self.get()["document"], old)
+        self.post("library/create", name="New", preset=dict(Colors=["Red"]))
+        self.restart()
+        self.assertIn("New", self.get()["document"]["presets"])
+        self.assertEqual(self.get("library/backup")["document"], old)
+        self.assertTrue((self.directory/"library.legacy").exists())
+        (self.directory/"manifest.json").unlink()
+        with self.assertRaises(LibraryError):
+            self.restart()
+
+    def test_staging_failure_and_cleanup_retry(self):
+        self.post("library/create", name="Keep", preset=dict(Colors=["Blue"]))
+        before, previous = self.get(), self.get("library/backup")
+        for target in ("trimlight_library.tempfile.NamedTemporaryFile", "trimlight_library.fcntl.flock"):
+            with patch(target, side_effect=OSError("injected")):
+                self.post("library/delete", 503, name="Keep", confirm="Keep")
+            self.restart()
+            self.assertEqual(self.get(), before)
+            self.assertEqual(self.get("library/backup"), previous)
+        unlink = Path.unlink
+
+        def fail_cleanup(path, **kwargs):
+            if path.suffix == ".json":
+                raise OSError("pruning error")
+            unlink(path, **kwargs)
+
+        with patch.object(Path, "unlink", fail_cleanup):
+            self.post("library/delete", name="Keep", confirm="Keep")
+        self.restart()
+        self.assertNotIn("Keep", self.get()["document"]["presets"])
+        self.assertEqual(self.get("library/backup")["document"], before["document"])
+        self.post("library/create", name="Retry", preset=dict(Colors=["Red"]))
+        self.assertEqual(len(list(self.directory.glob("*.json"))), 3)

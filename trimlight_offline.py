@@ -37,24 +37,24 @@ def send(edge, action, **payload):
 
 
 class OfflineAdapter:
-    def __init__(self, document=None):
+    def __init__(self, record=None):
         self.edge = Controller()
         self.preview = None
         self.master = 255
         self.snapshot = None
         self.clock_anchor = None
         self.clear_zones()
-        self.install(library.samples() if document is None else document)
+        self.install(library.snapshot(library.samples()) if record is None else record)
 
-    def install(self, document, operation=None):
-        library.validate(document)
+    def install(self, record, operation=None):
+        document = library.validate_snapshot(record)["document"]
         layout = library.zones(document["zones"])
+        by_id = {v: record["identities"][k] for k, v in document["ids"].items()}
         if operation:
             # A schedule must never silently start pointing to an unrelated definition.
-            by_id = {v: k for k, v in document["ids"].items()}
             for slot in self.schedules()["schedules"]:
                 i = slot["effectId"]
-                if i > 2 and (i not in by_id or (operation == "import" and by_id[i] != slot["effect"])):
+                if i > 2 and by_id.get(i) != self.identity(i):
                     raise library.LibraryError("Reassign both enabled and disabled schedules before removing a preset.")
             if layout != self.zones and (self.snapshot or self.control):
                 raise library.LibraryError("Restore or discard playback and exit zone control before changing layout.")
@@ -63,7 +63,14 @@ class OfflineAdapter:
             for name, raw in document["presets"].items())
         self.zones = layout
         self.document = document
-        self.revision = library.revision(document)
+        self.identities = by_id
+        self.record = record
+        self.revision = library.revision(record)
+
+    def identity(self, number):
+        if number in (1, 2):
+            return f"builtin-{number}"
+        return self.identities[number]
 
     def sync_clock(self):
         """One monotonic source per dashboard, independent of tab count/poll rate."""
@@ -210,7 +217,7 @@ class OfflineAdapter:
     def schedules(self):
         effects = self.effects()
         slots = send(self.edge, "get")["daily"]
-        return dict(effects=[dict(id=i, name=e["name"]) for i, e in effects.items()],
+        return dict(revision=self.revision, effects=[dict(id=i, name=e["name"], identity=self.identity(i)) for i, e in effects.items()],
                     schedules=[dict(id=s["id"], enabled=s["enable"], effectId=s["effectId"],
                                     effect=effects[s["effectId"]]["name"], repetition=s["repetition"],
                                     start=s["startTime"], end=s["endTime"]) for s in slots])
@@ -220,7 +227,7 @@ class OfflineAdapter:
         item = {k: proposed[k] for k in fields}
         slot = bounded(item["id"], 1)
         if send(self.edge, "get")["daily"][slot] != original:
-            raise ValueError("Schedule changed. Refresh and review again.")
+            raise library.LibraryError("Schedule changed. Refresh and review again.")
         send(self.edge, "daily/save", **item)
         return send(self.edge, "get")["daily"][slot] == item
 
@@ -240,21 +247,15 @@ FIELDS = {
     "zone/on": ("zone",), "zone/animated/on": ("zone",),
     "zone/animated/color": ("zone", "color"), "zone/animated/restore": ("zone",),
     "animation-preview/restore": (), "animation-preview/discard": (),
-    "preset/christmas": ("mode", "brightness", "speed"),
-    "schedules/save": ("original", "proposed"),
+    "library/recover": ("revision",),
+    "preset/christmas": ("revision", "mode", "brightness", "speed"),
+    "schedules/save": ("revision", "identity", "original", "proposed"),
 }
 
 
 def exact_fields(data, fields):
     if mapping(data).keys() != set(fields):
         raise ValueError("Unexpected fields")
-
-
-def unique_object(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("Duplicate field")
-    return result
 
 
 def reject_number(value):
@@ -265,7 +266,7 @@ def parse_command(path):
     if request.mimetype != "application/json":
         abort(415)
     try:
-        data = mapping(json.loads(request.get_data().decode("utf-8"), object_pairs_hook=unique_object,
+        data = mapping(json.loads(request.get_data().decode("utf-8"), object_pairs_hook=library.unique_object,
                                   parse_float=reject_number, parse_constant=reject_number))
     except RecursionError as error:
         raise ValueError("Excessive nesting") from error
@@ -289,7 +290,12 @@ def parse_command(path):
             raise ValueError("Expected off")
     elif path == "animation-preview/start":
         fields = {"category", "mode", "speed", "brightness"}
-        if data["category"] == 0:
+        if "name" in data:
+            exact_fields(data, ("name", "revision", "mode", "brightness", "speed"))
+            bounded(data["mode"], 16)
+            bounded(data["brightness"], 255)
+            bounded(data["speed"], 255)
+        elif data["category"] == 0:
             exact_fields(data, fields | (data.keys() & {"pixelLen", "reverse"}))
         else:
             exact_fields(data, fields | {"pixels"})
@@ -298,16 +304,8 @@ def parse_command(path):
                 exact_fields(pixel, ("index", "disable", "count", "color"))
     else:
         exact_fields(data, FIELDS[path])
-        imports = {"library/house": ("zones", "presets"), "library/import": ("document",)}
-        for key in imports.get(path, ()):
-            if isinstance(data[key], str):
-                try:
-                    data[key] = json.loads(data[key].removeprefix("\ufeff"), object_pairs_hook=unique_object,
-                                           parse_float=reject_number, parse_constant=reject_number)
-                except RecursionError as error:
-                    raise ValueError("Excessive nesting") from error
         if path == "schedules/save":
-            for item in data.values():
+            for item in (data["original"], data["proposed"]):
                 exact_fields(item, ("id", "enable", "effectId", "repetition", "startTime", "endTime"))
                 if type(item["enable"]) is not bool:
                     raise ValueError("Invalid enable flag")
@@ -332,7 +330,13 @@ def create_dashboard(*, store=None):
     app.config.update(MAX_CONTENT_LENGTH=65536, TRUSTED_HOSTS=["127.0.0.1"])
     if store is None:
         store = library.LibraryStore()
-    adapter = OfflineAdapter(store.read())
+    recovery = False
+    try:
+        record = store.read()
+    except library.RecoveryRequired:
+        record = store.read(backup=True)
+        recovery = True
+    adapter = OfflineAdapter(record)
     lock = RLock()
 
     # Load only the fixed package manifest, before accepting requests.
@@ -401,26 +405,46 @@ def create_dashboard(*, store=None):
         with lock:
             adapter.sync_clock()
             if path == "library/backup":
-                previous = store.read(backup=True)
+                previous = store.read(backup=True)["document"]
                 return jsonify(success=True, document=previous,
                                changes=library.plan_changes(previous, adapter.document))
-            return jsonify(success=True, **query(adapter, path, request.args, catalog))
+            result = query(adapter, path, request.args, catalog)
+            if path == "library":
+                result["recovery"] = recovery
+            return jsonify(success=True, **result)
 
     @app.post("/offline/api/<path:path>")
     def write(path):
-        nonlocal adapter
+        nonlocal adapter, recovery
         data = parse_command(path)
         with lock:
+            if recovery and path != "library/recover":
+                return jsonify(error="Restore the backup before making changes."), 409
+            if "revision" in data:
+                library.require(data["revision"] == adapter.revision,
+                                "Library changed. Reload and review before saving.")
+            if path == "library/recover":
+                library.require(recovery, "Recovery is not required.")
+                restored = library.snapshot(adapter.document, adapter.record)
+                candidate = OfflineAdapter(restored)
+                store.commit(adapter.record, restored, recover=True)
+                adapter, recovery = candidate, False
+                return jsonify(success=True)
+            store.verify(adapter.record)
             # A failed multi-step update must never partially change the shared state.
             if path == "reset" and adapter.snapshot is not None and not data.get("discardBackup"):
                 return jsonify(error="Confirm discard of the playback backup."), 409
-            candidate = OfflineAdapter(adapter.document) if path == "reset" else deepcopy(adapter)
+            candidate = OfflineAdapter(adapter.record) if path == "reset" else deepcopy(adapter)
             candidate.sync_clock()
             result = {} if path == "reset" else command(candidate, path, data)
-            if candidate.document != adapter.document:
-                store.commit(adapter.document, candidate.document)
+            if candidate.record != adapter.record:
+                store.commit(adapter.record, candidate.record)
             adapter = candidate
             return jsonify(success=True, message="Simulation updated.", **result)
+
+    @app.errorhandler(library.RecoveryRequired)
+    def recovery_required(error):
+        return jsonify(error="Storage damaged. Restart to review the backup."), 409
 
     @app.errorhandler(library.LibraryError)
     def library_error(error):
@@ -428,7 +452,7 @@ def create_dashboard(*, store=None):
 
     @app.errorhandler(OSError)
     def storage_error(error):
-        return jsonify(success=False, error="Library storage unavailable. No changes applied."), 503
+        return jsonify(success=False, error="Storage error. Restart and verify the saved version before retrying."), 503
 
     @app.errorhandler(KeyError)
     @app.errorhandler(ValueError)
@@ -466,22 +490,22 @@ def query(sim, path, args, catalog):
     if path == "animation-preview/preset":
         raw = sim.document["presets"][args["name"]]
         colors = raw.get("Colors") or list(dict.fromkeys(raw["Zones"][str(i)] for i in range(1,19)))
-        return dict(colors=colors, bulbsPerColor=int(raw.get("BulbsPerColor", 1)))
+        return dict(revision=sim.revision, colors=colors, bulbsPerColor=int(raw.get("BulbsPerColor", 1)))
     if path == "animation-preview/status":
         return dict(restoreAvailable=sim.snapshot is not None)
     if path == "preset/christmas":
         effect = sim.effects()[sim.document["ids"]["Christmas"]]
-        return {key: effect[key] for key in ("mode", "brightness", "speed")}
+        return dict(revision=sim.revision, mode=effect["mode"], brightness=effect["brightness"], speed=effect["speed"])
     raise ValueError("Unknown offline endpoint")
 
 
 def command(sim, path, data):
     if path == "library/preview":
-        library.require(data["revision"] == library.revision(sim.document), "Library changed. Reload first.")
         sim.start_preview(library.compile_preset(data["preset"], sim.zones))
     elif path.startswith("library/"):
         operation = path.split("/")[1]
-        sim.install(library.change(sim.document, operation, data), operation)
+        document = library.change(sim.document, operation, data)
+        sim.install(library.snapshot(document, sim.record, operation), operation)
         return dict(revision=sim.revision)
     elif path == "action":
         action = data["command"]
@@ -526,14 +550,22 @@ def command(sim, path, data):
             raise ValueError("Stale zone mode")
         sim.zone(data["zone"], path.split("/")[-1], data.get("color"))
     elif path == "animation-preview/start":
-        sim.start_preview(data)
+        if "name" in data:
+            raw = dict(sim.document["presets"][data["name"]])
+            raw.update({k.capitalize(): data[k] for k in ("mode", "speed", "brightness")})
+            sim.start_preview(library.compile_preset(raw, sim.zones))
+        else:
+            sim.start_preview(data)
     elif path in ("animation-preview/restore", "animation-preview/discard"):
         sim.finish_preview(path.endswith("/restore"))
     elif path == "preset/christmas":
         doc = deepcopy(sim.document)
-        doc["presets"]["Christmas"].update({k.capitalize(): v for k, v in data.items()})
-        sim.install(doc, "edit")
+        doc["presets"]["Christmas"].update({k.capitalize(): data[k] for k in ("mode", "speed", "brightness")})
+        sim.install(library.snapshot(doc, sim.record, "edit"), "edit")
+        return dict(revision=sim.revision)
     elif path == "schedules/save":
+        library.require(data["identity"] == sim.identity(data["proposed"]["effectId"]),
+                        "Preset changed. Reload and review the schedule.")
         return dict(verified=sim.save_schedule(data["original"], data["proposed"]))
     else:
         raise ValueError("Unknown offline endpoint")

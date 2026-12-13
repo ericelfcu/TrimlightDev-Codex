@@ -52,7 +52,7 @@ class DashboardTests(unittest.TestCase):
         with patch.object(Path, "read_text", resource), patch.object(
                 Path, "home", side_effect=AssertionError("home access")):
             store = stack.enter_context(patch("trimlight_offline.library.LibraryStore")).return_value
-            store.read.return_value = library.samples()
+            store.read.return_value = library.snapshot(library.samples())
             self.app = create_dashboard()
         self.app.testing = True
         self.app.config["SERVER_NAME"] = ORIGIN.split("//")[1]
@@ -65,6 +65,12 @@ class DashboardTests(unittest.TestCase):
         return result.get_json()
 
     def post(self, path, expected=200, **data):
+        if expected == 200 and path == "preset/christmas":
+            data["revision"] = self.get(path)["revision"]
+        if expected == 200 and path == "schedules/save":
+            state = self.get("schedules")
+            data.update(revision=state["revision"], identity=next(
+                e["identity"] for e in state["effects"] if e["id"] == data["proposed"]["effectId"]))
         result = self.client.post("/offline/api/" + path, json=data)
         self.assertEqual(result.status_code, expected, result.data)
         return result.get_json()
@@ -194,7 +200,10 @@ class DashboardTests(unittest.TestCase):
         for slot in self.get("schedules")["schedules"]:
             original = dict(id=slot["id"], enable=slot["enabled"], effectId=slot["effectId"],
                             repetition=slot["repetition"], startTime=slot["start"], endTime=slot["end"])
-            data = dict(original=original, proposed=dict(original, enable=True, repetition=0))
+            state = self.get("schedules")
+            data = dict(original=original, proposed=dict(original, enable=True, repetition=0),
+                        revision=state["revision"], identity=next(e["identity"] for e in state["effects"]
+                                                                 if e["id"] == original["effectId"]))
             self.assertTrue(self.post("schedules/save", **data)["verified"])
             self.post("schedules/save", 400, **data)
         self.post("action", command="timer")

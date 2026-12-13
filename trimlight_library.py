@@ -1,6 +1,8 @@
 """Versioned offline lighting definitions. No device IDs, API clients or live paths."""
 from copy import deepcopy
+import fcntl
 import hashlib
+from uuid import uuid4
 from itertools import accumulate
 import json
 import os
@@ -165,7 +167,6 @@ def validate(document):
 
 def change(current, operation, data):
     """Pure local edits. Stable simulator IDs are never remote controller identifiers."""
-    require(data["revision"] == revision(current), "Library changed. Reload before saving.")
     doc = deepcopy(current)
     defs, ids = doc["presets"], doc["ids"]
     if operation == "import":
@@ -198,8 +199,52 @@ def change(current, operation, data):
     return validate(doc)
 
 
+def snapshot(document, previous=None, operation=None):
+    """Keep local identities outside the portable v1 document."""
+    validate(document)
+    old = previous["identities"] if previous else {}
+    identities = {}
+    seed = revision(document) if previous is None else None
+    old_names = {v: k for k, v in previous["document"]["ids"].items()} if previous else {}
+    for name, number in document["ids"].items():
+        if previous is None:
+            # Stable bootstrap for samples and legacy files before their first save.
+            identity = revision([seed, name])[:32]
+        elif operation == "edit":
+            identity = old[old_names[number]]
+        elif operation == "import":
+            identity = uuid4().hex
+        else:
+            identity = old.get(name) or uuid4().hex
+        identities[name] = identity
+    return dict(document=document, identities=identities,
+                generation=uuid4().hex if previous else "0"*32)
+
+
+def validate_snapshot(record):
+    require(isinstance(record, dict) and set(record) == {"document", "identities", "generation"},
+            "Invalid library snapshot.")
+    doc = validate(record["document"])
+    ids = record["identities"]
+    require(isinstance(ids, dict) and ids.keys() == doc["ids"].keys()
+            and all(isinstance(v, str) and re.fullmatch("[0-9a-f]{32}", v)
+                    for v in [record["generation"], *ids.values()])
+            and len(set(ids.values())) == len(ids), "Invalid local identities.")
+    return record
+
+
+def unique_object(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), "Duplicate JSON field.")
+    return result
+
+
+class RecoveryRequired(LibraryError):
+    pass
+
+
 class LibraryStore:
-    """Single-process store. Only server-owned filenames under a private directory."""
+    """The manifest replacement commits both pointers together."""
     def __init__(self, directory=DIRECTORY):
         self.directory = Path(directory)
 
@@ -212,38 +257,118 @@ class LibraryStore:
             require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
                     "Library directory must be private to the simulator account.")
 
-    def read(self, backup=False):
-        self.check()
-        path = self.directory / ("previous.json" if backup else "library.json")
-        if path.is_symlink():
-            raise LibraryError("Linked library files are not supported.")
-        if not path.exists():
-            require(not backup, "No backup yet.")
-            return samples()
-        info = path.stat()
-        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= LIMIT
+    def _load(self, filename, limit):
+        path = self.directory / filename
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit
                 and info.st_uid == os.getuid() and not info.st_mode & 0o077, "Unsafe library file.")
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
-            return validate(json.load(stream))
+            return json.loads(stream.read().decode("utf-8"), object_pairs_hook=unique_object)
 
-    def _write(self, filename, document):
+    def _record(self, backup):
+        manifest = self.directory / "manifest.json"
+        if manifest.exists() or manifest.is_symlink():
+            refs = self._load("manifest.json", 256)
+            require(isinstance(refs, dict) and set(refs) == {"current", "previous"} and
+                    all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v) for v in refs.values()),
+                    "Invalid library manifest.")
+            key = refs["previous" if backup else "current"]
+            record = validate_snapshot(self._load(key + ".json", 96*1024))
+            require(revision(record) == key, "Library checksum mismatch.")
+            return record
+        require(not any((self.directory / name).exists() for name in ("library.legacy", "previous.legacy")),
+                "Missing library manifest.")
+        return snapshot(self._load("previous.json" if backup else "library.json", LIMIT))
+
+    def read(self, backup=False):
+        self.check()
+        if not backup and (not self.directory.exists() or not any(self.directory.iterdir())):
+            return snapshot(samples())
+        try:
+            return self._record(backup)
+        except (ValueError, FileNotFoundError, RecursionError) as exc:
+            if backup:
+                raise LibraryError("No valid backup available.") from exc
+            self.read(backup=True)
+            raise RecoveryRequired("Restore the validated backup before editing.") from exc
+
+    def _write(self, filename, data):
         with tempfile.NamedTemporaryFile(dir=self.directory, delete=False) as stream:
             temp = Path(stream.name)
             try:
-                stream.write(encode(document))
+                stream.write(encode(data))
                 stream.flush()
                 os.fsync(stream.fileno())
                 os.replace(temp, self.directory / filename)
             finally:
                 temp.unlink(missing_ok=True)
 
-    def commit(self, old, new):
-        validate(new)
-        require(self.read() == old, "Library changed on disk. Restart before editing.")
-        self.directory.mkdir(mode=0o700, exist_ok=True)
+    def _publish(self, old, new):
+        fd = os.open(self.directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            self._transaction(old, new, fd)
+        finally:
+            os.close(fd)
+
+    def _transaction(self, old, new, directory_fd):
+        refs = {"current": revision(new), "previous": revision(old)}
+        for record in (old, new):
+            name = revision(record) + ".json"
+            if not (self.directory / name).exists():
+                self._write(name, record)
+            require(self._load(name, 96*1024) == record, "Snapshot verification failed.")
+        os.fsync(directory_fd)
+        self._write("manifest.json", refs)
+        os.fsync(directory_fd)
+        # Retire the old simulator files only after a durable migration. They
+        # must never become authoritative again if the manifest disappears.
+        migrated = False
+        for filename in ("library.json", "previous.json"):
+            path = self.directory / filename
+            if path.exists() and not path.is_symlink():
+                os.replace(path, path.with_suffix(".legacy"))
+                migrated = True
+        if migrated:
+            os.fsync(directory_fd)
+        # Only prune unreferenced generations after the new manifest is durable.
+        for path in self.directory.iterdir():
+            if re.fullmatch(r"[0-9a-f]{64}\.json", path.name) and path.stem not in refs.values():
+                try:
+                    path.unlink()
+                except OSError:
+                    # A later successful save can retry garbage collection.
+                    continue
+
+    def verify(self, record):
+        require(self.read() == record, "Library changed on disk. Restart before editing.")
+
+    def commit(self, old, new, *, recover=False):
+        validate_snapshot(new)
         self.check()
-        self._write("previous.json", old)
-        self._write("library.json", new)
+        # Lock the stable parent even during initial directory publication.
+        parent = os.open(self.directory.parent, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(parent, fcntl.LOCK_EX)
+            try:
+                current = self.read()
+            except RecoveryRequired:
+                if not recover:
+                    raise
+                current = self.read(backup=True)
+            else:
+                require(not recover, "Storage changed. Restart and review.")
+            require(current == old, "Library changed on disk. Restart before editing.")
+            if not self.directory.exists() or not any(self.directory.iterdir()):
+                # Never expose a half-initialized store on a failed first save.
+                with tempfile.TemporaryDirectory(dir=self.directory.parent, prefix=".library-") as tmp:
+                    staged = LibraryStore(tmp)
+                    staged._publish(old, new)
+                    os.replace(staged.directory, self.directory)
+                    os.fsync(parent)
+            else:
+                self._publish(old, new)
+        finally:
+            os.close(parent)
 
 
 def plan_changes(previous, current):

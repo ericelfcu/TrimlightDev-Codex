@@ -123,15 +123,21 @@ are included in local exports. The repository does not ship private house data.
    to manage local presets. Duplicate copies the saved definition. Choose
    **Preview draft** to test unsaved changes. **Restore original** returns to
    prior playback. Reset does not remove the library. Changing a saved
-   definition does not alter a running effect. Rename retains a simulator ID.
+   definition does not alter a running effect. Rename retains a simulator ID
+   and an immutable local identity. A duplicated or recreated preset gets a
+   new identity even if the numeric slot is reused. Schedule reviews bind
+   the selection to its identity and library revision. Reopen stale editors.
    Reassign even disabled timer slots before deleting a referenced preset.
-4. A repeating pattern uses the ordered palette and bulb grouping. A zone
+4. A pattern repeats each color for BulbsPerColor consecutive bulbs across
+   zone boundaries. Activation, previews and timers share the same compiler. A zone
    layout uses one base color per zone. Optional per-zone effects override the
    specified region with their own palette, motion, grouping, brightness and
    speed. Use multiple colors for visible chase motion.
 5. **Export library** downloads a version 1 document. **Download previous
    version** retrieves the most recent backup. **Import library** restores a
-   complete document after confirmation. Export important versions separately
+   complete document after confirmation. Full imports generate new local
+   identities. First reassign all timer slots referencing library presets
+   to White or Chase, including disabled slots. Export important versions separately
    because the next successful change replaces the single previous backup.
    Refresh other tabs after changing the house layout. Stale library writes
    are rejected and must be reapplied after reloading.
@@ -164,14 +170,37 @@ are included in local exports. The repository does not ship private house data.
 ```
 
 The version 1 library contains `version`, `zones`, `presets` and local `ids`.
-The fixed, ignored directory `.simulator-data/` beside `trimlight_library.py`
-uses mode 0700. Files `library.json` and `previous.json` use 0600 and atomic
-replacement. No client file paths are accepted. The canonical library limit
-is 48 KiB. The existing 64 KiB request limit includes JSON wrapping, so remove
-extra formatting if needed. A malformed or linked store prevents loading.
-Keep one server process. If the main document becomes unreadable, stop the
-simulator, preserve both files privately, and recover a validated backup
-before restarting. Never use the production configuration directory for this.
+Identities and generation revisions are private simulator metadata. Imported
+files use UTF-8. The browser sends each JSON value directly so duplicate keys
+remain detectable and the 48 KiB canonical export fits the 64 KiB request cap.
+Excess formatting in external files can exceed that cap.
+
+### Storage and recovery
+
+Use one offline process on a local Linux filesystem supporting advisory
+directory locks, atomic rename and directory fsync. The parent must be
+trusted and writable only by the simulator account. Keep production files
+outside this tree. The fixed, ignored directory `.simulator-data/` uses
+0700 and files use 0600. First publication stages a complete private
+directory beside it (`.library-*/`). The simulator accepts no client paths.
+
+Each save checks the on-disk generation under a lock, syncs immutable
+SHA-256-named snapshots and their directory, then atomically replaces
+`manifest.json` with both current and previous references and syncs the
+directory again. Only then can old generations be pruned. The first
+successful migration retires the older simulator-only `library.json` and
+`previous.json` as `.legacy` files. Export separate backups for longer
+retention. If a storage error occurs during publication, restart and check
+the saved version before retrying. A final sync failure has uncertain
+durability even when the new pair is visible.
+
+Only an absent or empty directory starts with samples. If the current
+snapshot is damaged or missing, restart to enter read-only recovery.
+**Restore validated backup** rechecks the previous snapshot under lock and
+publishes a new generation. If the manifest or both versions are unusable,
+startup fails closed. Stop the simulator, preserve the directory privately
+and restore a trusted complete directory backup before restarting.
+Do not delete individual snapshots or reuse production paths.
 
 ### Future synchronization boundary
 

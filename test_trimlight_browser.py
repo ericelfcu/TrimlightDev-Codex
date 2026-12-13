@@ -4,10 +4,13 @@ import json
 import os
 import shutil
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
+from tempfile import TemporaryDirectory
+from pathlib import Path
+import io
 
-from trimlight_library import samples
-from test_trimlight_library import house
+from trimlight_library import LibraryStore
+from test_trimlight_library import house, large_export
 
 from test_trimlight_offline import AUTH, ENV, ORIGIN, create_dashboard, isolated
 
@@ -17,11 +20,30 @@ class BrowserTests(unittest.TestCase):
     def test_simulator_dashboard(self):
         from playwright.sync_api import sync_playwright, expect
 
-        with patch.object(os, "environ", ENV.copy()):
-            store = Mock()
-            store.read.return_value = samples()
-            client = create_dashboard(store=store).test_client()
-        failures, writes = [], []
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name) / "private"
+
+        def restart():
+            with patch.object(os, "environ", ENV.copy()):
+                return create_dashboard(store=LibraryStore(root)).test_client()
+
+        client = restart()
+        real_open, real_io = os.open, io.open
+
+        def allowed(path):
+            return path == root or (path.parent == root.parent and path.name.startswith(".library-"))
+
+        def private_open(path, flags, *args, **kwargs):
+            path = Path(path)
+            self.assertTrue(path == root.parent or allowed(path) or allowed(path.parent))
+            return real_open(path, flags, *args, **kwargs)
+
+        def fd_only(fd, *args, **kwargs):
+            self.assertTrue(isinstance(fd, int) or ("opener" in kwargs and allowed(Path(fd))))
+            return real_io(fd, *args, **kwargs)
+
+        failures, writes, expected_errors = [], [], []
         def intercept(route):
             req = route.request
             if req.url != ORIGIN + "/" and not req.url.startswith(
@@ -37,11 +59,14 @@ class BrowserTests(unittest.TestCase):
                     headers[key] = req.headers[key]
             if req.method == "POST":
                 writes.append((path, req.post_data_json))
-            with isolated():
+            with isolated(), patch("os.open", private_open), patch("io.open", fd_only):
                 response = client.open(path, base_url=ORIGIN, method=req.method,
                                        headers=headers, data=req.post_data)
             if response.status_code != 200:
-                failures.append((path, response.status_code))
+                if expected_errors and (path, response.status_code) == expected_errors[0]:
+                    expected_errors.pop(0)
+                else:
+                    failures.append((path, response.status_code))
             route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.data)
 
         with sync_playwright() as playwright:
@@ -145,10 +170,67 @@ class BrowserTests(unittest.TestCase):
                 exported = json.loads(download.value.path().read_text())
                 self.assertEqual(exported["presets"]["Garden"]["Description"], "Browser edit")
                 self.assertEqual(exported["presets"]["Everyday"], house()[1]["Everyday"])
+                # Exercise the shared animation editor, including physical spacing.
+                page.select_option("#animation-category", "custom")
+                page.select_option("#animation-color-preset", "Everyday")
+                page.select_option("#animation-effect", "0")
+                page.click("#animation-preview-button")
+                expect(page.locator("#sim-restore")).to_be_enabled()
+                self.assertEqual(page.evaluate("""async () =>
+                    (await (await dashboardRequest('frame')).json()).bulbs"""),
+                    ([255]*3 + [0xffff00]*3 + [0]*3)*43)
+                page.click("#sim-restore")
+                expect(page.locator("#sim-restore")).to_be_disabled()
                 page.set_viewport_size({"width": 375, "height": 800})
                 self.assertTrue(page.locator("#sim").evaluate("s => s.scrollWidth <= s.clientWidth"))
                 self.assertTrue(page.locator("#library").evaluate("s => s.scrollWidth <= s.clientWidth"))
                 expect(page.locator("#sim-error")).to_be_empty()
+                other.close()
+                page.close()
+                client = restart()
+                page = new_tab()
+                page.select_option("#lib-list", "Garden")
+                expect(page.locator("#lib-description")).to_have_value("Browser edit")
+                page.locator("#library summary").last.click()
+                large = large_export()
+                page.set_input_files("#lib-file", {"name":"large.json", "mimeType":"application/json",
+                                                   "buffer":large})
+                with page.expect_navigation():
+                    page.click("#lib-import")
+                page.locator("#library summary").last.click()
+                with page.expect_download() as saved:
+                    page.click("#lib-export")
+                self.assertEqual(json.loads(saved.value.path().read_bytes()), json.loads(large))
+                page.set_input_files("#lib-file", {"name":"again.json", "mimeType":"application/json",
+                                                   "buffer":saved.value.path().read_bytes()})
+                with page.expect_navigation():
+                    page.click("#lib-import")
+                page.close()
+                refs = json.loads((root / "manifest.json").read_text())
+                (root / (refs["current"] + ".json")).unlink()
+                client = restart()
+                page = new_tab()
+                expect(page.locator("#lib-message")).to_contain_text("recovery required")
+                expect(page.locator("#lib-save")).to_be_disabled()
+                with page.expect_navigation():
+                    page.click("#lib-recover")
+                expect(page.locator("#lib-save")).to_be_enabled()
+                expect(page.locator("#lib-list")).to_contain_text("Everyday")
+                self.assertEqual(LibraryStore(root).read()["document"], json.loads(large))
+                expected_errors.append(("/offline/api/library/import", 400))
+                page.locator("#library summary").last.click()
+                duplicate = large.replace(b'"version":1', b'"version":1,"version":1')
+                page.set_input_files("#lib-file", {"name":"duplicate.json", "mimeType":"application/json",
+                                                   "buffer":duplicate})
+                page.click("#lib-import")
+                expect(page.locator("#lib-message")).to_have_text("Duplicate JSON field.")
+                expect(page.locator("#sim-error")).to_have_text("Duplicate JSON field.")
+                self.assertFalse(expected_errors)
+                self.assertEqual(LibraryStore(root).read()["document"], json.loads(large))
+                # Chromium logs the intentionally rejected duplicate-key POST.
+                expected_log = "Failed to load resource: the server responded with a status of 400 (Bad Request)"
+                if expected_log in failures:
+                    failures.remove(expected_log)
                 self.assertFalse(failures, failures)
             finally:
                 browser.close()
