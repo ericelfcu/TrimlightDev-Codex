@@ -17,7 +17,7 @@
   function build(zones) {
     for (const zone of zones) {
       const row = document.createElement('button');
-      row.title = 'Zone ' + zone.Zone + ' · Bulbs ' + zone.Start + '–' + zone.End;
+      row.title = 'Zone ' + zone.Zone + ' · ' + zone.Name + ' · Bulbs ' + zone.Start + '–' + zone.End;
       row.setAttribute('aria-label', row.title);
       row.textContent = 'Z' + String(zone.Zone).padStart(2,'0');
       const strip = document.createElement('span');
@@ -33,7 +33,7 @@
       row.onclick = () => select(zone.Zone);
       rows.push(row);
       el('map').append(row);
-      el('target').add(new Option('Zone ' + zone.Zone, zone.Zone));
+      el('target').add(new Option(zone.Zone + ' · ' + zone.Name, zone.Zone));
     }
     select(0);
   }
@@ -52,6 +52,11 @@
       el('status').textContent = frame.mode + ' · ' + frame.clock.replace('T',' ');
       if (document.activeElement !== el('time') && !el('time').dataset.edited) {
         el('time').value = frame.clock;
+      }
+      const lib = document.getElementById('library');
+      if (lib.dataset.revision && lib.dataset.revision !== frame.libraryRevision && !queuedWrites) {
+        document.getElementById('lib-message').textContent =
+          'The saved library changed. Refresh this tab before editing or using the zone map.';
       }
       running = frame.running;
       labels();
@@ -111,7 +116,7 @@
   el('level').oninput = e => el('value').textContent = e.target.value;
   el('level').onchange = e => change('brightness',{value:Number(e.target.value)},false);
   el('set').onclick = () => change('clock',{value:el('time').value},false);
-  el('reset').onclick = () => confirm('Clear all simulated settings and discard any playback backup?') && change('reset',{discardBackup:true});
+  el('reset').onclick = () => confirm('Reset playback and simulated schedules and discard any playback backup?') && change('reset',{discardBackup:true});
   document.querySelectorAll('#sim [data-mode]').forEach(b =>
     b.onclick = () => change('power',{mode:Number(b.dataset.mode)}));
   document.querySelectorAll('#sim [data-min]').forEach(b =>

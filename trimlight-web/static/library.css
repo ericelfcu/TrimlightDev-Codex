@@ -1,0 +1,27 @@
+#library {border:1px solid #40536b; margin-top:16px}
+#library fieldset {padding:0; margin:0; min-width:0; border:none}
+#library .lib-head, #library .lib-bar {display:flex; align-items:end; flex-wrap:wrap; gap:10px; margin:12px 0}
+#library .lib-head {justify-content:space-between;align-items:center}
+#library h2 {margin:0}
+#library small, #library output, #lib-message {color:#8bead4}
+#library #lib-message[data-error="yes"], #lib-delete {color:#ffb5ac}
+#library .lib-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin:12px 0}
+#library label {display:grid; gap:5px; flex:1; min-width:0; color:#c4d8ee;font-size:13px}
+#library :is(input,select,button) {width:100%;min-width:0;max-width:100%;box-sizing:border-box;
+  background:#112037;color:white;border:1px solid #4a627c;border-radius:8px;padding:9px;margin:0;font:14px system-ui}
+#library button {cursor:pointer;background:#304862;width:auto;min-height:40px}
+#library button:hover {border-color:#7de6d2}
+#library button:disabled {opacity:.55;cursor:default}
+#library #lib-save {background:#11665f}
+#library details {border-top:1px solid #43556d;padding:13px 0}
+#library summary {cursor:pointer;font-weight:bold}
+#library :is(p,span) {font-size:14px;line-height:1.45;color:#b8cbe4}
+#library .lib-zone {background:#17263b;border-radius:10px;margin:8px 0;padding:10px;overflow-wrap:anywhere}
+#library .lib-check {display:flex;align-items:center;gap:8px}
+#library input[type=checkbox] {width:18px;height:18px}
+#library [hidden] {display:none}
+#library .lib-colors {grid-column:1/-1}
+#library .lib-swatch {width:14px;height:14px;display:inline-block;border:1px solid #8298ae;border-radius:50%;margin-right:4px}
+#library .lib-bar label {flex-basis:200px}
+#library .lib-row {display:grid;grid-template-columns:28px 1fr 68px 78px;align-items:center;gap:6px;margin:6px 0}
+@media(max-width:520px){#library .lib-row {grid-template-columns:22px 1fr 54px} #library .lib-row output {grid-column:2}}

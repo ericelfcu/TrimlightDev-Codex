@@ -126,6 +126,17 @@ class Controller:
         validate_effect(mapping(effect))
         self._effects[number] = dict(deepcopy(effect), id=number, name=name)
 
+    def replace_library(self, effects):
+        """Replace only local definitions. Active playback remains a snapshot."""
+        updated = {i: self._effects[i] for i in (1, 2)}
+        for number, name, effect in effects:
+            validate_effect(effect)
+            updated[number] = dict(deepcopy(effect), id=number, name=name)
+        for slot in self._daily.values():
+            if slot["effectId"] not in updated:
+                raise ValueError("Schedule refers to a removed preset")
+        self._effects = updated
+
     def _preset(self, number):
         if type(number) is not int or number not in self._effects:
             raise ValueError("Unknown preset")
@@ -163,6 +174,14 @@ class Controller:
         effect = self._current()
         if not effect:
             return [0] * BULBS
+        frame = self._render(effect, tick, BULBS)
+        for region in effect.get("overrides", ()):
+            start, count = region["start"], region["count"]
+            frame[start:start+count] = self._render(region["effect"], tick, count)
+        return frame
+
+    @staticmethod
+    def _render(effect, tick, size):
         colors = expand(effect)
         brightness = effect["brightness"]
         offset = 0
@@ -180,7 +199,7 @@ class Controller:
                        for shift in (16, 8, 0))
 
         scaled = [dim(color) for color in colors]
-        return [scaled[(i - offset) % len(scaled)] for i in range(BULBS)]
+        return [scaled[(i - offset) % len(scaled)] for i in range(size)]
 
     def set_zone(self, zone, color):
         """Sample the visible zones and paint one one-based zone in manual mode."""

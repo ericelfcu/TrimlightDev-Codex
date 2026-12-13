@@ -1,9 +1,13 @@
 """Optional headless browser suite. No server, network or production imports."""
 import importlib.util
+import json
 import os
 import shutil
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from trimlight_library import samples
+from test_trimlight_library import house
 
 from test_trimlight_offline import AUTH, ENV, ORIGIN, create_dashboard, isolated
 
@@ -14,7 +18,9 @@ class BrowserTests(unittest.TestCase):
         from playwright.sync_api import sync_playwright, expect
 
         with patch.object(os, "environ", ENV.copy()):
-            client = create_dashboard().test_client()
+            store = Mock()
+            store.read.return_value = samples()
+            client = create_dashboard(store=store).test_client()
         failures, writes = [], []
         def intercept(route):
             req = route.request
@@ -49,7 +55,7 @@ class BrowserTests(unittest.TestCase):
                 page = context.new_page()
                 page.on("pageerror", lambda e: failures.append(str(e)))
                 page.on("console", lambda m: failures.append(m.text) if m.type == "error" else None)
-                page.on("dialog", lambda d: d.accept())
+                page.on("dialog", lambda d: d.accept(d.default_value) if d.type == "prompt" else d.accept())
                 page.goto(ORIGIN + "/")
                 expect(page.locator("#sim-map i")).to_have_count(387)
                 return page
@@ -105,8 +111,43 @@ class BrowserTests(unittest.TestCase):
                 expect(page.locator("#sim-run")).to_have_text("Run 1 min/sec")
                 clocks = [data for path, data in writes if path.endswith("/clock")]
                 self.assertEqual(clocks, [{"advance": 1}]*5 + [{"running": True}, {"running": False}])
+                page.click("#lib-new")
+                page.fill("#lib-name", "Garden")
+                page.fill("#lib-base .lib-colors input", "#102030, Blue")
+                page.locator("#library summary").first.click()
+                page.locator("#lib-overrides input[type=checkbox]").first.check()
+                page.locator("#lib-overrides .lib-colors input").first.fill("Red")
+                page.click("#lib-preview")
+                expect(page.locator("#sim-map i").first).to_have_css("color", "rgb(255, 0, 0)")
+                expect(page.locator("#sim-restore")).to_be_enabled()
+                page.click("#sim-restore")
+                page.click("#lib-save")
+                expect(page.locator("#lib-list")).to_have_value("Garden")
+                page.fill("#lib-description", "Browser edit")
+                page.click("#lib-save")
+                expect(page.locator("#lib-message")).to_contain_text("Saved locally")
+                page.click("#lib-play")
+                expect(page.locator("#sim-map i").first).to_have_css("color", "rgb(255, 0, 0)")
+                page.click("#lib-copy")
+                expect(page.locator("#lib-list")).to_have_value("Garden copy")
+                page.click("#lib-delete")
+                expect(page.locator("#lib-message")).to_contain_text("Deleted")
+                page.locator("#library summary").last.click()
+                for key, value in zip(("zones", "presets"), house()):
+                    page.set_input_files("#lib-" + key, {"name": key + ".json",
+                        "mimeType": "application/json", "buffer": json.dumps(value).encode()})
+                page.click("#lib-import-house")
+                expect(page.locator("#sim-target")).to_contain_text("Porch")
+                page.locator("#library summary").last.click()
+                with page.expect_download() as download:
+                    page.click("#lib-export")
+                self.assertEqual(download.value.suggested_filename, "trimlight-library.json")
+                exported = json.loads(download.value.path().read_text())
+                self.assertEqual(exported["presets"]["Garden"]["Description"], "Browser edit")
+                self.assertEqual(exported["presets"]["Everyday"], house()[1]["Everyday"])
                 page.set_viewport_size({"width": 375, "height": 800})
                 self.assertTrue(page.locator("#sim").evaluate("s => s.scrollWidth <= s.clientWidth"))
+                self.assertTrue(page.locator("#library").evaluate("s => s.scrollWidth <= s.clientWidth"))
                 expect(page.locator("#sim-error")).to_be_empty()
                 self.assertFalse(failures, failures)
             finally:

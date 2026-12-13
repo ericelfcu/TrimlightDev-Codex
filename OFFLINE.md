@@ -82,8 +82,9 @@ and `/api/` paths.
 Use the map to select a numbered zone, then apply a color or turn it off.
 Master brightness scales the full rendered frame. The regular dashboard below
 the map provides the preset editor, animation library, zone controls and
-schedule editor. The six named palettes are sample data. Zone names are
-generic and the map shows wiring order, not physical placement. Animated
+schedule editor. On first use the six named palettes are samples.
+Import lighting-only files in Preset studio to replace the samples and generic
+zone names. The map shows wiring order, not physical placement. Animated
 zone colors are fixed overlays. Restore removes the overlay. Starting animated
 zone control without an active animation selects Chase.
 
@@ -101,7 +102,95 @@ brightness. Further previews, zone changes, preset selections and timer changes
 keep that backup. Restore returns to the original playback mode at the current
 simulated time without undoing saved preset or schedule edits. Discard keeps
 the current output. Reset requires confirmation to discard an existing backup.
-State is shared across authorized tabs and lost on restart.
+Playback and schedules are shared across authorized tabs and lost on restart.
+Saved library definitions and the previous library backup survive a restart.
+
+## Preset studio and local storage
+
+The simulator never looks in the live configuration directory. Use copies
+containing lighting data only. Do not upload an account export, token, private
+key or file containing credentials. Names and descriptions are plain text and
+are included in local exports. The repository does not ship private house data.
+
+1. Under **Preset studio → Import, export and backups**, choose the two
+   lighting-only files, then **Import house**. This is one validated transaction.
+   It replaces the layout and Everyday, Nebraska, Christmas, Halloween,
+   CandyCane and ChristmasMagic. Other custom definitions stay in the library.
+   A changed layout requires inactive zone controls and no pending restoration.
+2. **House configuration** allows renaming zones and editing counts. Ranges
+   are calculated in order. Use the bulb map or the zone controls to inspect them.
+3. Use **New**, **Save preset**, **Duplicate**, **Delete** and **Play saved**
+   to manage local presets. Duplicate copies the saved definition. Choose
+   **Preview draft** to test unsaved changes. **Restore original** returns to
+   prior playback. Reset does not remove the library. Changing a saved
+   definition does not alter a running effect. Rename retains a simulator ID.
+   Reassign even disabled timer slots before deleting a referenced preset.
+4. A repeating pattern uses the ordered palette and bulb grouping. A zone
+   layout uses one base color per zone. Optional per-zone effects override the
+   specified region with their own palette, motion, grouping, brightness and
+   speed. Use multiple colors for visible chase motion.
+5. **Export library** downloads a version 1 document. **Download previous
+   version** retrieves the most recent backup. **Import library** restores a
+   complete document after confirmation. Export important versions separately
+   because the next successful change replaces the single previous backup.
+   Refresh other tabs after changing the house layout. Stale library writes
+   are rejected and must be reapplied after reloading.
+
+### File formats
+
+- `zones.json` is a list of 18 objects with `Zone`, `Name`, `Start`, `End`,
+  and `Count`. Zones 1–18 cover every bulb 1–387 exactly once, with inclusive
+  ranges. Import accepts integers or decimal strings for legacy numeric fields.
+- `presets.json` maps the six names to settings. A `Pattern` uses `Colors`
+  and `BulbsPerColor`. A `Zone` or `Zones` preset uses a `Zones` map with
+  keys "1" through "18". Optional fields include `Description`, `Mode` (0–16),
+  `Speed` and `Brightness` (0–255). The importer keeps accepted source settings
+  and numeric types. Playback compiles a separate copy with defaults for absent
+  settings. Unknown fields cause rejection. Custom colors support #RRGGBB and
+  Red, Green, Blue, White, Yellow, Orange, Purple and Off. Patterns accept 1–30
+  colors and 1–60 bulbs per color.
+- `ZoneEffects` is an optional simulator extension keyed by zone number. Each
+  entry takes pattern fields. For example, this synthetic preset uses a white
+  base and a separate two-color chase in zone 2.
+
+```json
+{
+  "Type": "Pattern", "Colors": ["White"], "BulbsPerColor": 1,
+  "Mode": 0, "Speed": 127, "Brightness": 180,
+  "ZoneEffects": {
+    "2": {"Colors": ["Blue", "Off"], "Mode": 1, "Speed": 100, "Brightness": 200, "BulbsPerColor": 3}
+  }
+}
+```
+
+The version 1 library contains `version`, `zones`, `presets` and local `ids`.
+The fixed, ignored directory `.simulator-data/` beside `trimlight_library.py`
+uses mode 0700. Files `library.json` and `previous.json` use 0600 and atomic
+replacement. No client file paths are accepted. The canonical library limit
+is 48 KiB. The existing 64 KiB request limit includes JSON wrapping, so remove
+extra formatting if needed. A malformed or linked store prevents loading.
+Keep one server process. If the main document becomes unreadable, stop the
+simulator, preserve both files privately, and recover a validated backup
+before restarting. Never use the production configuration directory for this.
+
+### Future synchronization boundary
+
+`trimlight_library.change` edits validated definitions, `LibraryStore` persists
+them and `compile_preset` converts them for local playback. `plan_changes`
+compares two versions without I/O. It returns content revisions and name sets
+for additions, updates and removals. A layout change marks shared names for
+re-evaluation. A rename appears as a removal and addition. This comparison is
+informational only. There is no controller client, sync worker, remote ID
+mapping or outbound operation in this feature.
+
+A future separately authorized service should consume validated snapshots,
+keep its own last-confirmed revision and remote ID mapping, and verify the
+controller's supported list, persistent save, update, delete and read-back
+operations before enabling any writes. Treat unsupported zone effects,
+conflicts, renames and removals as requiring explicit resolution. Never infer
+a permanent save from `device/effect/preview`. Require read-back verification,
+idempotent retries and rollback before advancing the confirmed revision.
+Keep that service outside the simulator's account and network boundary.
 
 ## Isolated validation
 
@@ -111,7 +200,7 @@ and passes them to the in-memory client. Check for a skip if Playwright is
 absent. The launcher test mocks server startup. No test runs production scripts.
 
 ```sh
-TRIMLIGHT_OFFLINE=1 python3 -B -m unittest -v test_trimlight_safety test_trimlight_simulator test_trimlight_offline
+TRIMLIGHT_OFFLINE=1 python3 -B -m unittest -v test_trimlight_safety test_trimlight_simulator test_trimlight_offline test_trimlight_library
 TRIMLIGHT_OFFLINE=1 python3 -B -m unittest -v test_trimlight_browser
 ```
 
@@ -122,13 +211,15 @@ This is a deployment design only. No service has been installed or deployed.
 - Keep the existing production account, home, directory and port 5001 separate.
   Give simulation its own unprivileged account, virtual environment and root-owned
   read-only directory such as `/opt/trimlight-simulator`. Include only the
-  offline launcher, adapter, simulator, safety module, packaged HTML, JS, CSS
+  offline launcher, adapter, simulator, trimlight_library.py, safety module, packaged HTML, JS, CSS
   and animation catalog. Exclude production scripts and configuration.
 - Deny the simulator access to production files and user homes, including
   through shared groups or symlinks. Use a dedicated service manager secret
   source with restrictive permissions. Do not inherit production environment
   variables. Consider `ProtectHome=yes`, `ProtectSystem=strict`, `PrivateTmp=yes`
-  and `NoNewPrivileges=yes`. Keep mutable state in memory.
+  and `NoNewPrivileges=yes`. Keep playback in memory. Pre-create the private
+  `.simulator-data` directory as a separate writable exception owned by the
+  simulator account. Keep code and assets read-only.
 - Use a single worker with a locked-down WSGI server and the offline entry
   point, with debugging, dotenv and reload disabled. Bind only to IPv4 loopback
   port 5002. Keep any remote use inside an authenticated SSH tunnel that

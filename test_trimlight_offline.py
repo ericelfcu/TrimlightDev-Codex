@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from test_trimlight_safety import isolated
 from trimlight_offline import ASSETS, ORIGIN, create_dashboard, OfflineAdapter
+import trimlight_library as library
 from trimlight_safety import OfflineError
 from trimlight_simulator import Controller, pattern
 
@@ -50,6 +51,8 @@ class DashboardTests(unittest.TestCase):
             return read(path, **kwargs)
         with patch.object(Path, "read_text", resource), patch.object(
                 Path, "home", side_effect=AssertionError("home access")):
+            store = stack.enter_context(patch("trimlight_offline.library.LibraryStore")).return_value
+            store.read.return_value = library.samples()
             self.app = create_dashboard()
         self.app.testing = True
         self.app.config["SERVER_NAME"] = ORIGIN.split("//")[1]
