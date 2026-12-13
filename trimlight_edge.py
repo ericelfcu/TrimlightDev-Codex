@@ -282,6 +282,26 @@ def native_hash(data):
     return lib.revision({k: data.get(k) for k in ("daily", "effects")})
 
 
+def playback_difference(actual, target):
+    """Explain an exact comparison of validated playback using fixed labels only."""
+    if actual == target:
+        return None
+    if actual["mode"] != target["mode"]:
+        return "Operating mode changed."
+    reported, expected = actual["effect"], target["effect"]
+    if reported["category"] != expected["category"]:
+        return "Effect type differs."
+    differences = []
+    if reported["brightness"] != expected["brightness"]:
+        differences.append("brightness")
+    if any(reported.get(k) != expected.get(k) for k in ("mode", "speed", "reverse", "pixelLen")):
+        differences.append("animation parameters")
+    if reported.get("pixels") != expected.get("pixels"):
+        differences.append("colors or pixel assignments")
+    # Unclassified differences must never count as matches.
+    return "Mismatch in " + ", ".join(differences or ["effect identity"]) + "."
+
+
 class Controller:
     """Identity is rediscovered before each operation. Never select the first device."""
     def __init__(self, api, pins, pause=time.sleep):
@@ -350,16 +370,36 @@ class Controller:
                     check(state_hash(data) == expected, "Playback changed.")
 
         if activate:
+            # Capture the raw Manual state *after* P4-1, before the sole write.
+            baseline = expected if switching else before
             label = "ACT-05 preview" if native is None else "ACT-05 saved effect"
             with stage(label, "Effect outcome uncertain.", attempted=switching, sending=True):
                 if native is None:
                     self.api.preview(device, target["effect"])
                 else:
                     self.api.view(device, native)
-            with stage("ACT-06 effect readback", "Effect outcome uncertain.", attempted=True):
+            return self._verify_effect(device, target, settings, baseline, native)
+        return data
+
+    def _verify_effect(self, device, target, settings, baseline, native):
+        attempts = 3 if native is None and target["effect"]["category"] == 1 else 1
+        for _ in range(attempts):
+            with stage("ACT-06 effect readback", "Effect outcome uncertain. Readback unavailable.",
+                       attempted=True):
                 self.pause(1)
                 data = self.api.read(device)
-            with stage("ACT-07 final comparison", "Effect sent. Playback uncertain.", attempted=True):
-                check(native_hash(data) == settings, "Native settings changed.")
-                check(playback(data) == target, "Playback differs.")
-        return data
+            with stage("ACT-07 final comparison",
+                       "Playback uncertain. Incomplete or invalid controller information.", attempted=True):
+                if native_hash(data) != settings:
+                    reason = "Native settings changed."
+                    break
+                reason = playback_difference(playback(data), target)
+                if reason is None:
+                    return data
+                # Only the exact pre-preview state warrants another read.
+                if state_hash(data) != baseline:
+                    break
+        else:
+            reason = "Previous playback still reported. Delay unconfirmed. " + reason
+        raise ActivationError("ACT-07 final comparison", EdgeError(),
+                              "Playback uncertain. " + reason, attempted=True)
