@@ -1,5 +1,6 @@
 """Opt-in Trimlight Edge transport and exact, bounded effect compilation."""
 import base64
+from contextlib import closing, contextmanager
 import hashlib
 import hmac
 import http.client
@@ -11,7 +12,7 @@ import stat
 import time
 
 import trimlight_library as lib
-from trimlight_safety import require_live
+from trimlight_safety import OfflineError, require_live
 from trimlight_simulator import BULBS, bounded, expand, pattern, validate_effect
 
 
@@ -19,8 +20,43 @@ class EdgeError(RuntimeError):
     """Only fixed messages suitable for an authenticated user."""
 
 
-class UnverifiedBaseline(EdgeError):
-    """Rejected before issuing any write."""
+def category(error):
+    # Never interpolate exception text or arbitrary exception class names.
+    for kind in (TimeoutError, ConnectionError, OSError, json.JSONDecodeError,
+                 ValueError, TypeError, KeyError, http.client.HTTPException, EdgeError):
+        if isinstance(error, kind):
+            return kind.__name__
+    return "Other"
+
+
+class ActivationError(EdgeError):
+    """Only fixed stage labels, dispatch information and safe categories."""
+    def __init__(self, stage, error, outcome, attempted):
+        self.attempted = attempted
+        kind = error.kind if isinstance(error, TransportFailure) else category(error)
+        super().__init__(f"[{stage} / {kind}] {outcome} No automatic retry. Use Review current state.")
+
+
+class TransportFailure(EdgeError):
+    def __init__(self, message, error):
+        self.kind = category(error)
+        super().__init__(message)
+
+
+class BeforeDispatch(TransportFailure):
+    """The HTTP request method was never entered."""
+
+
+@contextmanager
+def stage(label, outcome="No lighting command sent.", *, attempted=False, sending=False):
+    try:
+        yield
+    except Exception as error:
+        if sending and isinstance(error, (BeforeDispatch, OfflineError)):
+            outcome = ("Manual confirmed. Effect not sent." if attempted else "No lighting command sent.")
+        else:
+            attempted = attempted or sending
+        raise ActivationError(label, error, outcome, attempted) from None
 
 
 def check(condition, message):
@@ -70,32 +106,41 @@ class EdgeAPI:
         self.connection = connection
 
     def _request(self, resource, device=None, payload=None):
-        enabled()
-        try:
-            client, secret = self.keys()
-        except Exception:
-            raise EdgeError("Cannot load Companion credentials. Check local setup.") from None
-        timestamp = str(time.time_ns() // 1_000_000)
-        signature = hmac.digest(secret.encode(), f"Trimlight|{client}|{timestamp}".encode(), "sha256")
-        headers = {"Authorization": base64.b64encode(signature).decode("ascii"),
-                   "S-ClientId": client, "S-Timestamp": timestamp}
-        body = None
-        if device is not None:
-            headers["Content-Type"] = "application/json"
-            body = lib.encode(dict(deviceId=device, payload=payload))
         try:
             enabled()
+        except OfflineError:
+            raise
+        except EdgeError as error:
+            raise BeforeDispatch("Live access disabled.", error) from None
+        try:
+            client, secret = self.keys()
+        except Exception as error:
+            raise BeforeDispatch("Cannot load Companion credentials. Check local setup.", error) from None
+        try:
+            timestamp = str(time.time_ns() // 1_000_000)
+            signature = hmac.digest(secret.encode(), f"Trimlight|{client}|{timestamp}".encode(), "sha256")
+            headers = {"Authorization": base64.b64encode(signature).decode("ascii"),
+                       "S-ClientId": client, "S-Timestamp": timestamp}
+            body = None
+            if device is not None:
+                headers["Content-Type"] = "application/json"
+                body = lib.encode(dict(deviceId=device, payload=payload))
+            enabled()
             conn = self.connection("trimlight.ledhue.com", timeout=12)
-            try:
+        except Exception as error:
+            raise BeforeDispatch("Cannot prepare controller request.", error) from None
+        dispatched = False
+        try:
+            with closing(conn):
                 enabled()
+                # Once request() starts, a raised exception cannot rule out delivery.
+                dispatched = True
                 conn.request("GET" if device is None else "POST",
                              "/trimlight/v1/oauth/resources/" + resource, body=body, headers=headers)
                 response = conn.getresponse()
                 check(response.status not in (401, 403), "Authentication failed. Check keys and system clock.")
                 check(response.status == 200, "Cloud service unavailable or request refused.")
                 raw = response.read(1048577)
-            finally:
-                conn.close()
             check(len(raw) <= 1048576, "Controller response too large.")
             data = json.loads(raw, object_pairs_hook=lib.unique_object)
             code = data["code"]
@@ -103,10 +148,12 @@ class EdgeAPI:
             if code != 0:
                 raise EdgeError(f"Cloud rejected request (code {code}). Check permissions, keys and clock.")
             return data.get("payload")
-        except EdgeError:
-            raise
-        except Exception:
-            raise EdgeError("Cloud connection or response failed. Check connectivity and retry reads.") from None
+        except Exception as error:
+            if not dispatched:
+                raise BeforeDispatch("Live access disabled.", error) from None
+            if isinstance(error, EdgeError):
+                raise
+            raise TransportFailure("Cloud connection or response failed. Check connectivity and retry reads.", error) from None
 
     def discover(self):
         payload = self._request("devices")
@@ -256,39 +303,55 @@ class Controller:
 
     def apply(self, row, data, target, native=None):
         """No write retries. Check readback before claiming success."""
-        device = row["id"]
-        settings = native_hash(data)
-        if target["mode"] != data["switchState"]:
-            chained = target["mode"] == 1 and target["effect"] != "resume"
-            if chained:
-                # Only switchState may change before the second write. Compare
-                # raw fields, including metadata discarded by clean_effect.
-                try:
-                    clean_effect(data.get("currentEffect"))
-                    check(all(isinstance(data.get(k), list) for k in ("daily", "effects")),
-                          "Incomplete native settings.")
-                except (ValueError, EdgeError):
-                    raise UnverifiedBaseline(
-                        "Cannot verify transition. Select Manual separately and review playback.") from None
+        with stage("ACT-01 initial validation"):
+            device = row["id"]
+            settings = native_hash(data)
+            switching = target["mode"] != data["switchState"]
+            manual = target["mode"] == 1
+            activate = manual and target["effect"] != "resume"
+            if activate:
+                if native is None:
+                    clean_effect(target["effect"])
+                else:
+                    bounded(native, 255)
+            if manual and not switching:
+                playback(data)
+            if switching and activate:
+                clean_effect(data.get("currentEffect"))
+                check(all(isinstance(data.get(k), list) for k in ("daily", "effects")),
+                      "Incomplete native settings.")
                 expected = state_hash(dict(data, switchState=1))
-            self.api.mode(device, target["mode"])
-            self.pause(2)
-            data = self.api.read(device)
-            check(bounded(data.get("switchState"), 2) == target["mode"], "Mode change could not be verified.")
-            check(native_hash(data) == settings,
-                  "Native settings changed during mode transition.")
-            if chained:
-                check(state_hash(data) == expected, "Playback changed during mode transition.")
-        if target["mode"] == 1 and target["effect"] == "resume":
-            check(playback(data)["mode"] == 1, "Manual mode not confirmed.")
-            return data
-        if target["mode"] == 1:
-            if native is None:
-                self.api.preview(device, target["effect"])
-            else:
-                self.api.view(device, native)
-            self.pause(1)
-            data = self.api.read(device)
-            check(native_hash(data) == settings, "Native settings changed during effect activation.")
-        check(playback(data) == target, "Readback differs. Inspect lights in the official app.")
+
+        if switching:
+            label = "ACT-02 switch to Manual" if manual else "ACT-02 mode switch"
+            with stage(label, "Mode outcome uncertain. No effect sent.", sending=True):
+                self.api.mode(device, target["mode"])
+            with stage("ACT-03 mode readback", "Mode outcome uncertain. No effect sent.", attempted=True):
+                self.pause(2)
+                data = self.api.read(device)
+                check(bounded(data.get("switchState"), 2) == target["mode"], "Mode unconfirmed.")
+                if manual and not activate:
+                    playback(data)
+            with stage("ACT-04 native settings", "Mode confirmed. Native settings changed. No effect sent.",
+                       attempted=True):
+                check(native_hash(data) == settings, "Native settings changed.")
+            if activate:
+                # Compare raw fields, including metadata discarded by clean_effect.
+                with stage("ACT-04 P4-1 playback", "Manual confirmed. currentEffect changed or unavailable. "
+                           "Effect not sent.", attempted=True):
+                    check(state_hash(data) == expected, "Playback changed.")
+
+        if activate:
+            label = "ACT-05 preview" if native is None else "ACT-05 saved effect"
+            with stage(label, "Effect outcome uncertain.", attempted=switching, sending=True):
+                if native is None:
+                    self.api.preview(device, target["effect"])
+                else:
+                    self.api.view(device, native)
+            with stage("ACT-06 effect readback", "Effect outcome uncertain.", attempted=True):
+                self.pause(1)
+                data = self.api.read(device)
+            with stage("ACT-07 final comparison", "Effect sent. Playback uncertain.", attempted=True):
+                check(native_hash(data) == settings, "Native settings changed.")
+                check(playback(data) == target, "Playback differs.")
         return data

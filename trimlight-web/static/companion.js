@@ -36,6 +36,7 @@
     }
   }
   function fail(error) {
+    state = null; // Pause polling until review so the diagnostic stays visible.
     controls(false);
     el('status').textContent = 'Controls locked. Review current state before sending.';
     show(error.message, true);

@@ -114,6 +114,25 @@ class TransportTests(unittest.TestCase):
         with self.assertRaises(EdgeError):
             self.api.mode("mock-device",0)
 
+    def test_dispatch_boundary_and_safe_transport_category(self):
+        edge = Controller(self.api, {KEY})
+        data = dict(Fake().data, switchState=1)
+        target = dict(mode=1, effect=pattern([42]))
+        def activate():
+            edge.apply(dict(id="mock-device"), data, target)
+
+        self.keys.side_effect = PermissionError("private")
+        with self.assertRaisesRegex(EdgeError, "ACT-05 preview / OSError.*No lighting command sent"):
+            activate()
+        self.connection.assert_not_called()
+        self.keys.side_effect = None
+        request = self.connection.return_value.request
+        request.side_effect = TimeoutError("private")
+        with self.assertRaisesRegex(EdgeError, "ACT-05 preview / TimeoutError.*uncertain") as caught:
+            activate()
+        request.assert_called_once()
+        self.assertNotIn("private", str(caught.exception))
+
     def test_identity_and_offline_guard(self):
         self.response.read.return_value=lib.encode(dict(code=0,payload=dict(deviceId="unexpected")))
         with self.assertRaises(EdgeError):
@@ -402,12 +421,77 @@ class CompanionTests(unittest.TestCase):
                 page.click("#edge-add")
                 page.click("#edge-save")
                 expect(page.locator("#edge-result")).to_contain_text("Local plan saved")
+                page.click("#edge-timer")
+                expect(page.locator("#edge-actual")).to_contain_text("Native timer")
+                self.service.edge.pause = lambda _: self.api.data.update(currentEffect=pattern([123]))
+                previous = len(self.api.writes)
+                page.click("#edge-send")
+                expect(page.locator("#edge-result")).to_contain_text("ACT-04 P4-1 playback")
+                expect(page.locator("#edge-result")).to_contain_text("Effect not sent")
+                self.assertEqual(len(failures), 1, failures)
+                self.assertEqual(failures.pop()[:2], (ORIGIN + "/edge/api/preset", 409))
+                expect(page.locator("#edge-send")).to_be_disabled()
+                page.click("#edge-refresh")
+                expect(page.locator("#edge-actual")).to_contain_text("Manual")
+                expect(page.locator("#edge-restore")).to_be_disabled()
+                self.assertEqual(self.api.writes[previous:], [("mode", 1)])
                 page.click("#edge-stop")
                 expect(page.locator("#edge-connected")).to_be_hidden()
                 self.assertIsNone(self.service.edge.selected)
                 self.assertFalse(failures,failures)
             finally:
                 browser.close()
+
+    def test_activation_diagnostics_and_native_timer_preservation(self):
+        self.api.data.update(switchState=2, daily=[dict(enable=True)])
+        initial = deepcopy(self.api.data)
+        self.connect()
+        for number, expected, phrase in (
+                (1, [], "No lighting command sent"),
+                (2, ["mode"], "Mode outcome uncertain"),
+                (3, ["mode"], "No effect sent"),
+                (4, ["mode"], "Effect not sent"),
+                (5, ["mode", "preview"], "Effect outcome uncertain"),
+                (6, ["mode", "preview"], "Effect outcome uncertain"),
+                (7, ["mode", "preview"], "Playback uncertain")):
+            with self.subTest(stage=number):
+                self.api.data = deepcopy(initial)
+                self.api.log.clear()
+                before = self.post("status")
+                reads = 0
+
+                def read(device):
+                    nonlocal reads
+                    reads += 1
+                    if (number, reads) in ((1, 1), (3, 2), (6, 3)):
+                        raise TimeoutError("private mock-device Authorization")
+                    if (number, reads) in ((4, 2), (7, 3)):
+                        self.api.data["currentEffect"] = pattern([999])
+                    return deepcopy(self.api.data)
+
+                def write(original, fail_at):
+                    def call(device, value):
+                        original(device, value)
+                        if number == fail_at:
+                            raise TimeoutError("private mock-device Authorization")
+                    return call
+
+                with patch.object(self.api, "read", read), \
+                     patch.object(self.api, "mode", write(self.api.mode, 2)), \
+                     patch.object(self.api, "preview", write(self.api.preview, 5)):
+                    reply = self.send("preset", 409, actual=before,
+                                      identity=self.store.read()["identities"]["Everyday"])
+                message = reply["error"]
+                self.assertIn(f"ACT-0{number}", message)
+                self.assertIn(phrase, message)
+                self.assertIn("EdgeError" if number in (4, 7) else "TimeoutError", message)
+                self.assertNotRegex(message, "private|mock-device|Authorization|fixture|Everyday")
+                self.assertEqual([op for op, _ in self.api.writes], expected)
+                self.assertEqual(self.api.data["daily"], initial["daily"])
+                self.assertEqual(self.api.data["effects"], initial["effects"])
+                self.assertEqual(self.service.backup is not None, number != 1)
+                self.assertFalse(self.post("status")["canRestore"])
+                self.send("forget")
 
     def test_transition_interference_stops_both_effect_routes(self):
         for mode in (0, 2):

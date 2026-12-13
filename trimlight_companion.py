@@ -10,7 +10,8 @@ from flask import jsonify
 import trimlight_automation as automation
 import trimlight_library as lib
 import trimlight_storage as storage
-from trimlight_edge import (Controller, EdgeAPI, EdgeError, UnverifiedBaseline, active_native, check, clean_effect,
+from trimlight_edge import (ActivationError, Controller, EdgeAPI, EdgeError, active_native,
+                            check, clean_effect, stage,
                             compile_live, enabled, paint, playback, state_hash)
 from trimlight_offline import _dashboard, exact_fields, request_object
 from trimlight_safety import offline
@@ -144,9 +145,10 @@ class Companion:
               "Controller or layout not approved locally.")
         plan = self.plans.read(key)
         check(lib.revision(plan) == body["planRevision"], "Schedule changed. Reload and review.")
-        row, data = self.edge.read()
-        check(state_hash(data) == body["state"], "Controller changed. Refresh and review before sending.")
-        actual = playback(data)
+        with stage("ACT-01 initial state"):
+            row, data = self.edge.read()
+            check(state_hash(data) == body["state"], "Controller changed. Refresh and review before sending.")
+            actual = playback(data)
         if op == "forget":
             self.backup = self.last = None
             return dict(message="Restoration snapshot discarded. No lighting change sent.")
@@ -199,13 +201,12 @@ class Companion:
               "External change detected. Review and discard the old restoration snapshot.")
         try:
             result = self.edge.apply(row, data, target, native)
-        except UnverifiedBaseline:
+        except ActivationError as error:
+            if error.attempted:
+                self.last = None
+                if self.backup is None:
+                    self.backup = actual
             raise
-        except Exception:
-            self.last = None
-            if self.backup is None:
-                self.backup = actual
-            raise EdgeError("Write outcome uncertain. Inspect the official app before retrying. No automatic retry.") from None
         if self.backup is None:
             self.backup = actual
         self.last = state_hash(result)
@@ -254,10 +255,7 @@ class Companion:
             target = manual(preset(record, plan["rules"][current[0]]["identity"]))
         else:
             target = dict(mode=0, effect=None)
-        try:
-            result = self.edge.apply(row, data, target)
-        except Exception:
-            raise EdgeError("Scheduled write uncertain. Paused. Check lighting before re-arming.") from None
+        result = self.edge.apply(row, data, target)
         arm.update(state=state_hash(result), occurrence=current)
 
     def run(self):
