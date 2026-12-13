@@ -46,7 +46,7 @@ class LibraryTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.directory = Path(temp.name) / "private"
+        self.directory = Path(temp.name).resolve() / "private"
         self.store = LibraryStore(self.directory)
         env = patch.object(os, "environ", ENV.copy())
         env.start()
