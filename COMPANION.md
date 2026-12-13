@@ -106,8 +106,8 @@ this server via LAN binding, reverse proxy, tunnels or port forwarding.
    physical command. Test a low-brightness static preset first.
 6. Require both the readback confirmation and a visual match at the house.
    Compare the physical zone boundaries and colors. A successful API
-   response alone is insufficient. If the result is uncertain, stop, check
-   the official app and avoid repeating the command blindly.
+   response alone is insufficient. If the result is uncertain, stop and use
+   **Review current state**. Do not repeat the command blindly.
 7. **Restore previous state** returns to the initial Off/Timer mode or
    captured Manual effect if the last verified playback still matches.
    Mode restoration cannot rewind the native timer clock. The snapshot is
@@ -117,6 +117,41 @@ this server via LAN binding, reverse proxy, tunnels or port forwarding.
    discard the obsolete snapshot, then confirm Off or Native timer.
    Disconnect pauses automation and clears the snapshot without sending
    any lighting command. Already in-flight commands may finish first.
+
+## Diagnosing activation in Companion
+
+Record the ACT code, label and category before choosing **Review current
+state**. This reads the controller without sending a lighting command.
+Automatic status polling stops on an error until review. A diagnostic
+contains only fixed text and an allowlisted exception category. No additional
+log files, device data or raw exception strings are needed.
+
+| Code | Meaning |
+|---|---|
+| ACT-01 | Initial state or transition baseline could not be validated. No lighting command sent. |
+| ACT-02 | Mode request failed. Check whether dispatch was attempted. No effect sent. |
+| ACT-03 | Mode readback failed or did not confirm the requested mode. No effect sent. |
+| ACT-04 | Mode confirmed. Native settings changed or the P4-1 playback check failed. No effect sent. |
+| ACT-05 | Preview or saved-effect request failed. The message distinguishes preparation failure from uncertain delivery. |
+| ACT-06 | The effect request returned successfully but readback failed. |
+| ACT-07 | Final playback or native settings could not be matched to expectations. |
+
+Once HTTP transmission is attempted, a timeout cannot establish whether the
+controller acted. Companion never replays a failed write. Scheduled failures
+pause automation. If an attempted write blocks restoration, review mode and
+enabled daily count, then only if appropriate discard the stale snapshot and
+explicitly select **Native timer**. Verify mode and count again. This selects
+the mode without rewriting native rules.
+
+The simulator returns separate scheduled and Manual effects in
+`Controller._current` (see `trimlight_simulator.py`). A Timer → Manual
+switch can therefore change `currentEffect` in simulation. No firmware
+1.17.79 guarantee was found in the repository. Manual / Custom 0 / 255
+after an uncertain activation cannot identify which request ran. Even an
+ACT-04 playback result cannot distinguish firmware resumption from an
+external action. Keep P4-1 enabled. For a separately authorized test in a
+quiet window, select **Manual on** alone, review its readback and the lights,
+then separately confirm activation only if safe.
 
 ## API capability matrix
 
@@ -187,7 +222,7 @@ shapes must be resolved in the official app before Companion can take control.
   Manual alone allows the device to resume playback without a second write.
 - If the baseline is unavailable, select Manual separately, inspect playback
   and confirm a new action. If a write was attempted, the mode may already
-  have changed. Inspect the official app and review any blocked restoration
+  have changed. Review current state in Companion and inspect any blocked restoration
   snapshot before discarding it. Companion never retries or rolls back an
   uncertain write automatically. Automation pauses. Native list changes
   during effect readback also invalidate the result.
