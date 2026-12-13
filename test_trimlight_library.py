@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from test_trimlight_offline import ENV, authorized
+from test_trimlight_offline import ENV, activation, authorized
 from trimlight_library import LibraryStore, LibraryError, samples, revision
 from trimlight_offline import create_dashboard, ORIGIN
 
@@ -82,9 +82,9 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(doc["presets"], originals)
         self.assertEqual(self.get("zones")["zones"], layout)
         self.assertEqual(self.get("animation-preview/preset?name=Everyday")["bulbsPerColor"], 3)
-        self.post("action", command="preset", name="Everyday")
+        self.post("action", **activation(self.get("schedules"), name="Everyday"))
         self.assertEqual(self.get("frame")["bulbs"][:9], [200]*3 + [0xc8c800]*3 + [0]*3)
-        self.post("action", command="preset", name="Nebraska")
+        self.post("action", **activation(self.get("schedules"), name="Nebraska"))
         self.assertEqual(self.get("frame")["bulbs"], [0xbe0000]*22 + [0xbe00]*27 + [0xbe0000]*338)
         self.post("paint", zone=2, color="#abcdef")
         self.assertEqual(self.get("frame")["bulbs"][21:50], [0xbe0000]+[0xabcdef]*27+[0xbe0000])
@@ -297,7 +297,7 @@ class LibraryTests(unittest.TestCase):
         layout, presets = house()
         self.post("library/house", zones=layout, presets=presets)
         expected = ([200]*3 + [0xc8c800]*3 + [0]*3)*43
-        self.post("action", command="preset", name="Everyday")
+        self.post("action", **activation(self.get("schedules"), name="Everyday"))
         self.assertEqual(self.get("frame")["bulbs"], expected)
         self.post("library/preview", preset=presets["Everyday"])
         self.assertEqual(self.get("frame")["bulbs"], expected)
@@ -449,3 +449,89 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.get("library/backup")["document"], before["document"])
         self.post("library/create", name="Retry", preset=dict(Colors=["Red"]))
         self.assertEqual(len(list(self.directory.glob("*.json"))), 3)
+
+    def test_timer_restore_reused_slot_and_unchanged_occurrence(self):
+        slot = dict(id=0, enable=False, effectId=1, repetition=1,
+                    startTime=dict(hours=18, minutes=0), endTime=dict(hours=22, minutes=0))
+
+        def assign(name):
+            nonlocal slot
+            state = self.get("schedules")
+            effect = next(e for e in state["effects"] if e["name"] == name)
+            updated = dict(slot, enable=True, effectId=effect["id"])
+            self.post("schedules/save", original=slot, proposed=updated,
+                      identity=effect["identity"], revision=state["revision"])
+            slot = updated
+            return effect
+
+        self.post("library/create", name="Alpha", preset=dict(Colors=["Red"]))
+        alpha = assign("Alpha")
+        self.post("clock", value="2026-02-02T19:00")
+        self.post("power", mode=2)
+        self.assertEqual(self.get("frame")["bulbs"], [0xff0000]*387)
+        self.post("library/preview", preset=dict(Colors=["Green"]))
+        assign("White")
+        self.post("library/delete", name="Alpha", confirm="Alpha")
+        self.post("library/create", name="Beta", preset=dict(Colors=["Blue"]))
+        beta = assign("Beta")
+        self.assertEqual(alpha["id"], beta["id"])
+        self.assertNotEqual(alpha["identity"], beta["identity"])
+        self.post("animation-preview/restore")
+        self.assertEqual(self.get("frame")["bulbs"], [255]*387)
+        self.post("library/preview", preset=dict(Colors=["Green"]))
+        self.post("library/edit", source="Beta", name="Beta", preset=dict(Colors=["Yellow"]))
+        self.post("animation-preview/restore")
+        self.assertEqual(self.get("frame")["bulbs"], [255]*387)
+        self.post("power", mode=0)
+        self.assertEqual(self.get("frame")["bulbs"], [0]*387)
+        self.post("power", mode=2)
+        self.assertEqual(self.get("frame")["bulbs"], [0xffff00]*387)
+
+    def test_padded_maps_and_collisions(self):
+        layout, presets = house()
+        raw = presets["Nebraska"]
+        raw["Zones"]["01"] = raw["Zones"].pop("1")
+        raw["ZoneEffects"] = {"018": dict(Colors=["Blue"])}
+        self.post("library/house", zones=layout, presets=presets)
+        self.restart()
+        before = self.get()
+        self.assertEqual(before["document"]["presets"], presets)
+        self.post("library/preview", preset=raw)
+        self.assertEqual(self.get("frame")["bulbs"][-10:], [255]*10)
+        self.assertEqual(self.get("animation-preview/preset?name=Nebraska")["colors"], ["Red","Green"])
+        for field, key, value in (("Zones", "1", "Red"), ("ZoneEffects", "18", dict(Colors=["Red"]))):
+            bad = deepcopy(raw)
+            bad[field][key] = value
+            self.post("library/edit", 400, name="Nebraska", source="Nebraska", preset=bad)
+        self.post("library/zones", 400, zones=[layout[0], dict(layout[1], Zone="01"), *layout[2:]])
+        self.assertEqual(before, self.get())
+
+    def test_stale_activation_by_name_and_number(self):
+        self.post("library/create", name="Alpha", preset=dict(Colors=["Red"]))
+        state = self.get("schedules")
+        alpha = next(e for e in state["effects"] if e["name"] == "Alpha")
+        self.post("library/delete", name="Alpha", confirm="Alpha")
+        self.post("library/create", name="Alpha", preset=dict(Colors=["Blue"]))
+        current = self.get("schedules")
+        replacement = next(e for e in current["effects"] if e["name"] == "Alpha")
+        self.assertEqual(alpha["id"], replacement["id"])
+        self.assertNotEqual(alpha["identity"], replacement["identity"])
+        for command in (dict(command="preset", name="Alpha"), dict(command="saved_effect", effectId=alpha["id"])):
+            self.post("solid", color="#112233")
+            self.post("action", 400, **command)
+            self.post("action", 400, **command, revision=current["revision"], identity=alpha["identity"])
+            self.post("action", 400, **command, revision=state["revision"], identity=replacement["identity"])
+            self.assertEqual(self.get("frame")["bulbs"], [0x112233]*387)
+            self.post("action", **command, revision=current["revision"], identity=replacement["identity"])
+            self.assertEqual(self.get("frame")["bulbs"], [255]*387)
+
+    def test_deleted_manual_snapshot_never_restores_recycled_effect(self):
+        self.post("library/create", name="Alpha", preset=dict(Colors=["Red"]))
+        self.post("action", **activation(self.get("schedules"), name="Alpha"))
+        self.post("library/preview", preset=dict(Colors=["Green"]))
+        self.post("library/delete", name="Alpha", confirm="Alpha")
+        self.post("library/create", name="Beta", preset=dict(Colors=["Blue"]))
+        self.post("animation-preview/restore")
+        self.assertEqual(self.get("frame")["bulbs"], [0]*387)
+        self.post("power", mode=1)
+        self.assertEqual(self.get("frame")["bulbs"], [0]*387)

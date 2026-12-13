@@ -59,7 +59,8 @@ class OfflineAdapter:
             if layout != self.zones and (self.snapshot or self.control):
                 raise library.LibraryError("Restore or discard playback and exit zone control before changing layout.")
         self.edge.replace_library(
-            (document["ids"][name], name, library.compile_preset(raw, layout))
+            (document["ids"][name], name,
+             dict(library.compile_preset(raw, layout), identity=record["identities"][name]))
             for name, raw in document["presets"].items())
         self.zones = layout
         self.document = document
@@ -138,7 +139,8 @@ class OfflineAdapter:
             raise ValueError("No saved playback")
         if restore:
             playback, self.control, self.paint, self.disabled, self.master = self.snapshot
-            self.edge.restore_playback(playback)
+            if not self.edge.restore_playback(playback):
+                self.clear_zones()
         elif self.preview:
             # Keep the visible effect as manual playback when discarding the backup.
             self.edge.restore_playback(self.preview.capture_playback())
@@ -276,7 +278,8 @@ def parse_command(path):
             if data["discardBackup"] is not True:
                 raise ValueError("Explicit discard required")
     elif path == "action":
-        extra = {"preset": ("name",), "saved_effect": ("effectId",), "timer": ()}
+        extra = {"preset": ("name", "revision", "identity"),
+                 "saved_effect": ("effectId", "revision", "identity"), "timer": ()}
         exact_fields(data, ("command", *extra[data["command"]]))
     elif path == "clock":
         if len(data) != 1 or not data.keys() <= {"running", "advance", "value"}:
@@ -466,7 +469,7 @@ def create_dashboard(*, store=None):
 
 def query(sim, path, args, catalog):
     if path == "library":
-        return dict(document=sim.document, revision=sim.revision,
+        return dict(document=sim.document, revision=sim.revision, identities=sim.record["identities"],
                     colors=library.RGB, samples=sim.document == library.samples())
     if path == "frame":
         tick = args.get("tick", "0")
@@ -489,7 +492,10 @@ def query(sim, path, args, catalog):
         return dict(presets=list(sim.document["presets"]))
     if path == "animation-preview/preset":
         raw = sim.document["presets"][args["name"]]
-        colors = raw.get("Colors") or list(dict.fromkeys(raw["Zones"][str(i)] for i in range(1,19)))
+        colors = raw.get("Colors")
+        if not colors:
+            values = library.zone_map(raw["Zones"])
+            colors = list(dict.fromkeys(values[str(i)] for i in range(1, 19)))
         return dict(revision=sim.revision, colors=colors, bulbsPerColor=int(raw.get("BulbsPerColor", 1)))
     if path == "animation-preview/status":
         return dict(restoreAvailable=sim.snapshot is not None)
@@ -509,11 +515,15 @@ def command(sim, path, data):
         return dict(revision=sim.revision)
     elif path == "action":
         action = data["command"]
-        if action == "preset":
-            ids = {v["name"]: k for k, v in sim.effects().items()}
-            sim.activate(ids[data["name"]])
-        elif action == "saved_effect":
-            sim.activate(data["effectId"])
+        if action in ("preset", "saved_effect"):
+            if action == "preset":
+                ids = {v["name"]: k for k, v in sim.effects().items()}
+                number = ids[data["name"]]
+            else:
+                number = bounded(data["effectId"], 255)
+            library.require(data["identity"] == sim.identity(number),
+                            "Preset changed. Reload and review before activating.")
+            sim.activate(number)
         elif action == "timer":
             sim.switch(2)
         else:

@@ -90,6 +90,7 @@ class Controller:
         }
         self._manual = deepcopy(self._effects[1])
         self._daily = {}
+        self._schedule_versions = [0, 0]
         self._saved_dates = {}
         for slot in range(2):
             self._save(dict(id=slot, enable=False, effectId=slot + 1, repetition=1,
@@ -116,6 +117,8 @@ class Controller:
             raise ValueError("Invalid enable flag")
         if minutes(item.get("startTime")) == minutes(item.get("endTime")):
             raise ValueError("Invalid schedule")
+        if self._daily.get(slot) != item:
+            self._schedule_versions[slot] += 1
         self._daily[slot] = deepcopy(item)
         self._saved_dates[slot] = self.now.date()
         self._update_timer()
@@ -149,9 +152,12 @@ class Controller:
                 if active(item, self.now, self._saved_dates[slot]):
                     after_midnight = self.now.hour * 60 + self.now.minute < minutes(item["startTime"])
                     day = self.now.date() - timedelta(days=int(after_midnight))
-                    key = (slot, day, item["effectId"])
+                    # A restored slot may have been reassigned while previewing.
+                    # Numeric IDs can be reused, but edits retain the same identity.
+                    preset = self._preset(item["effectId"])
+                    key = (slot, day, self._schedule_versions[slot], item["effectId"], preset.get("identity"))
                     if key != self._activation:
-                        self._scheduled = deepcopy(self._preset(item["effectId"]))
+                        self._scheduled = deepcopy(preset)
                         self._activation = key
                     return
         self._activation = self._scheduled = None
@@ -161,8 +167,18 @@ class Controller:
         return deepcopy((self._switch, self._manual, self._activation, self._scheduled))
 
     def restore_playback(self, snapshot):
+        """Return whether the saved manual overlays still have a valid base."""
         self._switch, self._manual, self._activation, self._scheduled = deepcopy(snapshot)
+        identity = self._manual.get("identity")
+        current = self._effects.get(self._manual.get("id"), {})
+        valid = identity is None or current.get("identity") == identity
+        if not valid:
+            # Neither a deleted effect nor its numeric replacement was requested.
+            self._manual = pattern([0])
+            if self._switch == 1:
+                self._switch = 0
         self._update_timer()
+        return valid
 
     def _current(self):
         return self._manual if self._switch == 1 else self._scheduled

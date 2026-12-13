@@ -100,7 +100,10 @@ effect on the next activation. An overnight run keeps its original snapshot
 across midnight. The first preview saves playback, zone overlays and master
 brightness. Further previews, zone changes, preset selections and timer changes
 keep that backup. Restore returns to the original playback mode at the current
-simulated time without undoing saved preset or schedule edits. Discard keeps
+simulated time without undoing saved preset or schedule edits. A reassigned
+timer uses its current preset. If the saved manual preset was deleted or
+replaced, restoration turns the simulated lights off and clears its overlays.
+Discard keeps
 the current output. Reset requires confirmation to discard an existing backup.
 Playback and schedules are shared across authorized tabs and lost on restart.
 Saved library definitions and the previous library backup survive a restart.
@@ -168,6 +171,12 @@ are included in local exports. The repository does not ship private house data.
   }
 }
 ```
+
+Legacy zone numbers can have leading zeros in the layout, `Zones` and
+`ZoneEffects`. Each physical zone may appear only once per map. The editor
+preserves original keys on description-only edits and writes decimal keys
+when changing a map. Reload other tabs after edits to refresh their preset
+buttons. Stale preset activations are rejected.
 
 The version 1 library contains `version`, `zones`, `presets` and local `ids`.
 Identities and generation revisions are private simulator metadata. Imported

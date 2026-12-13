@@ -56,7 +56,7 @@
       const lib = document.getElementById('library');
       if (lib.dataset.revision && lib.dataset.revision !== frame.libraryRevision && !queuedWrites) {
         document.getElementById('lib-message').textContent =
-          'The saved library changed. Refresh this tab before editing or using the zone map.';
+          'Library changed. Reload this tab before activating presets, editing or using the zone map.';
       }
       running = frame.running;
       labels();

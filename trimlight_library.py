@@ -99,6 +99,17 @@ def zone_pattern(colors, layout):
     return effect
 
 
+def zone_map(values):
+    """Index a rendering copy by physical zone, preserving the imported document."""
+    require(isinstance(values, dict), "Expected a zone map.")
+    result = {}
+    for key, value in values.items():
+        canonical = str(number(key, 1, 18))
+        require(canonical not in result, "Duplicate physical zone in preset.")
+        result[canonical] = value
+    return result
+
+
 def compile_preset(raw, layout):
     """Translate the source definition into a simulator-only playback snapshot."""
     fields = {"Colors", "Brightness", "Speed", "Mode", "BulbsPerColor"}
@@ -114,12 +125,11 @@ def compile_preset(raw, layout):
         require("Zones" not in raw, "A pattern cannot contain a legacy zone map.")
         effect = base_effect(raw)
     else:
-        values = raw.get("Zones")
-        require(isinstance(values, dict) and values.keys() == ZONE_KEYS, "Provide colors for all 18 zones.")
+        values = zone_map(raw.get("Zones"))
+        require(values.keys() == ZONE_KEYS, "Provide colors for all 18 zones.")
         effect = base_effect(dict(raw, Colors=[values[str(i)] for i in range(1, 19)]))
         effect["pixels"] = zone_pattern([p["color"] for p in effect["pixels"]], layout)["pixels"]
-    overrides = raw.get("ZoneEffects", {})
-    require(isinstance(overrides, dict) and overrides.keys() <= ZONE_KEYS, "Invalid override zone.")
+    overrides = zone_map(raw.get("ZoneEffects", {}))
     for key, settings in overrides.items():
         require(isinstance(settings, dict) and settings.keys() <= fields, "Invalid zone effect.")
         zone = layout[int(key)-1]

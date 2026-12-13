@@ -98,7 +98,7 @@ refreshController();
 setInterval(refreshController, 30000);
 
 
-async function sendAction(command, name) {
+async function sendAction(command, name, selection) {
     const message = document.getElementById("preset-message");
 
     const description = command === "timer"
@@ -113,7 +113,7 @@ async function sendAction(command, name) {
         const response = await dashboardRequest("action", {
             method: "POST",
             headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({command, name})
+            body: JSON.stringify({command, name, ...selection})
         });
 
         const result = await response.json();
@@ -146,7 +146,7 @@ function toggleAllPresets() {
         : "Show All Presets";
 }
 
-function sendSavedEffect(effectId) {
+function sendSavedEffect(effectId, selection) {
     const message = document.getElementById("preset-message");
 
     if (message) {
@@ -160,7 +160,8 @@ function sendSavedEffect(effectId) {
         },
         body: JSON.stringify({
             command: "saved_effect",
-            effectId: effectId
+            effectId: effectId,
+            ...selection
         })
     })
     .then(async response => {
@@ -755,8 +756,9 @@ async function saveChristmasAnimation() {
     }
 }
 
-function selectPreset(name) {
-    sendAction("preset", name);
+function selectPreset(button) {
+    const {preset, revision, identity} = button.dataset;
+    sendAction("preset", preset, isSimulation ? {revision, identity} : undefined);
 }
 
 function returnToTimer() {
@@ -807,7 +809,8 @@ async function refreshSchedules() {
                 button.textContent = "✨ " + effect.name;
 
                 button.onclick = () => {
-                    sendSavedEffect(effect.id);
+                    sendSavedEffect(effect.id, isSimulation ?
+                        {revision: data.revision, identity: effect.identity} : undefined);
                 };
 
                 presetGrid.appendChild(button);
@@ -1549,7 +1552,7 @@ document.addEventListener(
 
 
 for (const button of document.querySelectorAll("[data-preset]")) {
-    button.addEventListener("click", () => selectPreset(button.dataset.preset));
+    button.addEventListener("click", () => selectPreset(button));
 }
 for (const input of document.querySelectorAll("[data-output]")) {
     input.addEventListener("input", () => {

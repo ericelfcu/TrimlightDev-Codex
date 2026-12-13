@@ -36,6 +36,17 @@ def authorized(app):
     return client
 
 
+def activation(state, *, name=None, number=None):
+    """Bind test clicks to the exact selection seen when rendering the controls."""
+    if name is not None:
+        effect = next(e for e in state["effects"] if e["name"] == name)
+        action = dict(command="preset", name=name)
+    else:
+        effect = next(e for e in state["effects"] if e["id"] == number)
+        action = dict(command="saved_effect", effectId=number)
+    return dict(action, identity=effect["identity"], revision=state["revision"])
+
+
 class DashboardTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
@@ -170,13 +181,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(set(names), set(re.findall(r'data-preset="([A-Za-z]+)"', HTML)))
         for name in names:
             self.assertTrue(self.get("animation-preview/preset?name=" + name)["colors"])
-            self.post("action", command="preset", name=name)
+            self.post("action", **activation(self.get("schedules"), name=name))
             self.assertTrue(any(self.bulbs()))
         before = self.bulbs()
         self.post("preset/christmas", mode=5, brightness=100, speed=77)
         self.assertEqual(self.bulbs(), before)
         self.assertEqual(self.get("preset/christmas")["speed"], 77)
-        self.post("action", command="saved_effect", effectId=1)
+        self.post("action", **activation(self.get("schedules"), number=1))
         self.assertEqual(self.bulbs(), [0xffffff]*387)
 
     def test_every_catalog_entry_and_nested_preview(self):
@@ -218,7 +229,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.get("frame")["mode"], "Timer")
 
     def test_invalid_commands_preserve_state(self):
-        self.post("action", command="saved_effect", effectId=2)
+        self.post("action", **activation(self.get("schedules"), number=2))
         before = self.get("frame")
         for path, data in [
             ("paint", dict(zone=19, color="#abcdef")), ("paint", dict(zone=True, color="red")),
@@ -320,7 +331,7 @@ class DashboardTests(unittest.TestCase):
         zones = self.get("zone/state")
         self.post("animation-preview/start", **pattern([1,2]))
         for path, data in (("paint", dict(zone=7, color="#aabbcc")),
-                           ("action", dict(command="preset", name="Christmas")),
+                           ("action", activation(self.get("schedules"), name="Christmas")),
                            ("action", dict(command="timer")), ("power", dict(mode=0)),
                            ("brightness", dict(value=10)),
                            ("animation-preview/start", pattern([3,4]))):

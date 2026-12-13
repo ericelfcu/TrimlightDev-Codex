@@ -8,7 +8,7 @@
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  let doc, revision, palette, animations, source, base, regions;
+  let doc, revision, identities, palette, animations, source, base, regions;
   const msg = (text, error=false) => {
     ui('message').textContent = text;
     ui('message').dataset.error = error ? 'yes' : 'no';
@@ -110,6 +110,17 @@
       }
     };
   }
+  // The server validates the raw maps before sending them. Keep their
+  // original spelling for export and use decimal keys in the editor.
+  function zoneMap(values = {}) {
+    const map = {};
+    for (const [key, value] of Object.entries(values)) {
+      const n = String(Number(key));
+      if (Object.hasOwn(map, n)) throw Error('Duplicate physical zone in preset.');
+      map[n] = value;
+    }
+    return map;
+  }
   function edit(name) {
     source = name;
     const raw = name ? doc.presets[name] : {Type:'Pattern', Colors:['White','Red']};
@@ -120,16 +131,18 @@
     for (const id of ['play','delete','copy']) ui(id).disabled = !source;
     base = effect(ui('base'), raw);
     ui('overrides').replaceChildren();
+    const zoneColors = zoneMap(raw.Zones);
+    const zoneEffects = zoneMap(raw.ZoneEffects);
     regions = doc.zones.map(zone => {
-      const n = zone.Zone;
+      const n = String(Number(zone.Zone));
       const row = element('div','lib-zone');
       row.append(element('strong','', n + ' · ' + zone.Name));
-      const color = field(row, 'Base color', raw.Zones?.[n] || 'White');
+      const color = field(row, 'Base color', zoneColors[n] || 'White');
       const check = field(row,'Override effect', '', 'checkbox');
       check.parentElement.className = 'lib-check';
       const box = element('div', 'lib-grid');
       row.append(box);
-      const settings = raw.ZoneEffects?.[n];
+      const settings = zoneEffects[n];
       check.checked = !!settings;
       box.hidden = !check.checked;
       let editor;
@@ -158,20 +171,23 @@
       if (!zoned) preset.Colors = base.values().Colors;
     }
     if (zoned) {
-      preset.Zones = {};
+      const updated = {};
       for (const row of regions) {
         const value = colors(row.color.value);
         if (value.length !== 1) throw Error('Choose one base color for each zone.');
-        preset.Zones[row.n] = value[0];
+        updated[row.n] = value[0];
       }
+      if (JSON.stringify(updated) !== JSON.stringify(zoneMap(preset.Zones))) preset.Zones = updated;
     }
     const overrides = {};
     for (const row of regions) {
       const value = row.override();
       if (value) overrides[row.n] = value;
     }
-    if (Object.keys(overrides).length) preset.ZoneEffects = overrides;
-    else delete preset.ZoneEffects;
+    if (JSON.stringify(overrides) !== JSON.stringify(zoneMap(preset.ZoneEffects))) {
+      if (Object.keys(overrides).length) preset.ZoneEffects = overrides;
+      else delete preset.ZoneEffects;
+    }
     if (ui('description').value || 'Description' in preset) preset.Description = ui('description').value;
     return preset;
   }
@@ -213,6 +229,7 @@
     const result = await read('library');
     doc = result.document;
     revision = result.revision;
+    identities = result.identities;
     document.getElementById('library').dataset.revision = revision;
     if (result.recovery) {
       msg('Storage recovery required. Only the validated previous version is available. Writes are blocked.', true);
@@ -230,7 +247,12 @@
     const names = Object.keys(doc.presets);
     ui('source').textContent = result.samples ? 'Sample data · import your house below' : 'Local library · ' + names.length + ' presets';
     ui('list').replaceChildren(new Option('New preset',''), ...names.map(n => new Option(n,n)));
-    document.querySelectorAll('[data-preset]').forEach(b => b.hidden = !names.includes(b.dataset.preset));
+    document.querySelectorAll('[data-preset]').forEach(button => {
+      const name = button.dataset.preset;
+      button.hidden = !names.includes(name);
+      button.dataset.revision = revision;
+      button.dataset.identity = identities[name] ?? '';
+    });
     document.getElementById('edit-christmas-animation').hidden = !names.includes('Christmas');
     edit(names.includes(selected) ? selected : names[0]);
     layout();
@@ -241,7 +263,7 @@
   action('new', () => { edit(''); ui('name').focus(); });
   action('reload', () => location.reload());
   action('play', async () => {
-    await dashboardRequest('action',{method:'POST',body:JSON.stringify({command:'preset',name:source})});
+    await dashboardRequest('action',{method:'POST',body:JSON.stringify({command:'preset',name:source,revision,identity:identities[source]})});
     refreshController(); loadZones();
     msg('Playing ' + source);
   });

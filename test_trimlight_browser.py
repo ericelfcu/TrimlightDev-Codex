@@ -15,9 +15,79 @@ from test_trimlight_library import house, large_export
 from test_trimlight_offline import AUTH, ENV, ORIGIN, create_dashboard, isolated
 
 
+@unittest.skipUnless(importlib.util.find_spec("playwright"), "Requires Playwright and Chromium")
 class BrowserTests(unittest.TestCase):
-    @unittest.skipUnless(importlib.util.find_spec("playwright"), "Requires Playwright and Chromium")
     def test_simulator_dashboard(self):
+        self.run_dashboard()
+
+    def test_zone_identifier_edits(self):
+        from playwright.sync_api import expect
+
+        def check(page, new_tab, expected_errors):
+            for padding in ("layout", "none", "maps"):
+                layout, presets = house()
+                if padding == "layout":
+                    for index, zone in ((0, "01"), (1, "02"), (17, "018")):
+                        layout[index]["Zone"] = zone
+                raw = presets["Nebraska"]
+                raw["ZoneEffects"] = {str(i): dict(Colors=["Blue"], Speed="03", BulbsPerColor="2")
+                                      for i in (1, 2, 18)}
+                if padding == "maps":
+                    for field in ("Zones", "ZoneEffects"):
+                        for key in ("1", "2", "18"):
+                            raw[field]["0" + key] = raw[field].pop(key)
+                page.locator("#library summary").last.click()
+                for key, value in (("zones", layout), ("presets", presets)):
+                    page.set_input_files("#lib-" + key, {"name": key + ".json",
+                        "mimeType": "application/json", "buffer": json.dumps(value).encode()})
+                with page.expect_navigation():
+                    page.click("#lib-import-house")
+                page.select_option("#lib-list", "Nebraska")
+                expect(page.locator("#lib-overrides input:checked")).to_have_count(3)
+                page.fill("#lib-description", "Description only")
+                page.click("#lib-save")
+                expect(page.locator("#lib-message")).to_contain_text("Saved locally")
+                doc = page.evaluate("async () => (await (await dashboardRequest('library')).json()).document")
+                self.assertEqual(doc["zones"], layout)
+                self.assertEqual(doc["presets"]["Nebraska"], dict(raw, Description="Description only"))
+
+        self.run_dashboard(check)
+
+    def test_stale_activation_two_tabs(self):
+        from playwright.sync_api import expect
+
+        def check(page, new_tab, expected_errors):
+            page.click("#toggle-all-presets")
+            button = page.locator("#all-presets-grid button", has_text="Everyday")
+            expect(button).to_have_count(1)
+            page.select_option("#lib-list", "Everyday")
+            other = new_tab()
+            ids = other.evaluate("""async () => {
+                const read = async () => (await dashboardRequest('library')).json();
+                const update = async (op, data) => dashboardRequest('library/' + op, {
+                    method:'POST', body: JSON.stringify({revision:(await read()).revision, ...data})});
+                const before = await read();
+                await update('delete', {name:'Everyday',confirm:'Everyday'});
+                await update('create', {name:'Everyday',preset:{Colors:['Blue']}});
+                return [before.document.ids.Everyday, (await read()).document.ids.Everyday];
+            }""")
+            self.assertEqual(ids[0], ids[1])
+            for control in (button, page.locator('[data-preset="Everyday"]'), page.locator("#lib-play")):
+                expected_errors.append(("/offline/api/action", 400))
+                with page.expect_response("**/api/action") as response:
+                    control.click()
+                self.assertEqual(response.value.status, 400)
+                expect(page.locator("#sim-error")).to_contain_text("Library changed")
+                frame = other.evaluate("async () => (await (await dashboardRequest('frame')).json()).bulbs")
+                self.assertEqual(frame, [0]*387)
+            page.reload()
+            page.select_option("#lib-list", "Everyday")
+            page.click("#lib-play")
+            expect(page.locator("#sim-map i").first).to_have_css("color", "rgb(0, 0, 255)")
+
+        self.run_dashboard(check)
+
+    def run_dashboard(self, scenario=None):
         from playwright.sync_api import sync_playwright, expect
 
         temp = TemporaryDirectory()
@@ -43,7 +113,17 @@ class BrowserTests(unittest.TestCase):
             self.assertTrue(isinstance(fd, int) or ("opener" in kwargs and allowed(Path(fd))))
             return real_io(fd, *args, **kwargs)
 
-        failures, writes, expected_errors = [], [], []
+        failures, writes, expected_errors, rejected = [], [], [], []
+
+        def verify_browser():
+            self.assertFalse(expected_errors)
+            # Some Chromium versions log HTTP errors in addition to the response.
+            log = "Failed to load resource: the server responded with a status of 400 (Bad Request)"
+            for _ in rejected:
+                if log in failures:
+                    failures.remove(log)
+            self.assertFalse(failures, failures)
+
         def intercept(route):
             req = route.request
             if req.url != ORIGIN + "/" and not req.url.startswith(
@@ -64,7 +144,7 @@ class BrowserTests(unittest.TestCase):
                                        headers=headers, data=req.post_data)
             if response.status_code != 200:
                 if expected_errors and (path, response.status_code) == expected_errors[0]:
-                    expected_errors.pop(0)
+                    rejected.append(expected_errors.pop(0))
                 else:
                     failures.append((path, response.status_code))
             route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.data)
@@ -87,6 +167,10 @@ class BrowserTests(unittest.TestCase):
 
             try:
                 page = new_tab()
+                if scenario:
+                    scenario(page, new_tab, expected_errors)
+                    verify_browser()
+                    return
                 expect(page.locator("#sim-map button")).to_have_count(18)
                 page.locator("#sim-map button").last.click()
                 expect(page.locator("#sim-target")).to_have_value("18")
@@ -227,10 +311,6 @@ class BrowserTests(unittest.TestCase):
                 expect(page.locator("#sim-error")).to_have_text("Duplicate JSON field.")
                 self.assertFalse(expected_errors)
                 self.assertEqual(LibraryStore(root).read()["document"], json.loads(large))
-                # Chromium logs the intentionally rejected duplicate-key POST.
-                expected_log = "Failed to load resource: the server responded with a status of 400 (Bad Request)"
-                if expected_log in failures:
-                    failures.remove(expected_log)
-                self.assertFalse(failures, failures)
+                verify_browser()
             finally:
                 browser.close()
