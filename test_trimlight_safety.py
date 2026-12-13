@@ -163,7 +163,21 @@ class SourceTests(unittest.TestCase):
             tree = ast.parse((Path(__file__).parent / name).read_text())
             parents = {child: parent for parent in ast.walk(tree)
                        for child in ast.iter_child_nodes(parent)}
-            if name != "trimlight_safety.py":
+            if name.endswith("app.py"):
+                startup = next(node for node in tree.body if isinstance(node, ast.Try))
+                self.assertEqual(ast.unparse(startup.body[-2]), "simulation = offline()")
+                branch = startup.body[-1]
+                self.assertEqual(ast.unparse(branch.test), "simulation")
+                self.assertEqual(ast.unparse(branch.body[0]),
+                                 "from trimlight_offline import create_dashboard")
+                self.assertEqual(ast.unparse(branch.orelse[0]), "require_live()")
+                self.assertFalse(startup.handlers)
+                self.assertEqual(ast.unparse(tree.body[-2]),
+                                 "app = create_dashboard() if simulation else _live")
+                for node in tree.body:
+                    if isinstance(node, (ast.Assign, ast.With, ast.FunctionDef)):
+                        self.assertLess(startup.lineno, node.lineno)
+            elif name != "trimlight_safety.py":
                 startup = next(node for node in tree.body if isinstance(node, ast.Expr)
                                and ast.unparse(node) == "require_live()")
                 for node in tree.body:
@@ -196,8 +210,10 @@ class SourceTests(unittest.TestCase):
             if name.endswith("app.py"):
                 hook = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
                             and n.name == "block_offline_requests")
-                self.assertEqual(ast.unparse(hook.decorator_list[0]), "app.before_request")
-                self.assertEqual(ast.unparse(hook.body[0]), "return offline_response(jsonify)")
+                self.assertEqual(ast.unparse(hook.decorator_list[0]), "_live.before_request")
+                self.assertEqual(ast.unparse(hook.body[0].test), "simulation")
+                self.assertIn("503", ast.unparse(hook.body[0].body[0]))
+                self.assertEqual(ast.unparse(hook.body[1]), "return offline_response(jsonify)")
         self.assertEqual(counts, {
             "credential decode": 3, "read_credentials": 3, "open_http": 4,
             "urllib.request.urlopen": 1, "run_controller": 5, "subprocess.run": 1,

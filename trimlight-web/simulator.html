@@ -1,0 +1,36 @@
+<div id="sim-tag">● OFFLINE SIMULATION · <a href="#sim-map">View bulbs</a> <output id="sim-status">Loading…</output>
+<div id="sim-pending" role="status"></div>
+<div id="sim-error" role="alert"></div></div>
+<section id="sim" aria-label="Lighting simulator">
+<h2>18 zones · 387 bulbs</h2>
+<p>Bulbs in wiring order. Select a zone to highlight it. Palettes are samples and motion is approximate.
+Changes stay in memory until reset or restart.</p>
+<div class="tools">
+<button data-mode="0">Off</button><button data-mode="1">Manual</button>
+<button data-mode="2">Timer</button>
+<label>Master brightness <input id="sim-level" type="range" min="0" max="255" value="255"></label>
+<output id="sim-value">255</output>
+<button id="sim-play">Pause animation</button>
+</div>
+<div class="tools">
+<output id="sim-snapshot">Checking restoration…</output>
+<button id="sim-restore" disabled>Restore original</button>
+<button id="sim-discard" disabled>Discard backup</button>
+</div>
+<div id="sim-map"></div>
+<div class="tools">
+<label>Target <select id="sim-target"><option value="0">All bulbs</option></select></label>
+<input type="color" id="sim-color" aria-label="Manual color" value="#00e5bc">
+<button id="sim-apply">Apply color</button>
+<button id="sim-dark">Turn off selection</button>
+</div>
+<div class="tools">
+<label>Simulated time <input type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59" id="sim-time"></label>
+<button id="sim-set">Set time</button>
+<button data-min="1">+1 min</button><button data-min="60">+1 hour</button>
+<button data-min="1440">+1 day</button>
+<button id="sim-run">Run 1 min/sec</button>
+<button id="sim-reset">Reset simulator</button>
+</div>
+<p>Choose Timer to test the schedules below. The clock starts paused. Animation playback is independent.</p>
+</section>
