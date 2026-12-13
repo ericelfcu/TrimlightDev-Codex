@@ -435,6 +435,15 @@ class CompanionTests(unittest.TestCase):
                 expect(page.locator("#edge-actual")).to_contain_text("Manual")
                 expect(page.locator("#edge-restore")).to_be_disabled()
                 self.assertEqual(self.api.writes[previous:], [("mode", 1)])
+                expect(page.locator("#edge-send")).to_be_disabled()
+                expect(page.locator("#edge-recovery")).to_contain_text("Original playback: Off")
+                page.click("#edge-resume")
+                expect(page.locator("#edge-restore")).to_be_enabled()
+                expect(page.locator("#edge-send")).to_be_enabled()
+                self.assertEqual(self.api.writes[previous:], [("mode", 1)])
+                page.click("#edge-restore")
+                expect(page.locator("#edge-actual")).to_contain_text("Off")
+                expect(page.locator("#edge-playback")).to_be_hidden()
                 page.click("#edge-stop")
                 expect(page.locator("#edge-connected")).to_be_hidden()
                 self.assertIsNone(self.service.edge.selected)
@@ -492,6 +501,113 @@ class CompanionTests(unittest.TestCase):
                 self.assertEqual(self.service.backup is not None, number != 1)
                 self.assertFalse(self.post("status")["canRestore"])
                 self.send("forget")
+
+    def test_delayed_timer_to_manual_consecutive_presets_and_restore(self):
+        self.api.data.update(switchState=2, daily=[dict(enable=True)])
+        initial = deepcopy(self.api.data)
+        self.connect()
+        record = self.store.read()
+        delays = []
+        self.service.edge.pause = delays.append
+        original = self.api.read
+        def delayed(device):
+            if self.api.writes and len(delays) < 3:
+                return deepcopy(initial)
+            return original(device)
+
+        with patch.object(self.api, "read", delayed):
+            self.send("preset", identity=record["identities"]["CandyCane"])
+        self.assertEqual(delays, [2, 1, 1, 1])
+        self.assertEqual([op for op, _ in self.api.writes], ["mode", "preview"])
+        for name in ("Everyday", "CandyCane"):
+            self.send("preset", identity=record["identities"][name])
+            expected = compile_live(record["document"]["presets"][name], lib.zones(record["document"]["zones"]))
+            self.assertEqual(playback(self.api.data), dict(mode=1, effect=expected))
+            self.assertTrue(self.post("status")["canRestore"])
+            self.assertEqual(self.service.backup, playback(initial))
+        for mode in (2, 0, 1):
+            self.send("mode", mode=mode)
+            self.assertEqual(self.api.data["switchState"], mode)
+        self.send("restore")
+        self.assertFalse(self.post("status")["backup"])
+        for key in ("switchState", "daily", "effects"):
+            self.assertEqual(self.api.data[key], initial[key])
+
+    def test_exhausted_mode_reads_then_confirmed_recovery(self):
+        self.api.data.update(switchState=2, daily=[dict(enable=True)])
+        old = deepcopy(self.api.data)
+        state = self.connect()
+        with patch.object(self.api, "read", return_value=old) as reads:
+            error = self.send("preset", 409, actual=state, identity=self.store.read()["identities"]["CandyCane"])
+        self.assertIn("ACT-03", error["error"])
+        self.assertEqual(reads.call_count, 4)  # one preflight plus three status checks
+        reviewed = self.post("status")
+        self.assertTrue(reviewed["canResume"])
+        self.assertFalse(reviewed["canRestore"])
+        self.send("mode", 409, mode=0)
+        self.send("restore", 409)
+        previous = self.session
+        self.session = self.send("resume", actual=reviewed)["session"]
+        self.post("status", 409, session=previous)
+        self.assertEqual(self.api.writes, [("mode", 1)])
+        self.send("preset", identity=self.store.read()["identities"]["CandyCane"])
+        self.send("restore")
+        self.assertEqual([op for op, _ in self.api.writes], ["mode", "preview", "mode"])
+        self.assertEqual(self.api.data["switchState"], 2)
+        self.assertEqual(self.api.data["daily"], old["daily"])
+
+    def test_intermediate_conflict_never_polled_away(self):
+        self.api.data["switchState"] = 2
+        initial = deepcopy(self.api.data)
+        state = self.connect()
+        for change in (dict(currentEffect=pattern([99])), dict(switchState=0),
+                       dict(daily=[dict(enable=True)]), dict(effects=[])):
+            with self.subTest(change=change):
+                conflict = dict(initial, **change)
+                with patch.object(self.api, "read", side_effect=[initial, initial, conflict,
+                                  dict(initial, switchState=1)]) as reads:
+                    error = self.send("native", 409, actual=state, id=7)
+                self.assertIn("ACT-03", error["error"])
+                self.assertEqual(reads.call_count, 3)
+                self.assertEqual(self.api.writes, [("mode", 1)])
+                self.api.data = deepcopy(initial)
+                self.send("forget")
+                self.api.log.clear()
+
+    def test_recovery_checks_reviewed_state_and_native_settings(self):
+        self.connect()
+        self.send("mode", mode=1)
+        self.api.data["currentEffect"] = pattern([555])
+        stale = self.post("status")
+        self.send("restore", 409)
+        self.send("brightness", 409, brightness=80)
+        self.api.data["currentEffect"] = pattern([777])
+        self.send("resume", 409, actual=stale)
+        for key in ("daily", "effects"):
+            saved = self.api.data[key]
+            self.api.data[key] = [dict(enable=True)]
+            self.assertFalse(self.post("status")["canResume"])
+            self.send("resume", 409)
+            self.api.data[key] = saved
+        self.assertEqual(self.api.writes, [("mode", 1)])
+        self.assertEqual(self.service.backup, dict(mode=0, effect=None))
+
+    def test_ambiguous_preview_recovery_does_not_resend(self):
+        self.connect()
+        self.send("mode", mode=1)
+        preview = self.api.preview
+        def timeout_after_delivery(device, effect):
+            preview(device, effect)
+            raise TimeoutError("private")
+        with patch.object(self.api, "preview", timeout_after_delivery):
+            error = self.send("brightness", 409, brightness=42)
+        self.assertIn("ACT-05", error["error"])
+        self.send("brightness", 409, brightness=42)
+        self.session = self.send("resume")["session"]
+        self.assertTrue(self.post("status")["canRestore"])
+        self.assertEqual([op for op, _ in self.api.writes], ["mode", "preview"])
+        self.send("restore")
+        self.assertEqual(self.api.data["switchState"], 0)
 
     def test_transition_interference_stops_both_effect_routes(self):
         for mode in (0, 2):

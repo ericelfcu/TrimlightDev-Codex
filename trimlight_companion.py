@@ -11,7 +11,7 @@ import trimlight_automation as automation
 import trimlight_library as lib
 import trimlight_storage as storage
 from trimlight_edge import (ActivationError, Controller, EdgeAPI, EdgeError, active_native,
-                            check, clean_effect, stage,
+                            check, clean_effect, native_hash, stage,
                             compile_live, enabled, paint, playback, state_hash)
 from trimlight_offline import _dashboard, exact_fields, request_object
 from trimlight_safety import offline
@@ -43,7 +43,7 @@ def native_effects(data):
 
 FIELDS = {
     "info": (), "discover": (), "connect": ("key",), "disconnect": (), "status": (),
-    "pause": (), "arm": (), "save": ("plan",), "restore": (), "forget": (),
+    "pause": (), "arm": (), "save": ("plan",), "restore": (), "forget": (), "resume": (),
     "mode": ("mode",), "preset": ("identity",), "native": ("id",),
     "brightness": ("brightness",), "zones": ("changes",),
     "builtin": ("mode","speed","brightness","pixelLen","reverse"),
@@ -56,7 +56,7 @@ class Companion:
         self.plans = plans
         self.session = secrets.token_hex(16)
         self.armed = None
-        self.backup = self.last = None
+        self.backup = self.last = self.original_settings = None
         self.note = "Automation paused."
         self.disabled = False
 
@@ -91,7 +91,7 @@ class Companion:
                     self.pause("Disconnected. No lighting change sent.")
                     self.edge.selected = None
                     self.session = secrets.token_hex(16)
-                    self.backup = self.last = None
+                    self.backup = self.last = self.original_settings = None
                     return jsonify(session=self.session)
                 if operation == "pause":
                     self.pause("Paused. Current lights left unchanged.")
@@ -120,6 +120,16 @@ class Companion:
                     store.verify(sim.record)
                     return jsonify(**self.execute(sim, operation, data))
 
+    def remember(self, actual, data):
+        if self.backup is None:
+            self.backup = actual
+            self.original_settings = native_hash(data)
+
+    def can_resume(self, data):
+        return (self.backup is not None and self.last != state_hash(data)
+                and all(isinstance(data.get(k), list) for k in ("daily", "effects"))
+                and native_hash(data) == self.original_settings)
+
     def status(self, sim):
         row, data = self.edge.read()
         plan = self.plans.read(self.edge.selected)
@@ -130,6 +140,8 @@ class Companion:
                     native=[dict(id=i, name=str(e.get("name", i))[:80]) for i,e in native.items()],
                     daily=active_native(data), plan=plan, planRevision=lib.revision(plan), note=self.note,
                     revision=sim.revision, armed=bool(self.armed), backup=self.backup is not None,
+                    canResume=self.can_resume(data),
+                    originalMode=self.backup["mode"] if self.backup else None,
                     canRestore=self.backup is not None and self.last == state_hash(data),
                     layout=lib.revision(sim.zones), matched=self.edge.pins[self.edge.selected] == lib.revision(sim.zones))
 
@@ -149,8 +161,15 @@ class Companion:
             row, data = self.edge.read()
             check(state_hash(data) == body["state"], "Controller changed. Refresh and review before sending.")
             actual = playback(data)
+        if op == "resume":
+            # Explicit local handoff only. The fresh read above must match
+            # the reviewed state. Invalidate commands from pre-handoff tabs.
+            check(self.can_resume(data), "Cannot continue. Review playback and native settings.")
+            self.last = body["state"]
+            self.session = secrets.token_hex(16)
+            return dict(session=self.session, message="Reviewed playback accepted. Original playback retained. No lighting change sent.")
         if op == "forget":
-            self.backup = self.last = None
+            self.backup = self.last = self.original_settings = None
             return dict(message="Restoration snapshot discarded. No lighting change sent.")
         if op in ("save", "arm"):
             if op == "save":
@@ -163,7 +182,7 @@ class Companion:
                 return dict(message="Local plan saved. Automation remains paused.")
             check(plan["owner"] == "dashboard" and any(r["enabled"] for r in plan["rules"]),
                   "Save dashboard ownership and at least one enabled rule first.")
-            check(self.backup is None, "Restore or discard manual playback backup before arming.")
+            check(self.backup is None, "Restore or discard the playback snapshot before arming.")
             self.safe_owner(data)
             self.armed = dict(revision=sim.revision, plan=body["planRevision"],
                               state=body["state"], occurrence=None)
@@ -198,20 +217,18 @@ class Companion:
             raise EdgeError("Unsupported command.")
 
         check(self.backup is None or self.last == body["state"],
-              "External change detected. Review and discard the old restoration snapshot.")
+              "Playback changed or was not verified. Review current state before continuing.")
         try:
             result = self.edge.apply(row, data, target, native)
         except ActivationError as error:
             if error.attempted:
                 self.last = None
-                if self.backup is None:
-                    self.backup = actual
+                self.remember(actual, data)
             raise
-        if self.backup is None:
-            self.backup = actual
+        self.remember(actual, data)
         self.last = state_hash(result)
         if op == "restore":
-            self.backup = self.last = None
+            self.backup = self.last = self.original_settings = None
         return dict(message="Controller readback verified. Confirm the lights visually.")
 
     @staticmethod

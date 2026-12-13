@@ -111,10 +111,12 @@ this server via LAN binding, reverse proxy, tunnels or port forwarding.
 7. **Restore previous state** returns to the initial Off/Timer mode or
    captured Manual effect if the last verified playback still matches.
    Mode restoration cannot rewind the native timer clock. The snapshot is
-   in memory only and shared across authorized tabs. External changes block
-   restoration. If blocked or the process was stopped, use the official app
-   to select the prior state. Alternatively review the new state, explicitly
-   discard the obsolete snapshot, then confirm Off or Native timer.
+   in memory only and shared across authorized tabs. It holds playback,
+   excludes schedules and saved presets, and cannot recover configuration.
+   Each verified command advances the expected controller state while
+   keeping the original playback. Switch modes or activate another preset
+   directly. Only a verified restore, explicit discard, disconnect or
+   process exit clears the snapshot.
    Disconnect pauses automation and clears the snapshot without sending
    any lighting command. Already in-flight commands may finish first.
 
@@ -138,10 +140,34 @@ log files, device data or raw exception strings are needed.
 
 Once HTTP transmission is attempted, a timeout cannot establish whether the
 controller acted. Companion never replays a failed write. Scheduled failures
-pause automation. If an attempted write blocks restoration, review mode and
-enabled daily count, then only if appropriate discard the stale snapshot and
-explicitly select **Native timer**. Verify mode and count again. This selects
-the mode without rewriting native rules.
+pause automation.
+
+### Continue after a delayed or uncertain command
+
+A reported ACT-03 followed later by Manual on firmware 1.17.79 is consistent
+with delayed visibility. It does not establish a firmware timing guarantee
+or exclude a transport failure. Companion issues one mode command and reads
+after two seconds. Only an exact match to the previous mode, raw effect,
+daily rules and saved effects permits another read, up to two more at
+one-second intervals plus network time. Any conflicting observation or
+read error stops the operation. When Manual appears, P4-1 still requires
+unchanged playback and native settings before any chained effect write.
+
+1. Choose **Review current state**. Check mode, brightness when available,
+   native daily count and the actual lights. Wait until stable. If another
+   client is active, stop here. Reviewing alone never claims control.
+2. If playback was unverified or changed, select **Continue from reviewed
+   playback** only when ready to take control. Companion reads again and
+   requires a match to the review and the original native settings. This
+   local confirmation keeps the original playback, invalidates older tabs
+   and sends no lighting command. Reload other tabs before using them.
+3. Confirm the next desired command separately. For example, if Manual is
+   already active, activate the preset directly. To return to the starting
+   mode use **Restore previous state**. A matching controller readback
+   verifies reported playback. Check physical colors visually.
+4. If native settings changed or are unavailable, continuing is blocked.
+   Investigate first. Discard playback only if deliberately abandoning the
+   restore point. No recovery action edits native schedules or saved effects.
 
 The simulator returns separate scheduled and Manual effects in
 `Controller._current` (see `trimlight_simulator.py`). A Timer → Manual
@@ -222,8 +248,7 @@ shapes must be resolved in the official app before Companion can take control.
   Manual alone allows the device to resume playback without a second write.
 - If the baseline is unavailable, select Manual separately, inspect playback
   and confirm a new action. If a write was attempted, the mode may already
-  have changed. Review current state in Companion and inspect any blocked restoration
-  snapshot before discarding it. Companion never retries or rolls back an
+  have changed. Follow the review and confirmation steps above. Companion never retries or rolls back an
   uncertain write automatically. Automation pauses. Native list changes
   during effect readback also invalidate the result.
 - There is no verified remote compare-and-swap, exclusive controller lease
