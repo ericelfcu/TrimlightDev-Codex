@@ -1,7 +1,8 @@
 # Offline Edge development
 
-Use Python 3.9+ from the repository root. No installation, configuration files,
-credentials, server, or internet access are needed.
+Use Python 3.9+ from the repository root. The standalone simulator and safety
+tests need only the standard library. Use Flask 3.1.x for the dashboard tests
+(tested with 3.1.3). Tests use mock authorization and require no server.
 
 ```sh
 export TRIMLIGHT_OFFLINE=1
@@ -9,7 +10,8 @@ python3 -B -m unittest -v test_trimlight_safety test_trimlight_simulator
 ```
 
 Set the variable **before starting Python**. Its presence (even an empty
-value or 0) blocks all four live entry points before setup. The tests inspect
+value or 0) blocks live operations in all four entry points. The dashboard selects the
+isolated simulator when the flag is present at startup. The tests inspect
 those guards as source and never import the applications. Keep the flag set
 in the development shell.
 
@@ -35,12 +37,113 @@ Tests use mock dispatch functions and block common network, credential file
 and process APIs during simulator import and operations. Source checks inspect
 the live files without executing them. Tests of the unset flag use a
 mock environment and simulated dependencies. Capture and fingerprint tests
-check the web payload contract without importing Flask. No Flask request or controller command is sent.
+check the web payload contract without importing Flask. The dashboard suite uses an in-memory Flask client. No controller command is sent.
 
 Use a fresh Controller in each test or pass it to code expecting the CLI's
 api_get and api_post methods. The simulator is always offline, even without
-the flag. It has no live fallback. The existing CLI and Flask server are
-disabled in offline mode. They do not run against this test double.
+the flag. It has no live fallback. The CLI remains disabled in offline mode.
+
+## Dashboard simulation
+
+Use **only** `trimlight-web/offline_app.py` as the simulator entry point.
+Running a server requires separate authorization. This launcher does not import
+`app.py` or register any production handlers. It refuses to start without
+`TRIMLIGHT_OFFLINE`. All present values, including an empty string, 0 and false,
+select simulation. Removing the variable in a running simulator blocks requests
+with 503. The production-compatible `app.py` still selects live behavior if
+started without the flag. Never use it as an offline service launcher.
+
+Supply the following in the simulator process environment before launch.
+Do not use dotenv, source control, URLs or command-line arguments for secrets.
+
+- Set `TRIMLIGHT_OFFLINE=1`.
+- Set `TRIMLIGHT_SIMULATOR_TOKEN` to a separate random secret, for example
+  32 random bytes encoded as 64 hexadecimal characters. The server requires
+  32–128 URL-safe letters, digits, underscores or hyphens. Generate this in
+  a password manager. Never reuse a controller credential.
+
+The browser must use the exact IPv4 loopback host `127.0.0.1` on port 5002
+over HTTP. Use the HTTP Basic username `simulator` and the simulator token as
+the password. Treat browser profiles with cached authentication as authorized.
+Use a separate profile and close it after use. Rotate the token and restart
+the service to revoke cached access. Basic credentials must stay on the local
+machine or inside an encrypted tunnel.
+
+All routes require authorization, a loopback peer and the exact host and port.
+Writes require the exact same origin, the per-process CSRF header supplied by
+the authenticated page and a JSON object, even for empty commands. Reload
+after a restart. Look for **OFFLINE SIMULATION**. The dashboard uses the
+explicit `/offline/api/` base and packaged assets under `/offline/assets/`.
+The simulator refuses startup if a required asset is missing. Keep the shared
+`dashboard.html`, `static/dashboard.css` and `static/dashboard.js` with
+the production web directory as well. Production uses its existing port 5001
+and `/api/` paths.
+
+Use the map to select a numbered zone, then apply a color or turn it off.
+Master brightness scales the full rendered frame. The regular dashboard below
+the map provides the preset editor, animation library, zone controls and
+schedule editor. The six named palettes are sample data. Zone names are
+generic and the map shows wiring order, not physical placement. Animated
+zone colors are fixed overlays. Restore removes the overlay. Starting animated
+zone control without an active animation selects Chase.
+
+Use Timer after enabling a schedule. The valid local date range is January 1,
+2000 through December 31, 2099 at minute precision. Automatic advancement uses
+elapsed monotonic time at one simulated minute per second. The single server
+process updates shared time on requests, including elapsed time while tabs
+were closed. The clock stops at the upper boundary. Tabs do not send periodic
+clock increments. Animation ticks advance separately in each visible tab.
+
+Scheduled playback uses a snapshot for each active occurrence. Edits take
+effect on the next activation. An overnight run keeps its original snapshot
+across midnight. The first preview saves playback, zone overlays and master
+brightness. Further previews, zone changes, preset selections and timer changes
+keep that backup. Restore returns to the original playback mode at the current
+simulated time without undoing saved preset or schedule edits. Discard keeps
+the current output. Reset requires confirmation to discard an existing backup.
+State is shared across authorized tabs and lost on restart.
+
+## Isolated validation
+
+Run the backend tests with Flask available. The optional browser test requires
+Playwright and Chromium. It intercepts browser requests in an offline context
+and passes them to the in-memory client. Check for a skip if Playwright is
+absent. The launcher test mocks server startup. No test runs production scripts.
+
+```sh
+TRIMLIGHT_OFFLINE=1 python3 -B -m unittest -v test_trimlight_safety test_trimlight_simulator test_trimlight_offline
+TRIMLIGHT_OFFLINE=1 python3 -B -m unittest -v test_trimlight_browser
+```
+
+## Future Raspberry Pi isolation
+
+This is a deployment design only. No service has been installed or deployed.
+
+- Keep the existing production account, home, directory and port 5001 separate.
+  Give simulation its own unprivileged account, virtual environment and root-owned
+  read-only directory such as `/opt/trimlight-simulator`. Include only the
+  offline launcher, adapter, simulator, safety module, packaged HTML, JS, CSS
+  and animation catalog. Exclude production scripts and configuration.
+- Deny the simulator access to production files and user homes, including
+  through shared groups or symlinks. Use a dedicated service manager secret
+  source with restrictive permissions. Do not inherit production environment
+  variables. Consider `ProtectHome=yes`, `ProtectSystem=strict`, `PrivateTmp=yes`
+  and `NoNewPrivileges=yes`. Keep mutable state in memory.
+- Use a single worker with a locked-down WSGI server and the offline entry
+  point, with debugging, dotenv and reload disabled. Bind only to IPv4 loopback
+  port 5002. Keep any remote use inside an authenticated SSH tunnel that
+  preserves the exact host and port. Never expose Basic authentication over
+  plaintext LAN or public HTTP.
+- Enforce outbound isolation at the OS level for the simulator account.
+  Permit replies on established inbound loopback connections. Deny new outbound
+  connections, including loopback port 5001, the controller LAN, DNS, internet
+  and IPv6. Do not share controller sockets, devices or privileged groups.
+  A loopback listener alone does not restrict outbound access.
+- Before approving use, verify restrictions with synthetic fixtures and mock
+  destinations. Test a missing flag, missing token, rejected requests, restart
+  behavior, resource limits and multi-tab load without probing real services.
+
+## Standalone simulator example
 
 ```python
 from trimlight_simulator import Controller, DEVICE_ID, pattern

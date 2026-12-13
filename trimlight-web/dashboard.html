@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+    <title>Trimlight Control</title>
+    <link rel="stylesheet" href="{{ asset_base }}dashboard.css">
+    {% if simulation %}
+    <meta name="csrf-token" content="{{ csrf }}">
+    <link rel="stylesheet" href="{{ asset_base }}simulator.css">
+    {% endif %}
+</head>
+<body data-api-base="{{ api_base }}" data-mode="{{ 'offline' if simulation else 'live' }}">
+    {% if simulation %}{{ panel | safe }}{% endif %}
+    <h1>💡 Trimlight Control</h1>
+    <p class="subtitle">Home Lighting Dashboard</p>
+
+    <div class="card">
+        <h2>Controller</h2>
+        <p id="controller-status" class="status">
+            {{ 'Loading simulated state...' if simulation else 'Connecting to controller...' }}
+        </p>
+        <p id="controller-name">Controller: Loading...</p>
+        <p id="controller-mode">Mode: Loading...</p>
+        <p id="controller-firmware">Firmware: Loading...</p>
+    </div>
+
+    <div class="card">
+        <h2>Presets</h2>
+        <div class="preset-grid">
+            <button class="preset" data-preset="Everyday">🟠 Everyday</button>
+            <button class="preset" data-preset="Nebraska">🔴 Nebraska</button>
+            <button class="preset" data-preset="Christmas">🎄 Christmas</button>
+            <button class="preset" data-preset="Halloween">🎃 Halloween</button>
+            <button class="preset" data-preset="CandyCane">🍬 CandyCane</button>
+            <button class="preset" data-preset="ChristmasMagic">✨ ChristmasMagic</button>
+        </div>
+
+        <!-- trimlight-christmas-animation-editor-v1 -->
+        <button class="preset timer-button"
+                id="edit-christmas-animation"
+                data-action="openChristmasAnimationEditor">
+            Edit Christmas Animation
+        </button>
+
+        <div id="christmas-animation-editor"
+             class="schedule-item" hidden>
+
+            <h3>Christmas Animation</h3>
+
+            <label for="christmas-animation-mode">
+                Animation
+            </label>
+            <select id="christmas-animation-mode">
+                <option value="0">Static</option>
+                <option value="1">Chase</option>
+                <option value="5">Sparkle</option>
+            </select>
+
+            <p>
+                <label for="christmas-animation-speed">
+                    Animation Speed
+                </label>
+                <input type="range"
+                       id="christmas-animation-speed"
+                       min="1" max="255" value="127"
+                       data-output="christmas-speed-value">
+                <span id="christmas-speed-value">127</span>
+            </p>
+
+            <p>
+                <label for="christmas-animation-brightness">
+                    Brightness
+                </label>
+                <input type="range"
+                       id="christmas-animation-brightness"
+                       min="1" max="255" value="255"
+                       data-output="christmas-brightness-value">
+                <span id="christmas-brightness-value">255</span>
+            </p>
+
+            <div class="preset-grid">
+                <button class="preset"
+                        data-action="saveChristmasAnimation">
+                    Save Settings
+                </button>
+                <button class="preset"
+                        data-action="closeChristmasAnimationEditor">
+                    Cancel
+                </button>
+            </div>
+
+            <p id="christmas-animation-message"
+               class="subtitle"></p>
+        </div>
+
+        <button class="preset timer-button"
+                id="toggle-all-presets"
+                data-action="toggleAllPresets">
+            Show All Presets
+        </button>
+
+        <div id="all-presets-panel" hidden>
+            <p class="subtitle">Saved controller effects</p>
+            <div class="preset-grid" id="all-presets-grid"></div>
+        </div>
+
+        <button class="preset timer-button"
+                data-action="returnToTimer">
+            🕒 Return to Timer
+        </button>
+        <p id="preset-message" class="subtitle"></p>
+    </div>
+
+    <!-- trimlight-animation-library-v1 -->
+    <div class="card" id="animation-library">
+        <h2>Animation Library</h2>
+        <p class="subtitle">
+            Browse all 197 Trimlight animations.
+            Browsing does not change your lights.
+        </p>
+
+        <p>
+            <label for="animation-category">Animation Type</label>
+            <select id="animation-category"
+                    data-action="animationLibraryCategoryChanged">
+                <option value="custom">Custom (17)</option>
+                <option value="builtin">Built-in (180)</option>
+            </select>
+        </p>
+
+
+        <!-- trimlight-animation-families-v1 -->
+        <p>
+            <label for="animation-family">Animation Family</label>
+            <select id="animation-family"
+                    data-action="animationLibraryFamilyChanged">
+                <option value="all">All Animations</option>
+                <option value="fade">Fade &amp; Breath</option>
+                <option value="chase">Chase &amp; Stack</option>
+                <option value="stars">Stars &amp; Sparkle</option>
+                <option value="wave">Wave</option>
+                <option value="comet">Comet &amp; Meteor</option>
+                <option value="fire">Fire</option>
+                <option value="strobe">Strobe</option>
+                <option value="pulse">Pulse</option>
+                <option value="spin">Spin</option>
+                <option value="snake">Snake</option>
+                <option value="other">Other</option>
+            </select>
+        </p>
+
+        <p>
+            <label for="animation-effect">Animation</label>
+            <select id="animation-effect"
+                    data-action="animationLibraryChanged"></select>
+        </p>
+
+        <p>
+            <label for="animation-color-preset">Color Preset</label>
+            <select id="animation-color-preset"
+                    data-action="animationLibraryChanged"></select>
+        </p>
+
+        <p>
+            <label for="animation-speed">Speed</label>
+            <input type="range" id="animation-speed"
+                   min="0" max="255" value="127"
+                   data-action="animationLibraryChanged">
+            <span id="animation-speed-value">127</span>
+        </p>
+
+        <p>
+            <label for="animation-brightness">Brightness</label>
+            <input type="range" id="animation-brightness"
+                   min="0" max="255" value="255"
+                   data-action="animationLibraryChanged">
+            <span id="animation-brightness-value">255</span>
+        </p>
+
+        <p id="animation-library-summary" class="subtitle"></p>
+        <p id="animation-library-message" class="subtitle">
+            Loading animation catalog...
+        </p>
+
+        <!-- trimlight-animation-preview-controls-v1 -->
+        <div class="animation-preview-controls">
+            <p>
+                <button type="button"
+                        id="animation-preview-button"
+                        data-action="previewSelectedAnimation"
+                        disabled>
+                    Preview Animation
+                </button>
+
+                <button type="button"
+                        id="animation-restore-button"
+                        data-action="restorePreviousAnimation"
+                        disabled>
+                    Restore Previous Effect
+                </button>
+
+                <button type="button"
+                        id="animation-timer-button"
+                        data-action="returnToTimer">
+                    Return to Timer
+                </button>
+            </p>
+
+            <p id="animation-preview-status" class="subtitle"
+               role="status" aria-live="polite">
+                Checking preview status...
+            </p>
+        </div>
+        <!-- end trimlight-animation-preview-controls-v1 -->
+    </div>
+
+
+    <div class="card">
+        <h2>Zone Controls</h2>
+        <p class="subtitle">Control individual sections of your 387 lights.</p>
+
+        <button class="preset timer-button"
+                id="toggle-zones"
+                data-action="toggleZones">
+            Show All 18 Zones
+        </button>
+
+        <div id="zones-panel" hidden>
+            <h3>Zone Control Mode</h3>
+
+            <label for="zone-start-mode">Starting Configuration</label>
+            <select id="zone-start-mode">
+                <option value="animated">
+                    Animated Colors - Preserve Recorded Effect
+                </option>
+                <option value="preserve">
+                    Solid Colors - Use Reported Colors
+                </option>
+                <option value="off">
+                    Solid Colors - Start All Off
+                </option>
+            </select>
+
+            <p class="subtitle" id="zone-mode-description">
+                <!-- trimlight-zone-interface-polish-v1 -->
+                Animated Colors reapplies a compatible recorded
+                animation and allows independent zone colors and On/Off.
+                Solid Colors uses static lighting across all zones.
+                Reported colors may not match the physical lights.
+                Switching modes replaces the currently displayed effect.
+            </p>
+
+            <button class="preset timer-button"
+                    id="initialize-zones"
+                    data-action="initializeZoneMode">
+                Enter Zone Control Mode
+            </button>
+
+            <div id="zone-controls-list">
+                <p class="subtitle">Loading zones...</p>
+            </div>
+        </div>
+
+        <p id="zone-message" class="subtitle"></p>
+    </div>
+
+    <div class="card">
+        <h2>Schedules</h2>
+
+        <div id="schedule-list">
+            <p class="subtitle">Loading schedules...</p>
+        </div>
+
+        <div id="schedule-editor" hidden>
+            <h3 id="editor-title">Edit Schedule</h3>
+
+            <label for="edit-effect">Lighting Effect</label>
+            <select id="edit-effect"></select>
+
+            <label for="edit-start">Start Time</label>
+            <input id="edit-start" type="time">
+
+            <label for="edit-end">End Time</label>
+            <input id="edit-end" type="time">
+
+            <label for="edit-repeat">Repeat</label>
+            <select id="edit-repeat">
+                <option value="0">Today Only</option>
+                <option value="1">Every Day</option>
+                <option value="2">Weekdays</option>
+                <option value="3">Weekends</option>
+            </select>
+
+            <label class="schedule-checkbox">
+                <input id="edit-enabled" type="checkbox">
+                Schedule Enabled
+            </label>
+
+            <button class="schedule-edit-button"
+                    data-action="reviewScheduleChanges">
+                Review Changes
+            </button>
+
+            <button class="schedule-edit-button"
+                    data-action="closeScheduleEditor">
+                Cancel
+            </button>
+
+            <p id="schedule-review-message"></p>
+
+            <div id="schedule-confirm-panel" hidden>
+                <h3>Review Schedule Changes</h3>
+                <pre id="schedule-change-summary"
+                     ></pre>
+                <p>These changes have NOT been saved.</p>
+                <button id="schedule-confirm-button"
+                        class="schedule-edit-button"
+                        type="button" disabled>
+                    Confirm Save
+                </button>
+            </div>
+        </div>
+
+    </div>
+
+    <div class="card">
+        <h2>Zones</h2>
+        <p>{{ '18 simulated zones available.' if simulation else '18 lighting zones ready for integration.' }}</p>
+    </div>
+
+    <script src="{{ asset_base }}dashboard.js"></script>
+    {% if simulation %}<script src="{{ asset_base }}simulator.js"></script>{% endif %}
+</body>
+</html>

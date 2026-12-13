@@ -1,0 +1,27 @@
+#sim-tag {position:sticky;top:0;z-index:20;background:#073f3c;color:#9affdf;
+ padding:10px 16px;border:1px solid #268e7e;border-radius:12px;font:bold 13px monospace}
+#sim-tag output {float:right}
+#sim-tag a {color:inherit}
+#sim-map {scroll-margin-top:72px}
+#sim {background:#101c30;border:1px solid #30445d;border-radius:16px;padding:16px;margin:12px auto}
+#sim h2 {margin:0 0 8px;color:#edf6ff}
+#sim p {color:#b8cbe4;font-size:14px;line-height:1.5}
+#sim .tools {display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
+#sim :is(input,button,select) {margin:0;width:auto;min-height:36px;max-width:100%;
+ background:#233854;color:#ebf5ff;border:1px solid #456083;border-radius:9px;
+ padding:6px 10px;font:14px system-ui;box-sizing:border-box;color-scheme:dark}
+#sim button {cursor:pointer}
+#sim button:hover,#sim button[aria-pressed=true] {background:#10514f;border-color:#65efd5}
+#sim input[type=color] {width:54px;padding:3px}
+#sim input[type=range] {accent-color:#65efd5}
+#sim-map {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:6px}
+#sim-map button {display:grid;grid-template-columns:32px 1fr 32px;align-items:center;
+ text-align:left;background:#091323;width:100%;font:13px monospace;color:#c3dcf9}
+#sim-map span {display:flex;flex-wrap:wrap;gap:5px;padding:3px}
+#sim-map i {display:block;width:8px;height:8px;border-radius:50%;background:currentColor;
+ box-shadow:0 0 5px currentColor;outline:1px solid #41516a}
+#sim-map small {text-align:right}
+#sim-error {color:#ffac9f}
+@media(max-width:560px){#sim-tag output{float:none;display:block}}
+#sim-pending {color:#ffe3a1}
+#sim-tag {overflow:auto}

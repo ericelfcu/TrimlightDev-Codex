@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 
 ZONE_COUNTS = (20, 29, 16, 30, 44, 24, 29, 11, 13, 13, 11, 17, 51, 33, 13, 13, 10, 10)
 BULBS = sum(ZONE_COUNTS)
+CLOCK_MIN = datetime(2000, 1, 1)
+CLOCK_MAX = datetime(2099, 12, 31, 23, 59)
 DEVICE_ID = "offline-edge"
 
 
@@ -78,8 +80,10 @@ def active(item, now, saved_date):
 
 class Controller:
     def __init__(self, now=datetime(2026, 1, 5, 12)):
-        self.now = now
         self._switch = 0
+        self._activation = None
+        self._scheduled = None
+        self.now = now
         self._effects = {
             1: dict(pattern([0xFFFFFF]), id=1, name="White"),
             2: dict(pattern([0xFF0000, 0x0000FF], mode=1), id=2, name="Chase"),
@@ -98,9 +102,11 @@ class Controller:
 
     @now.setter
     def now(self, value):
-        if not isinstance(value, datetime):
-            raise ValueError("Expected a datetime")
+        if (not isinstance(value, datetime) or value.tzinfo is not None
+                or not CLOCK_MIN <= value <= CLOCK_MAX):
+            raise ValueError("Expected local simulation time in 2000–2099")
         self._now = value
+        self._update_timer()
 
     def _save(self, item):
         slot = bounded(item.get("id"), 1)
@@ -112,20 +118,43 @@ class Controller:
             raise ValueError("Invalid schedule")
         self._daily[slot] = deepcopy(item)
         self._saved_dates[slot] = self.now.date()
+        self._update_timer()
+
+    def save_preset(self, number, name, effect):
+        """Register a synthetic effect for manual use and timer slots."""
+        bounded(number, 255)
+        validate_effect(mapping(effect))
+        self._effects[number] = dict(deepcopy(effect), id=number, name=name)
 
     def _preset(self, number):
         if type(number) is not int or number not in self._effects:
             raise ValueError("Unknown preset")
         return self._effects[number]
 
-    def _current(self):
-        if self._switch == 1:
-            return self._manual
+    def _update_timer(self):
+        """Latch a copy for each winning slot and occurrence, including overnight."""
         if self._switch == 2:
             for slot, item in self._daily.items():
                 if active(item, self.now, self._saved_dates[slot]):
-                    return self._effects[item.get("effectId")]
-        return None
+                    after_midnight = self.now.hour * 60 + self.now.minute < minutes(item["startTime"])
+                    day = self.now.date() - timedelta(days=int(after_midnight))
+                    key = (slot, day, item["effectId"])
+                    if key != self._activation:
+                        self._scheduled = deepcopy(self._preset(item["effectId"]))
+                        self._activation = key
+                    return
+        self._activation = self._scheduled = None
+
+    def capture_playback(self):
+        """Exclude clock, schedule definitions and saved presets from restoration."""
+        return deepcopy((self._switch, self._manual, self._activation, self._scheduled))
+
+    def restore_playback(self, snapshot):
+        self._switch, self._manual, self._activation, self._scheduled = deepcopy(snapshot)
+        self._update_timer()
+
+    def _current(self):
+        return self._manual if self._switch == 1 else self._scheduled
 
     def frame(self, tick=0):
         """Return packed RGB values in wiring order at an explicit animation tick."""
@@ -168,6 +197,7 @@ class Controller:
             start += count
         self._manual = effect
         self._switch = 1
+        self._update_timer()
 
     def api_get(self, endpoint):
         if endpoint != "oauth/resources/devices":
@@ -188,6 +218,7 @@ class Controller:
                                                hours=clock.hour, minutes=clock.minute))
         elif endpoint == "device/update":
             self._switch = bounded(payload.get("switchState"), 2)
+            self._update_timer()
         elif endpoint == "device/daily/save":
             self._save(payload)
         elif endpoint in ("device/effect/view", "device/effect/preview"):
