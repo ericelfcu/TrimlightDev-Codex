@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 from threading import RLock
 
-from flask import Flask, Response, abort, jsonify, render_template_string, request
+from flask import Flask, Response, abort, g, jsonify, render_template_string, request
 
 import trimlight_library as library
 from trimlight_safety import OfflineError, offline
@@ -332,7 +332,7 @@ def create_dashboard(*, store=None):
     return _dashboard(store, None)
 
 
-def _dashboard(store, companion):
+def _dashboard(store, companion, mobile=None):
     # The dedicated simulator never imports a live adapter or registers live routes.
     user = "companion" if companion else "simulator"
     host = "127.0.0.1:5003" if companion else HOST
@@ -344,6 +344,10 @@ def _dashboard(store, companion):
     csrf = secrets.token_urlsafe(32)
     app = Flask(__name__, static_folder=None)
     app.config.update(MAX_CONTENT_LENGTH=65536, TRUSTED_HOSTS=["127.0.0.1"])
+    if mobile:
+        if not companion:
+            raise OfflineError("Mobile access requires Companion")
+        app.config["TRUSTED_HOSTS"].append(mobile.host)
     if store is None:
         store = library.LibraryStore()
     recovery = False
@@ -378,10 +382,16 @@ def _dashboard(store, companion):
         for name in ("companion.css", "companion.js"):
             assets[name] = resource("static/" + name)
         companion.register(app, store, lock, lambda: None if recovery else adapter)
-    with app.app_context():
-        page = render_template_string(resource("dashboard.html"), simulation=True,
-                                      panel=panel, csrf=csrf,
+    template = resource("dashboard.html")
+    login = resource("mobile-login.html") if mobile else None
+
+    def dashboard_page(token, origin):
+        return render_template_string(template, simulation=True, companion_origin=origin,
+                                      panel=panel, csrf=token,
                                       api_base="/offline/api/", asset_base="/offline/assets/")
+
+    with app.app_context():
+        page = dashboard_page(csrf, "http://" + host if companion else None)
 
     @app.before_request
     def check_mode():
@@ -390,8 +400,13 @@ def _dashboard(store, companion):
                 return jsonify(error="Companion disabled. Restart required."), 503
         elif not offline():
             return jsonify(error="Simulator disabled. Restart in offline mode."), 503
-        if (request.remote_addr != "127.0.0.1" or request.scheme != "http"
-                or request.environ.get("HTTP_HOST") != host):
+        if request.remote_addr != "127.0.0.1" or request.scheme != "http":
+            abort(403)
+        if "X-Companion-Gateway" in request.headers:
+            if not mobile:
+                abort(403)
+            return mobile.authorize(login)
+        if request.environ.get("HTTP_HOST") != host:
             abort(403)
         supplied = request.headers.get("Authorization", "").encode("utf-8")
         if not secrets.compare_digest(supplied, authorization):
@@ -413,10 +428,18 @@ def _dashboard(store, companion):
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; script-src 'self'; style-src 'self'; "
             "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        if g.get("signin"):
+            # A no-referrer form POST can produce a null Origin in Chromium.
+            response.headers["Referrer-Policy"] = "same-origin"
+            response.headers["Content-Security-Policy"] = (
+                f"default-src 'none'; style-src 'nonce-{g.signin}'; frame-ancestors 'none'; "
+                "base-uri 'none'; form-action 'self'")
         return response
 
     @app.get("/")
     def home():
+        if g.get("mobile_csrf"):
+            return dashboard_page(g.mobile_csrf, mobile.origin)
         return page
 
     @app.get("/offline/assets/<name>")
@@ -443,6 +466,8 @@ def _dashboard(store, companion):
         nonlocal adapter, recovery
         data = parse_command(path)
         with lock:
+            if mobile:
+                mobile.recheck()
             if recovery and path != "library/recover":
                 return jsonify(error="Restore the backup before making changes."), 409
             if "revision" in data:

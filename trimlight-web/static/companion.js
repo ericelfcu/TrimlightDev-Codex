@@ -2,7 +2,10 @@
 (() => {
   'use strict';
   const el = id => document.getElementById('edge-' + id);
-  if (!isSimulation || !csrf || location.origin !== 'http://127.0.0.1:5003') throw Error('Invalid Companion origin');
+  const mobile = location.protocol === 'https:';
+  const expected = document.querySelector('meta[name="companion-origin"]')?.content;
+  if (!isSimulation || !csrf || location.origin !== expected ||
+      (!mobile && location.origin !== 'http://127.0.0.1:5003')) throw Error('Invalid Companion origin');
   const show = (text, error=false) => {
     el('result').textContent = text;
     el('result').dataset.error = error ? 'yes' : 'no';
@@ -41,6 +44,7 @@
     controls(false);
     el('status').textContent = 'Controls locked. Review current state before sending.';
     show(error.message, true);
+    el('result').scrollIntoView({block:'nearest'});
   }
   async function run(fn) {
     if (busy) return;
@@ -177,9 +181,16 @@
     show('Connected. No lighting changes sent.');
     await review(actual);
   });
+  el('logout').hidden = !mobile;
+  on('logout',async()=>{
+    const reply = await fetch('/mobile/logout', {method:'POST', mode:'same-origin', redirect:'error',
+      headers:{'X-CSRF-Token':csrf}});
+    if (!reply.ok && reply.status!==401) throw Error('Sign out failed. Close this tab.');
+    location.replace('/');
+  });
   on('stop',async()=>{
     if (!confirm('Disconnect and pause automation? Current lights will stay as they are. The restoration snapshot will be discarded.')) return;
-    session=(await request('disconnect')).session;
+    session=(await request('disconnect',state?.shared?{generation:state.generation}:{})).session;
     mode(false);show('Disconnected.');
   });
   on('refresh',async()=>{
