@@ -224,8 +224,30 @@ retention. If a storage error occurs during publication, restart and check
 the saved version before retrying. A final sync failure has uncertain
 durability even when the new pair is visible.
 
-Only an absent or empty directory starts with samples. If the current
-snapshot is damaged or missing, restart to enter read-only recovery.
+**First save and interruption (W1).** An absent directory and an empty
+directory both mean there is no committed library. Both yield the same
+in-memory samples. The first commit becomes visible when the complete
+staging directory moves to the store path. On Windows, under the same
+exclusive lock used for the revision check, the simulator must first
+remove an empty destination. This operation fails on a nonempty directory.
+It cannot remove an existing manifest, generation or legacy backup.
+
+If that move fails, the caller receives an error and the first edit remains
+unsaved. Restarting after a crash before the move looks like a first run.
+There is no persistent attempt marker. A crash can leave a private
+`.library-*` sibling containing uncommitted data. It is never loaded or
+promoted automatically. Preserve it privately for inspection if needed.
+If the process exits immediately after the move, check the saved library
+before retrying. The new revision can already be visible even when the
+caller did not receive confirmation. These rules cover process interruption,
+not physical power loss or external removal of the entire store.
+
+Run `python -m unittest -v test_trimlight_storage.InitialPublicationTests`
+on Windows or Linux to reproduce the failure and process-exit cases in
+temporary directories.
+
+If the current snapshot in a nonempty store is damaged or missing, restart
+to enter read-only recovery.
 **Restore validated backup** rechecks the previous snapshot under lock and
 publishes a new generation. If the manifest or both versions are unusable,
 startup fails closed. Stop the simulator, preserve the directory privately
