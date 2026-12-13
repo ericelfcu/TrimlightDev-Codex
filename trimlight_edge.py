@@ -19,6 +19,10 @@ class EdgeError(RuntimeError):
     """Only fixed messages suitable for an authenticated user."""
 
 
+class UnverifiedBaseline(EdgeError):
+    """Rejected before issuing any write."""
+
+
 def check(condition, message):
     if not condition:
         raise EdgeError(message)
@@ -227,6 +231,10 @@ def state_hash(data):
     return lib.revision({k: data.get(k) for k in ("switchState", "currentEffect", "daily", "effects")})
 
 
+def native_hash(data):
+    return lib.revision({k: data.get(k) for k in ("daily", "effects")})
+
+
 class Controller:
     """Identity is rediscovered before each operation. Never select the first device."""
     def __init__(self, api, pins, pause=time.sleep):
@@ -249,14 +257,28 @@ class Controller:
     def apply(self, row, data, target, native=None):
         """No write retries. Check readback before claiming success."""
         device = row["id"]
+        settings = native_hash(data)
         if target["mode"] != data["switchState"]:
-            before = data
+            chained = target["mode"] == 1 and target["effect"] != "resume"
+            if chained:
+                # Only switchState may change before the second write. Compare
+                # raw fields, including metadata discarded by clean_effect.
+                try:
+                    clean_effect(data.get("currentEffect"))
+                    check(all(isinstance(data.get(k), list) for k in ("daily", "effects")),
+                          "Incomplete native settings.")
+                except (ValueError, EdgeError):
+                    raise UnverifiedBaseline(
+                        "Cannot verify transition. Select Manual separately and review playback.") from None
+                expected = state_hash(dict(data, switchState=1))
             self.api.mode(device, target["mode"])
             self.pause(2)
             data = self.api.read(device)
             check(bounded(data.get("switchState"), 2) == target["mode"], "Mode change could not be verified.")
-            check(all(data.get(k) == before.get(k) for k in ("daily", "effects")),
+            check(native_hash(data) == settings,
                   "Native settings changed during mode transition.")
+            if chained:
+                check(state_hash(data) == expected, "Playback changed during mode transition.")
         if target["mode"] == 1 and target["effect"] == "resume":
             check(playback(data)["mode"] == 1, "Manual mode not confirmed.")
             return data
@@ -267,5 +289,6 @@ class Controller:
                 self.api.view(device, native)
             self.pause(1)
             data = self.api.read(device)
+            check(native_hash(data) == settings, "Native settings changed during effect activation.")
         check(playback(data) == target, "Readback differs. Inspect lights in the official app.")
         return data

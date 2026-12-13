@@ -179,10 +179,22 @@ shapes must be resolved in the official app before Companion can take control.
   Storage recovery blocks new live operations. Reassign missing presets
   after deletions or full imports. An edited preset with the same identity
   uses the updated definition on the next approved activation.
-- Commands check current state immediately before dispatch. There is no
-  verified remote compare-and-swap, exclusive controller lease or physical
-  feedback. A concurrent official app command between reads and writes
-  can still race. Do not operate both clients simultaneously.
+- For Off or Timer → Manual followed by preview, restoration or saved-effect
+  activation, Companion requires readable current playback and native lists
+  before switching. After the delay it requires Manual and unchanged raw
+  `currentEffect`, `daily` and `effects`. Even firmware resuming a different
+  effect looks like interference. Companion stops before the effect write.
+  Manual alone allows the device to resume playback without a second write.
+- If the baseline is unavailable, select Manual separately, inspect playback
+  and confirm a new action. If a write was attempted, the mode may already
+  have changed. Inspect the official app and review any blocked restoration
+  snapshot before discarding it. Companion never retries or rolls back an
+  uncertain write automatically. Automation pauses. Native list changes
+  during effect readback also invalidate the result.
+- There is no verified remote compare-and-swap, exclusive controller lease
+  or physical feedback. Cached reads, changes reverted between observations,
+  commands with identical reported state and changes after the last check
+  can escape detection. Do not operate both clients simultaneously.
 
 ## Verification without hardware
 

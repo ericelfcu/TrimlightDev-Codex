@@ -10,7 +10,7 @@ from flask import jsonify
 import trimlight_automation as automation
 import trimlight_library as lib
 import trimlight_storage as storage
-from trimlight_edge import (Controller, EdgeAPI, EdgeError, active_native, check, clean_effect,
+from trimlight_edge import (Controller, EdgeAPI, EdgeError, UnverifiedBaseline, active_native, check, clean_effect,
                             compile_live, enabled, paint, playback, state_hash)
 from trimlight_offline import _dashboard, exact_fields, request_object
 from trimlight_safety import offline
@@ -197,13 +197,17 @@ class Companion:
 
         check(self.backup is None or self.last == body["state"],
               "External change detected. Review and discard the old restoration snapshot.")
-        self.last = None
-        if self.backup is None:
-            self.backup = actual
         try:
             result = self.edge.apply(row, data, target, native)
+        except UnverifiedBaseline:
+            raise
         except Exception:
+            self.last = None
+            if self.backup is None:
+                self.backup = actual
             raise EdgeError("Write outcome uncertain. Inspect the official app before retrying. No automatic retry.") from None
+        if self.backup is None:
+            self.backup = actual
         self.last = state_hash(result)
         if op == "restore":
             self.backup = self.last = None

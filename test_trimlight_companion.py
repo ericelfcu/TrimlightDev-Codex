@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 import trimlight_automation as automation
 import trimlight_library as lib
 from trimlight_companion import create_companion
-from trimlight_edge import (EdgeAPI, EdgeError, clean_effect, compile_live, fingerprint,
+from trimlight_edge import (Controller, EdgeAPI, EdgeError, clean_effect, compile_live, fingerprint,
                             paint, playback, static_frame)
 from trimlight_safety import OfflineError
 from trimlight_simulator import pattern
@@ -408,6 +408,81 @@ class CompanionTests(unittest.TestCase):
                 self.assertFalse(failures,failures)
             finally:
                 browser.close()
+
+    def test_transition_interference_stops_both_effect_routes(self):
+        for mode in (0, 2):
+            for native in (None, 7):
+                for field, value in (("currentEffect", pattern([0xff0000])),
+                                     ("currentEffect", None), ("switchState", mode),
+                                     ("daily", [dict(enable=True)]), ("effects", [])):
+                    with self.subTest(mode=mode, native=native, field=field, value=value):
+                        api = Fake()
+                        api.data["switchState"] = mode
+                        def compete(seconds):
+                            if seconds == 2:
+                                api.data[field] = value
+                        edge = Controller(api, {KEY}, compete)
+                        edge.selected = KEY
+                        row, data = edge.read()
+                        target = dict(mode=1, effect=pattern([0x123456 if native else 255]))
+                        with self.assertRaises(EdgeError):
+                            edge.apply(row, data, target, native)
+                        self.assertEqual(api.writes, [("mode", 1)])
+                        self.assertEqual(api.data[field], value)
+
+    def test_manual_restore_and_native_transition(self):
+        self.api.data["switchState"] = 1
+        initial = playback(self.api.data)
+        self.connect()
+        for mode in (0, 2):
+            self.send("mode", mode=mode)
+            self.send("restore")
+            self.assertEqual(playback(self.api.data), initial)
+        self.send("mode", mode=2)
+        self.send("native", id=7)
+        self.assertEqual(self.api.writes[-2:], [("mode", 1), ("view", 7)])
+
+    def test_missing_transition_baseline_requires_separate_manual_on(self):
+        self.connect()
+        for field in ("currentEffect", "daily", "effects"):
+            value = self.api.data.pop(field)
+            self.send("preset", 409, identity=self.store.read()["identities"]["Everyday"])
+            self.assertEqual(self.api.writes, [])
+            self.assertIsNone(self.service.backup)
+            self.api.data[field] = value
+        del self.api.data["currentEffect"]
+        self.service.edge.pause = lambda _: self.api.data.update(currentEffect=pattern([1]))
+        self.send("mode", mode=1)
+        self.assertEqual(self.api.writes, [("mode", 1)])
+
+    def test_external_change_during_restore_blocks_replay(self):
+        self.api.data["switchState"] = 1
+        self.connect()
+        self.send("mode", mode=0)
+        self.service.edge.pause = lambda _: self.api.data.update(currentEffect=pattern([888]))
+        self.send("restore", 409)
+        self.send("restore", 409)
+        self.assertEqual(self.api.writes, [("mode", 0), ("mode", 1)])
+        self.assertEqual(self.api.data["currentEffect"], pattern([888]))
+
+    def test_scheduler_never_retries_interrupted_transition(self):
+        self.connect()
+        self.send("save", plan=self.plan())
+        self.send("arm")
+        self.service.edge.pause = lambda _: self.api.data.update(currentEffect=pattern([888]))
+        now = datetime(2026, 1, 5, 7, tzinfo=timezone.utc)
+        self.service.tick(now)
+        self.service.tick(now)
+        self.assertIsNone(self.service.armed)
+        self.assertEqual(self.api.writes, [("mode", 1)])
+
+    def test_final_readback_rejects_native_drift(self):
+        self.api.data["switchState"] = 1
+        self.connect()
+        self.service.edge.pause = lambda _: self.api.data.update(daily=[dict(enable=True)])
+        self.send("native", 409, id=7)
+        self.assertEqual(self.api.writes, [("view", 7)])
+        self.assertFalse(self.post("status")["canRestore"])
 
     def test_controller_change_between_mode_and_preview(self):
         self.connect()
