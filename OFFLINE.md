@@ -186,25 +186,68 @@ Excess formatting in external files can exceed that cap.
 
 ### Storage and recovery
 
-Use one offline process on a local Linux filesystem supporting advisory
-directory locks, atomic rename and directory fsync. The parent must be
-trusted and writable only by the simulator account. Keep production files
-outside this tree. The fixed, ignored directory `.simulator-data/` uses
-0700 and files use 0600. First publication stages a complete private
-directory beside it (`.library-*/`). The simulator accepts no client paths.
+Use one dashboard process for shared in-memory playback. Independent writers
+serialize their storage transactions and recheck the generation under the
+lock. Keep the project in a trusted, private, local directory. Do not use a
+network drive, a synchronized folder or a directory writable by other users.
+Keep production files outside this tree. The fixed, ignored store is
+`.simulator-data/`. First publication stages a complete private directory
+beside it (`.library-*/`). The simulator accepts no client paths.
 
-Each save checks the on-disk generation under a lock, syncs immutable
-SHA-256-named snapshots and their directory, then atomically replaces
-`manifest.json` with both current and previous references and syncs the
-directory again. Only then can old generations be pruned. The first
+**Linux and Raspberry Pi.** The store uses 0700 directories and 0600 files,
+checks ownership and link counts, opens paths with no-follow flags and
+locks the stable parent directory with flock. File fsync, atomic rename and
+directory fsync protect snapshot and manifest publication.
+
+**Native Windows.** Use Python 3.13 or later on local NTFS. Python 3.13
+creates 0700 staging directories with a restricted Windows ACL for the
+current user and administrators. Windows ignores most POSIX mode bits.
+Keep the parent and any existing or restored store private using Windows
+ACLs. The application does not audit custom ACLs. It rejects reparse points
+and multiply linked data files. A persistent sibling file,
+`.trimlight-storage.lock`, is opened with exclusive sharing during each
+transaction. Closing its handle or process exit releases the lock. Do not
+delete the file to unlock it. Contention times out after ten seconds and
+the write fails. All file contents are flushed with os.fsync before closing
+the writer. Same-volume MoveFileExW with MOVEFILE_WRITE_THROUGH publishes
+each snapshot, manifest and staged directory. Windows has no portable
+equivalent of POSIX directory fsync. Write-through requests cannot guarantee
+the same metadata ordering after a sudden power loss. Maintain separate
+backups. Publication errors are reported without a weaker fallback.
+
+Each save checks the on-disk generation under a lock, publishes immutable
+SHA-256-named snapshots, then atomically replaces `manifest.json` with
+both current and previous references using the platform operations above. Only then can old generations be pruned. The first
 successful migration retires the older simulator-only `library.json` and
 `previous.json` as `.legacy` files. Export separate backups for longer
 retention. If a storage error occurs during publication, restart and check
 the saved version before retrying. A final sync failure has uncertain
 durability even when the new pair is visible.
 
-Only an absent or empty directory starts with samples. If the current
-snapshot is damaged or missing, restart to enter read-only recovery.
+**First save and interruption (W1).** An absent directory and an empty
+directory both mean there is no committed library. Both yield the same
+in-memory samples. The first commit becomes visible when the complete
+staging directory moves to the store path. On Windows, under the same
+exclusive lock used for the revision check, the simulator must first
+remove an empty destination. This operation fails on a nonempty directory.
+It cannot remove an existing manifest, generation or legacy backup.
+
+If that move fails, the caller receives an error and the first edit remains
+unsaved. Restarting after a crash before the move looks like a first run.
+There is no persistent attempt marker. A crash can leave a private
+`.library-*` sibling containing uncommitted data. It is never loaded or
+promoted automatically. Preserve it privately for inspection if needed.
+If the process exits immediately after the move, check the saved library
+before retrying. The new revision can already be visible even when the
+caller did not receive confirmation. These rules cover process interruption,
+not physical power loss or external removal of the entire store.
+
+Run `python -m unittest -v test_trimlight_storage.InitialPublicationTests`
+on Windows or Linux to reproduce the failure and process-exit cases in
+temporary directories.
+
+If the current snapshot in a nonempty store is damaged or missing, restart
+to enter read-only recovery.
 **Restore validated backup** rechecks the previous snapshot under lock and
 publishes a new generation. If the manifest or both versions are unusable,
 startup fails closed. Stop the simulator, preserve the directory privately

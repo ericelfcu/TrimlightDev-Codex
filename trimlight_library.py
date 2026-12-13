@@ -1,6 +1,6 @@
 """Versioned offline lighting definitions. No device IDs, API clients or live paths."""
 from copy import deepcopy
-import fcntl
+import trimlight_storage as storage
 import hashlib
 from uuid import uuid4
 from itertools import accumulate
@@ -263,16 +263,16 @@ class LibraryStore:
         if root.is_symlink() or root.resolve() != root:
             raise LibraryError("Unsafe library directory.")
         if root.exists():
-            info = root.stat()
-            require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+            info = root.lstat()
+            require(stat.S_ISDIR(info.st_mode) and storage.safe_entry(info),
                     "Library directory must be private to the simulator account.")
 
     def _load(self, filename, limit):
         path = self.directory / filename
         info = path.lstat()
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit
-                and info.st_uid == os.getuid() and not info.st_mode & 0o077, "Unsafe library file.")
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+                and storage.safe_entry(info), "Unsafe library file.")
+        with os.fdopen(storage.open_read(path), "rb") as stream:
             return json.loads(stream.read().decode("utf-8"), object_pairs_hook=unique_object)
 
     def _record(self, backup):
@@ -303,43 +303,32 @@ class LibraryStore:
             raise RecoveryRequired("Restore the validated backup before editing.") from exc
 
     def _write(self, filename, data):
-        with tempfile.NamedTemporaryFile(dir=self.directory, delete=False) as stream:
-            temp = Path(stream.name)
-            try:
+        stream = tempfile.NamedTemporaryFile(dir=self.directory, delete=False)
+        temp = Path(stream.name)
+        try:
+            with stream:
                 stream.write(encode(data))
                 stream.flush()
                 os.fsync(stream.fileno())
-                os.replace(temp, self.directory / filename)
-            finally:
-                temp.unlink(missing_ok=True)
+            # Native Windows requires the writer to close before a rename.
+            storage.publish(temp, self.directory / filename)
+        finally:
+            temp.unlink(missing_ok=True)
 
     def _publish(self, old, new):
-        fd = os.open(self.directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
-        try:
-            self._transaction(old, new, fd)
-        finally:
-            os.close(fd)
-
-    def _transaction(self, old, new, directory_fd):
         refs = {"current": revision(new), "previous": revision(old)}
         for record in (old, new):
             name = revision(record) + ".json"
             if not (self.directory / name).exists():
                 self._write(name, record)
             require(self._load(name, 96*1024) == record, "Snapshot verification failed.")
-        os.fsync(directory_fd)
         self._write("manifest.json", refs)
-        os.fsync(directory_fd)
         # Retire the old simulator files only after a durable migration. They
         # must never become authoritative again if the manifest disappears.
-        migrated = False
         for filename in ("library.json", "previous.json"):
             path = self.directory / filename
             if path.exists() and not path.is_symlink():
-                os.replace(path, path.with_suffix(".legacy"))
-                migrated = True
-        if migrated:
-            os.fsync(directory_fd)
+                storage.publish(path, path.with_suffix(".legacy"))
         # Only prune unreferenced generations after the new manifest is durable.
         for path in self.directory.iterdir():
             if re.fullmatch(r"[0-9a-f]{64}\.json", path.name) and path.stem not in refs.values():
@@ -355,10 +344,7 @@ class LibraryStore:
     def commit(self, old, new, *, recover=False):
         validate_snapshot(new)
         self.check()
-        # Lock the stable parent even during initial directory publication.
-        parent = os.open(self.directory.parent, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
-        try:
-            fcntl.flock(parent, fcntl.LOCK_EX)
+        with storage.exclusive(self.directory):
             try:
                 current = self.read()
             except RecoveryRequired:
@@ -373,12 +359,9 @@ class LibraryStore:
                 with tempfile.TemporaryDirectory(dir=self.directory.parent, prefix=".library-") as tmp:
                     staged = LibraryStore(tmp)
                     staged._publish(old, new)
-                    os.replace(staged.directory, self.directory)
-                    os.fsync(parent)
+                    storage.publish(staged.directory, self.directory, initial=True)
             else:
                 self._publish(old, new)
-        finally:
-            os.close(parent)
 
 
 def plan_changes(previous, current):

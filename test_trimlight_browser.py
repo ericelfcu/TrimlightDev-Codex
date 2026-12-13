@@ -92,7 +92,7 @@ class BrowserTests(unittest.TestCase):
 
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        root = Path(temp.name) / "private"
+        root = Path(temp.name).resolve() / "private"
 
         def restart():
             with patch.object(os, "environ", ENV.copy()):
