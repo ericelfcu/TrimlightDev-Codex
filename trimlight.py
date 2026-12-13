@@ -1,3 +1,7 @@
+from trimlight_safety import open_http, read_credentials, require_live
+
+require_live()
+
 from pathlib import Path
 import base64
 import hashlib
@@ -10,8 +14,7 @@ from getpass import getpass
 import json
 
 credentials_path = Path.home() / ".config/trimlight/credentials.json"
-with credentials_path.open("r") as f:
-    credentials = json.load(f)
+credentials = read_credentials(credentials_path)
 
 client_id = credentials["client_id"]
 client_secret = credentials["client_secret"]
@@ -38,7 +41,7 @@ headers = {
 request = urllib.request.Request(url, headers=headers)
 
 try:
-    with urllib.request.urlopen(request, timeout=20) as response:
+    with open_http(request) as response:
         data = json.load(response)
 
     if data.get("code") == 0:

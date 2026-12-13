@@ -1,3 +1,7 @@
+from trimlight_safety import open_http, read_credentials, require_live
+
+require_live()
+
 import base64
 import hashlib
 import hmac
@@ -11,13 +15,13 @@ BASE_URL = "https://trimlight.ledhue.com/trimlight/v1"
 
 credentials_path = Path.home() / ".config/trimlight/credentials.json"
 
-with credentials_path.open() as f:
-    credentials = json.load(f)
+credentials = read_credentials(credentials_path)
 
 client_id = credentials["client_id"]
 client_secret = credentials["client_secret"]
 
 def api_get(endpoint):
+    require_live()
     timestamp = str(int(time.time() * 1000))
     message = f"Trimlight|{client_id}|{timestamp}"
 
@@ -40,7 +44,7 @@ def api_get(endpoint):
         headers=headers
     )
 
-    with urllib.request.urlopen(request, timeout=20) as response:
+    with open_http(request) as response:
         result = json.load(response)
 
     if result.get("code") != 0:
@@ -51,6 +55,7 @@ def api_get(endpoint):
     return result.get("payload") or {}
 
 def api_post(endpoint, device_id, payload):
+    require_live()
     timestamp = str(int(time.time() * 1000))
     message = f"Trimlight|{client_id}|{timestamp}"
 
@@ -81,7 +86,7 @@ def api_post(endpoint, device_id, payload):
         method="POST"
     )
 
-    with urllib.request.urlopen(request, timeout=20) as response:
+    with open_http(request) as response:
         result = json.load(response)
 
     if result.get("code") != 0:
