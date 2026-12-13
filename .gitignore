@@ -24,3 +24,7 @@ zone-control-state*.json
 active-effect.json
 animated-zone-state.json
 animation-preview-session*.json
+
+# Private simulator library and backup
+/.simulator-data/
+/.library-*/

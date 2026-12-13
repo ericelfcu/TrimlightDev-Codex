@@ -2,7 +2,6 @@
 from base64 import b64encode
 from copy import deepcopy
 from datetime import datetime, timedelta
-from itertools import accumulate
 import json
 import os
 import secrets
@@ -13,28 +12,18 @@ from threading import RLock
 
 from flask import Flask, Response, abort, jsonify, render_template_string, request
 
+import trimlight_library as library
 from trimlight_safety import OfflineError, offline
-from trimlight_simulator import (Controller, DEVICE_ID, ZONE_COUNTS, CLOCK_MAX, bounded,
+from trimlight_simulator import (Controller, DEVICE_ID, CLOCK_MAX, bounded,
                                  mapping, pattern, validate_effect)
 
 PORT = 5002
 HOST = f"127.0.0.1:{PORT}"
 ORIGIN = f"http://{HOST}"
-ASSETS = {"dashboard.js": "text/javascript", "dashboard.css": "text/css",
+ASSETS = {"library.js": "text/javascript", "library.css": "text/css",
+          "dashboard.js": "text/javascript", "dashboard.css": "text/css",
           "simulator.js": "text/javascript", "simulator.css": "text/css"}
 WEB = Path(__file__).resolve().parent / "trimlight-web"
-RGB = dict(Red=0xff0000, Green=0x00ff00, White=0xffffff, Orange=0xffa500, Purple=0x800080)
-# Demonstration palettes only. Never discover presets from a user's home.
-PALETTES = {
-    "Everyday": ["Orange", "White"],
-    "Nebraska": ["Red", "White"],
-    "Christmas": ["Red", "Green", "White"],
-    "Halloween": ["Orange", "Purple"],
-    "CandyCane": ["White", "Red"],
-    "ChristmasMagic": ["Green", "White", "Red", "White"],
-}
-ZONES = [dict(Zone=i, Name=f"Section {i}", Start=end-count+1, End=end, Count=count)
-         for i, (count, end) in enumerate(zip(ZONE_COUNTS, accumulate(ZONE_COUNTS)), 1)]
 
 
 def rgb(value):
@@ -48,19 +37,41 @@ def send(edge, action, **payload):
 
 
 class OfflineAdapter:
-    def __init__(self):
+    def __init__(self, record=None):
         self.edge = Controller()
         self.preview = None
         self.master = 255
         self.snapshot = None
         self.clock_anchor = None
         self.clear_zones()
-        for number, (name, colors) in enumerate(PALETTES.items(), 3):
-            effect = pattern([RGB[colors[i % len(colors)]] for i in range(len(ZONES))],
-                             mode=int(name == "ChristmasMagic"))
-            for pixel, count in zip(effect["pixels"], ZONE_COUNTS):
-                pixel["count"] = count
-            self.edge.save_preset(number, name, effect)
+        self.install(library.snapshot(library.samples()) if record is None else record)
+
+    def install(self, record, operation=None):
+        document = library.validate_snapshot(record)["document"]
+        layout = library.zones(document["zones"])
+        by_id = {v: record["identities"][k] for k, v in document["ids"].items()}
+        if operation:
+            # A schedule must never silently start pointing to an unrelated definition.
+            for slot in self.schedules()["schedules"]:
+                i = slot["effectId"]
+                if i > 2 and by_id.get(i) != self.identity(i):
+                    raise library.LibraryError("Reassign both enabled and disabled schedules before removing a preset.")
+            if layout != self.zones and (self.snapshot or self.control):
+                raise library.LibraryError("Restore or discard playback and exit zone control before changing layout.")
+        self.edge.replace_library(
+            (document["ids"][name], name,
+             dict(library.compile_preset(raw, layout), identity=record["identities"][name]))
+            for name, raw in document["presets"].items())
+        self.zones = layout
+        self.document = document
+        self.identities = by_id
+        self.record = record
+        self.revision = library.revision(record)
+
+    def identity(self, number):
+        if number in (1, 2):
+            return f"builtin-{number}"
+        return self.identities[number]
 
     def sync_clock(self):
         """One monotonic source per dashboard, independent of tab count/poll rate."""
@@ -128,7 +139,8 @@ class OfflineAdapter:
             raise ValueError("No saved playback")
         if restore:
             playback, self.control, self.paint, self.disabled, self.master = self.snapshot
-            self.edge.restore_playback(playback)
+            if not self.edge.restore_playback(playback):
+                self.clear_zones()
         elif self.preview:
             # Keep the visible effect as manual playback when discarding the backup.
             self.edge.restore_playback(self.preview.capture_playback())
@@ -138,7 +150,7 @@ class OfflineAdapter:
     def pixels(self, tick):
         frame = (self.preview or self.edge).frame(tick)
         if self.control and self.mode() == "Manual":
-            for i, zone in enumerate(ZONES):
+            for i, zone in enumerate(self.zones):
                 if i in self.disabled or i in self.paint:
                     color = 0 if i in self.disabled else self.paint[i]
                     frame[zone["Start"]-1:zone["End"]] = [color] * zone["Count"]
@@ -149,7 +161,7 @@ class OfflineAdapter:
         if self.master != 255:
             frame = [sum((((c >> s) & 255) * self.master // 255) << s
                          for s in (16, 8, 0)) for c in frame]
-        return dict(bulbs=frame, clock=self.edge.now.isoformat(timespec="minutes"),
+        return dict(bulbs=frame, libraryRevision=self.revision, clock=self.edge.now.isoformat(timespec="minutes"),
                     brightness=self.master, mode=self.mode(), running=self.clock_anchor is not None,
                     restoreAvailable=self.snapshot is not None)
 
@@ -167,21 +179,19 @@ class OfflineAdapter:
         self.switch(1)
         self.clear_zones()
         if mode == "animated":
-            if not current or (current["category"] == 1 and not current["mode"]):
+            if not current or (current["category"] == 1 and not current["mode"] and not current.get("overrides")):
                 send(self.edge, "effect/view", id=2)
             else:
                 send(self.edge, "effect/preview", **current)
         else:
-            effect = pattern([colors[z["Start"]-1] for z in ZONES])
-            for pixel, count in zip(effect["pixels"], ZONE_COUNTS):
-                pixel["count"] = count
+            effect = library.zone_pattern([colors[z["Start"]-1] for z in self.zones], self.zones)
             send(self.edge, "effect/preview", **effect)
             if mode == "off":
-                self.disabled.update(range(len(ZONES)))
+                self.disabled.update(range(len(self.zones)))
         self.control = "animated" if mode == "animated" else "static"
 
     def zone(self, number, action, color=None):
-        if not bounded(number, len(ZONES)) or not self.control or self.mode() != "Manual":
+        if not bounded(number, len(self.zones)) or not self.control or self.mode() != "Manual":
             raise ValueError("Start zone control first")
         i = number - 1
         if action == "off" or (action == "set" and color == "#000000"):
@@ -192,7 +202,7 @@ class OfflineAdapter:
         elif action == "restore":
             self.paint.pop(i, None)
         elif action == "on":
-            if self.control == "static" and i not in self.paint and not self.edge.frame()[ZONES[i]["Start"]-1]:
+            if self.control == "static" and i not in self.paint and not self.edge.frame()[self.zones[i]["Start"]-1]:
                 self.paint[i] = 0xffffff
         else:
             raise ValueError("Unknown zone action")
@@ -203,13 +213,13 @@ class OfflineAdapter:
         effect = self.state()["currentEffect"] or {}
         return dict(active=bool(self.control and self.mode() == "Manual"), controlType=self.control,
                     effectName=effect.get("name", "Simulation"),
-                    disabledZones=[i in self.disabled for i in range(len(ZONES))],
-                    colors=[f'#{frame[z["Start"]-1]:06X}' for z in ZONES])
+                    disabledZones=[i in self.disabled for i in range(len(self.zones))],
+                    colors=[f'#{frame[z["Start"]-1]:06X}' for z in self.zones])
 
     def schedules(self):
         effects = self.effects()
         slots = send(self.edge, "get")["daily"]
-        return dict(effects=[dict(id=i, name=e["name"]) for i, e in effects.items()],
+        return dict(revision=self.revision, effects=[dict(id=i, name=e["name"], identity=self.identity(i)) for i, e in effects.items()],
                     schedules=[dict(id=s["id"], enabled=s["enable"], effectId=s["effectId"],
                                     effect=effects[s["effectId"]]["name"], repetition=s["repetition"],
                                     start=s["startTime"], end=s["endTime"]) for s in slots])
@@ -219,33 +229,35 @@ class OfflineAdapter:
         item = {k: proposed[k] for k in fields}
         slot = bounded(item["id"], 1)
         if send(self.edge, "get")["daily"][slot] != original:
-            raise ValueError("Schedule changed. Refresh and review again.")
+            raise library.LibraryError("Schedule changed. Refresh and review again.")
         send(self.edge, "daily/save", **item)
         return send(self.edge, "get")["daily"][slot] == item
 
 
 # Exact request shapes. The simulator validates numeric ranges and effect semantics.
 FIELDS = {
+    "library/create": ("revision", "name", "preset"),
+    "library/edit": ("revision", "source", "name", "preset"),
+    "library/duplicate": ("revision", "source", "name"),
+    "library/delete": ("revision", "name", "confirm"),
+    "library/preview": ("revision", "preset"),
+    "library/house": ("revision", "zones", "presets"),
+    "library/import": ("revision", "document"),
+    "library/zones": ("revision", "zones"),
     "power": ("mode",), "solid": ("color",), "paint": ("zone", "color"),
     "brightness": ("value",), "zone/start": ("mode",), "zone/set": ("zone", "color"),
     "zone/on": ("zone",), "zone/animated/on": ("zone",),
     "zone/animated/color": ("zone", "color"), "zone/animated/restore": ("zone",),
     "animation-preview/restore": (), "animation-preview/discard": (),
-    "preset/christmas": ("mode", "brightness", "speed"),
-    "schedules/save": ("original", "proposed"),
+    "library/recover": ("revision",),
+    "preset/christmas": ("revision", "mode", "brightness", "speed"),
+    "schedules/save": ("revision", "identity", "original", "proposed"),
 }
 
 
 def exact_fields(data, fields):
     if mapping(data).keys() != set(fields):
         raise ValueError("Unexpected fields")
-
-
-def unique_object(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("Duplicate field")
-    return result
 
 
 def reject_number(value):
@@ -256,7 +268,7 @@ def parse_command(path):
     if request.mimetype != "application/json":
         abort(415)
     try:
-        data = mapping(json.loads(request.get_data().decode("utf-8"), object_pairs_hook=unique_object,
+        data = mapping(json.loads(request.get_data().decode("utf-8"), object_pairs_hook=library.unique_object,
                                   parse_float=reject_number, parse_constant=reject_number))
     except RecursionError as error:
         raise ValueError("Excessive nesting") from error
@@ -266,7 +278,8 @@ def parse_command(path):
             if data["discardBackup"] is not True:
                 raise ValueError("Explicit discard required")
     elif path == "action":
-        extra = {"preset": ("name",), "saved_effect": ("effectId",), "timer": ()}
+        extra = {"preset": ("name", "revision", "identity"),
+                 "saved_effect": ("effectId", "revision", "identity"), "timer": ()}
         exact_fields(data, ("command", *extra[data["command"]]))
     elif path == "clock":
         if len(data) != 1 or not data.keys() <= {"running", "advance", "value"}:
@@ -280,7 +293,12 @@ def parse_command(path):
             raise ValueError("Expected off")
     elif path == "animation-preview/start":
         fields = {"category", "mode", "speed", "brightness"}
-        if data["category"] == 0:
+        if "name" in data:
+            exact_fields(data, ("name", "revision", "mode", "brightness", "speed"))
+            bounded(data["mode"], 16)
+            bounded(data["brightness"], 255)
+            bounded(data["speed"], 255)
+        elif data["category"] == 0:
             exact_fields(data, fields | (data.keys() & {"pixelLen", "reverse"}))
         else:
             exact_fields(data, fields | {"pixels"})
@@ -290,7 +308,7 @@ def parse_command(path):
     else:
         exact_fields(data, FIELDS[path])
         if path == "schedules/save":
-            for item in data.values():
+            for item in (data["original"], data["proposed"]):
                 exact_fields(item, ("id", "enable", "effectId", "repetition", "startTime", "endTime"))
                 if type(item["enable"]) is not bool:
                     raise ValueError("Invalid enable flag")
@@ -303,7 +321,7 @@ def parse_command(path):
     return data
 
 
-def create_dashboard():
+def create_dashboard(*, store=None):
     if not offline():
         raise OfflineError("Offline flag required")
     token = os.environ.get("TRIMLIGHT_SIMULATOR_TOKEN", "")
@@ -313,7 +331,15 @@ def create_dashboard():
     csrf = secrets.token_urlsafe(32)
     app = Flask(__name__, static_folder=None)
     app.config.update(MAX_CONTENT_LENGTH=65536, TRUSTED_HOSTS=["127.0.0.1"])
-    adapter = OfflineAdapter()
+    if store is None:
+        store = library.LibraryStore()
+    recovery = False
+    try:
+        record = store.read()
+    except library.RecoveryRequired:
+        record = store.read(backup=True)
+        recovery = True
+    adapter = OfflineAdapter(record)
     lock = RLock()
 
     # Load only the fixed package manifest, before accepting requests.
@@ -381,21 +407,55 @@ def create_dashboard():
     def read(path):
         with lock:
             adapter.sync_clock()
-            return jsonify(success=True, **query(adapter, path, request.args, catalog))
+            if path == "library/backup":
+                previous = store.read(backup=True)["document"]
+                return jsonify(success=True, document=previous,
+                               changes=library.plan_changes(previous, adapter.document))
+            result = query(adapter, path, request.args, catalog)
+            if path == "library":
+                result["recovery"] = recovery
+            return jsonify(success=True, **result)
 
     @app.post("/offline/api/<path:path>")
     def write(path):
-        nonlocal adapter
+        nonlocal adapter, recovery
         data = parse_command(path)
         with lock:
+            if recovery and path != "library/recover":
+                return jsonify(error="Restore the backup before making changes."), 409
+            if "revision" in data:
+                library.require(data["revision"] == adapter.revision,
+                                "Library changed. Reload and review before saving.")
+            if path == "library/recover":
+                library.require(recovery, "Recovery is not required.")
+                restored = library.snapshot(adapter.document, adapter.record)
+                candidate = OfflineAdapter(restored)
+                store.commit(adapter.record, restored, recover=True)
+                adapter, recovery = candidate, False
+                return jsonify(success=True)
+            store.verify(adapter.record)
             # A failed multi-step update must never partially change the shared state.
             if path == "reset" and adapter.snapshot is not None and not data.get("discardBackup"):
                 return jsonify(error="Confirm discard of the playback backup."), 409
-            candidate = OfflineAdapter() if path == "reset" else deepcopy(adapter)
+            candidate = OfflineAdapter(adapter.record) if path == "reset" else deepcopy(adapter)
             candidate.sync_clock()
             result = {} if path == "reset" else command(candidate, path, data)
+            if candidate.record != adapter.record:
+                store.commit(adapter.record, candidate.record)
             adapter = candidate
             return jsonify(success=True, message="Simulation updated.", **result)
+
+    @app.errorhandler(library.RecoveryRequired)
+    def recovery_required(error):
+        return jsonify(error="Storage damaged. Restart to review the backup."), 409
+
+    @app.errorhandler(library.LibraryError)
+    def library_error(error):
+        return jsonify(success=False, error=str(error)), 400
+
+    @app.errorhandler(OSError)
+    def storage_error(error):
+        return jsonify(success=False, error="Storage error. Restart and verify the saved version before retrying."), 503
 
     @app.errorhandler(KeyError)
     @app.errorhandler(ValueError)
@@ -408,6 +468,9 @@ def create_dashboard():
 
 
 def query(sim, path, args, catalog):
+    if path == "library":
+        return dict(document=sim.document, revision=sim.revision, identities=sim.record["identities"],
+                    colors=library.RGB, samples=sim.document == library.samples())
     if path == "frame":
         tick = args.get("tick", "0")
         if not re.fullmatch("[0-9]{1,12}", tick):
@@ -418,7 +481,7 @@ def query(sim, path, args, catalog):
     if path == "controller":
         return dict(name="Offline Edge", firmware="Simulator", online=True, mode=sim.mode())
     if path == "zones":
-        return dict(zones=ZONES)
+        return dict(zones=sim.zones)
     if path == "zone/state":
         return sim.zone_state()
     if path == "schedules":
@@ -426,25 +489,41 @@ def query(sim, path, args, catalog):
     if path == "animations":
         return dict(custom=catalog["custom"], builtin=catalog["builtin"])
     if path == "animation-presets":
-        return dict(presets=list(PALETTES))
+        return dict(presets=list(sim.document["presets"]))
     if path == "animation-preview/preset":
-        return dict(colors=PALETTES[args["name"]], bulbsPerColor=1)
+        raw = sim.document["presets"][args["name"]]
+        colors = raw.get("Colors")
+        if not colors:
+            values = library.zone_map(raw["Zones"])
+            colors = list(dict.fromkeys(values[str(i)] for i in range(1, 19)))
+        return dict(revision=sim.revision, colors=colors, bulbsPerColor=int(raw.get("BulbsPerColor", 1)))
     if path == "animation-preview/status":
         return dict(restoreAvailable=sim.snapshot is not None)
     if path == "preset/christmas":
-        effect = next(e for e in sim.effects().values() if e["name"] == "Christmas")
-        return {key: effect[key] for key in ("mode", "brightness", "speed")}
+        effect = sim.effects()[sim.document["ids"]["Christmas"]]
+        return dict(revision=sim.revision, mode=effect["mode"], brightness=effect["brightness"], speed=effect["speed"])
     raise ValueError("Unknown offline endpoint")
 
 
 def command(sim, path, data):
-    if path == "action":
+    if path == "library/preview":
+        sim.start_preview(library.compile_preset(data["preset"], sim.zones))
+    elif path.startswith("library/"):
+        operation = path.split("/")[1]
+        document = library.change(sim.document, operation, data)
+        sim.install(library.snapshot(document, sim.record, operation), operation)
+        return dict(revision=sim.revision)
+    elif path == "action":
         action = data["command"]
-        if action == "preset":
-            ids = {v["name"]: k for k, v in sim.effects().items()}
-            sim.activate(ids[data["name"]])
-        elif action == "saved_effect":
-            sim.activate(data["effectId"])
+        if action in ("preset", "saved_effect"):
+            if action == "preset":
+                ids = {v["name"]: k for k, v in sim.effects().items()}
+                number = ids[data["name"]]
+            else:
+                number = bounded(data["effectId"], 255)
+            library.require(data["identity"] == sim.identity(number),
+                            "Preset changed. Reload and review before activating.")
+            sim.activate(number)
         elif action == "timer":
             sim.switch(2)
         else:
@@ -452,13 +531,13 @@ def command(sim, path, data):
     elif path == "power":
         sim.switch(data["mode"])
     elif path == "paint":
-        number = bounded(data["zone"], len(ZONES))
+        number = bounded(data["zone"], len(sim.zones))
         if not number:
             raise ValueError("Zones start at one")
         rgb(data["color"])
         if not sim.control or sim.mode() != "Manual":
             current = sim.state()["currentEffect"]
-            animated = current and (current["category"] == 0 or current["mode"])
+            animated = current and (current["category"] == 0 or current["mode"] or current.get("overrides"))
             sim.start_zones("animated" if animated else "preserve")
         sim.zone(number, "set", data["color"])
     elif path == "solid":
@@ -481,14 +560,22 @@ def command(sim, path, data):
             raise ValueError("Stale zone mode")
         sim.zone(data["zone"], path.split("/")[-1], data.get("color"))
     elif path == "animation-preview/start":
-        sim.start_preview(data)
+        if "name" in data:
+            raw = dict(sim.document["presets"][data["name"]])
+            raw.update({k.capitalize(): data[k] for k in ("mode", "speed", "brightness")})
+            sim.start_preview(library.compile_preset(raw, sim.zones))
+        else:
+            sim.start_preview(data)
     elif path in ("animation-preview/restore", "animation-preview/discard"):
         sim.finish_preview(path.endswith("/restore"))
     elif path == "preset/christmas":
-        effect = next(e for e in sim.effects().values() if e["name"] == "Christmas")
-        effect.update({key: data[key] for key in ("mode", "brightness", "speed")})
-        sim.edge.save_preset(effect["id"], effect["name"], effect)
+        doc = deepcopy(sim.document)
+        doc["presets"]["Christmas"].update({k.capitalize(): data[k] for k in ("mode", "speed", "brightness")})
+        sim.install(library.snapshot(doc, sim.record, "edit"), "edit")
+        return dict(revision=sim.revision)
     elif path == "schedules/save":
+        library.require(data["identity"] == sim.identity(data["proposed"]["effectId"]),
+                        "Preset changed. Reload and review the schedule.")
         return dict(verified=sim.save_schedule(data["original"], data["proposed"]))
     else:
         raise ValueError("Unknown offline endpoint")

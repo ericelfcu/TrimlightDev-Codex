@@ -37,7 +37,12 @@ async function dashboardRequest(path, options = {}) {
     const task = writeQueue.then(async () => {
         try {
             const response = await fetch(url, settings);
-            if (!response.ok) throw new Error("Simulator rejected " + path + " (" + response.status + ")");
+            if (!response.ok) {
+                const result = await response.json().catch(() => null);
+                const reason = typeof result?.error === "string" ? result.error :
+                    "Simulator rejected request (" + response.status + ")";
+                throw new Error(reason);
+            }
             return response;
         } catch (failure) {
             error.textContent = failure.message;
@@ -93,7 +98,7 @@ refreshController();
 setInterval(refreshController, 30000);
 
 
-async function sendAction(command, name) {
+async function sendAction(command, name, selection) {
     const message = document.getElementById("preset-message");
 
     const description = command === "timer"
@@ -108,7 +113,7 @@ async function sendAction(command, name) {
         const response = await dashboardRequest("action", {
             method: "POST",
             headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({command, name})
+            body: JSON.stringify({command, name, ...selection})
         });
 
         const result = await response.json();
@@ -141,7 +146,7 @@ function toggleAllPresets() {
         : "Show All Presets";
 }
 
-function sendSavedEffect(effectId) {
+function sendSavedEffect(effectId, selection) {
     const message = document.getElementById("preset-message");
 
     if (message) {
@@ -155,7 +160,8 @@ function sendSavedEffect(effectId) {
         },
         body: JSON.stringify({
             command: "saved_effect",
-            effectId: effectId
+            effectId: effectId,
+            ...selection
         })
     })
     .then(async response => {
@@ -656,6 +662,7 @@ async function openChristmasAnimationEditor() {
             throw new Error(data.error || "Unable to load preset");
         }
 
+        if (isSimulation) panel.dataset.revision = data.revision;
         document.getElementById(
             "christmas-animation-mode"
         ).value = String(data.mode);
@@ -723,6 +730,8 @@ async function saveChristmasAnimation() {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},
                 body: JSON.stringify({
+                    revision: isSimulation ?
+                        document.getElementById("christmas-animation-editor").dataset.revision : undefined,
                     mode,
                     speed,
                     brightness
@@ -736,6 +745,9 @@ async function saveChristmasAnimation() {
             throw new Error(data.error || "Save failed");
         }
 
+        if (isSimulation) {
+            document.getElementById("christmas-animation-editor").dataset.revision = data.revision;
+        }
         message.textContent =
             "Saved. Activate Christmas when ready.";
 
@@ -744,8 +756,9 @@ async function saveChristmasAnimation() {
     }
 }
 
-function selectPreset(name) {
-    sendAction("preset", name);
+function selectPreset(button) {
+    const {preset, revision, identity} = button.dataset;
+    sendAction("preset", preset, isSimulation ? {revision, identity} : undefined);
 }
 
 function returnToTimer() {
@@ -796,7 +809,8 @@ async function refreshSchedules() {
                 button.textContent = "✨ " + effect.name;
 
                 button.onclick = () => {
-                    sendSavedEffect(effect.id);
+                    sendSavedEffect(effect.id, isSimulation ?
+                        {revision: data.revision, identity: effect.identity} : undefined);
                 };
 
                 presetGrid.appendChild(button);
@@ -850,7 +864,7 @@ async function refreshSchedules() {
             editButton.className = "schedule-edit-button";
             editButton.textContent = "✏️ Edit Schedule";
             editButton.addEventListener("click", () => {
-                openScheduleEditor(schedule, data.effects || []);
+                openScheduleEditor(schedule, data.effects || [], data.revision);
             });
 
             card.append(header, effect, time, repeat, editButton);
@@ -881,9 +895,10 @@ function toTimeInput(value) {
         ":" + String(value.minutes).padStart(2, "0");
 }
 
-function openScheduleEditor(schedule, effects) {
+function openScheduleEditor(schedule, effects, revision) {
     invalidateScheduleReview();
     editingSchedule = structuredClone(schedule);
+    if (isSimulation) editingSchedule.revision = revision;
 
     document.getElementById("editor-title").textContent =
         "Edit Schedule " + (schedule.id + 1);
@@ -894,6 +909,7 @@ function openScheduleEditor(schedule, effects) {
     for (const effect of effects) {
         const option = document.createElement("option");
         option.value = effect.id;
+        if (isSimulation) option.dataset.identity = effect.identity;
         option.textContent = effect.name;
         effectSelect.appendChild(option);
     }
@@ -995,6 +1011,10 @@ function reviewScheduleChanges() {
     ].join("\n");
 
     reviewedSchedule = {original, proposed};
+    if (isSimulation) {
+        reviewedSchedule.revision = editingSchedule.revision;
+        reviewedSchedule.identity = effectSelect.selectedOptions[0].dataset.identity;
+    }
 
     document.getElementById("schedule-change-summary").textContent =
         originalSummary + "\n\n" + proposedSummary;
@@ -1045,6 +1065,8 @@ async function confirmScheduleSave() {
                 "Content-Type": "application/json"
             },
             body: JSON.stringify({
+                revision: reviewed.revision,
+                identity: reviewed.identity,
                 original: reviewed.original,
                 proposed: reviewed.proposed,
                 clientDate: isSimulation ? undefined : clientDate
@@ -1412,6 +1434,9 @@ async function trimlightBuildPreview() {
         throw new Error(details.error || "Unable to load preset.");
     }
 
+    if (isSimulation) {
+        return {name, revision: details.revision, mode, speed, brightness};
+    }
     const colors = details.colors.map(color => {
         if (!Object.prototype.hasOwnProperty.call(trimlightColors, color)) {
             throw new Error("Unsupported color: " + color);
@@ -1527,7 +1552,7 @@ document.addEventListener(
 
 
 for (const button of document.querySelectorAll("[data-preset]")) {
-    button.addEventListener("click", () => selectPreset(button.dataset.preset));
+    button.addEventListener("click", () => selectPreset(button));
 }
 for (const input of document.querySelectorAll("[data-output]")) {
     input.addEventListener("input", () => {

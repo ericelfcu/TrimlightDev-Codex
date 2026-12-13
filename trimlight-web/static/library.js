@@ -1,0 +1,337 @@
+// Loaded only by the authenticated offline page. All writes use the existing queue.
+(() => {
+  if (!isSimulation) throw Error('Simulator required');
+  const ui = name => document.getElementById('lib-' + name);
+  const element = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  let doc, revision, identities, palette, animations, source, base, regions;
+  const msg = (text, error=false) => {
+    ui('message').textContent = text;
+    ui('message').dataset.error = error ? 'yes' : 'no';
+  };
+  async function read(path) {
+    const response = await dashboardRequest(path);
+    if (!response.ok) throw Error('No saved version available.');
+    return response.json();
+  }
+  async function write(operation, data) {
+    // Keep raw JSON tokens for server-side duplicate-key detection. Parse each
+    // file first so it cannot inject sibling fields into the request envelope.
+    const fields = Object.entries(data).map(([key, value]) => {
+      const raw = operation === 'import' || operation === 'house';
+      if (raw) {
+        try { JSON.parse(value); }
+        catch { throw Error('Invalid JSON file. Check syntax and try again.'); }
+      }
+      return JSON.stringify(key) + ':' + (raw ? value : JSON.stringify(value));
+    });
+    const body = ['"revision":' + JSON.stringify(revision), ...fields].join(',');
+    const payload = '{' + body + '}';
+    if (new Blob([payload]).size > 65536) throw Error('Request exceeds 64 KiB. Remove extra JSON formatting.');
+    await dashboardRequest('library/' + operation, {method:'POST', body:payload});
+  }
+  function action(id, fn) {
+    ui(id).onclick = async () => {
+      ui('controls').disabled = true;
+      try { await fn(); }
+      catch (error) {
+        msg(error.message, true);
+        ui('message').scrollIntoView({block:'center'});
+      } finally { ui('controls').disabled = !doc; }
+    };
+  }
+  function field(parent, title, value, type='text') {
+    const label = element('label', '', title);
+    const control = element(type === 'select' ? 'select' : 'input');
+    if (type !== 'select') control.type = type;
+    control.value = value;
+    label.append(control);
+    parent.append(label);
+    return control;
+  }
+  function colors(text) {
+    const entries = text.split(',').map(c => c.trim());
+    if (entries.length > 30 || entries.some(c => !Object.hasOwn(palette,c) && !/^#[0-9a-f]{6}$/i.test(c)))
+      throw Error('Use up to 30 comma-separated named colors or #RRGGBB.');
+    return entries;
+  }
+  function effect(parent, raw) {
+    parent.replaceChildren();
+    const defaults = {Mode:0, Speed:127, Brightness:255, BulbsPerColor:1};
+    const controls = {};
+    for (const [key, fallback] of Object.entries(defaults)) {
+      const control = field(parent, key === 'BulbsPerColor' ? 'Bulbs per color' : key,
+        raw[key] ?? fallback, key === 'Mode' ? 'select' : 'number');
+      if (key === 'Mode') {
+        for (const item of animations) control.add(new Option(item.name, item.mode));
+        control.value = Number(raw[key] ?? fallback);
+      } else {
+        control.min = key === 'BulbsPerColor' ? 1 : 0;
+        control.max = key === 'BulbsPerColor' ? 60 : 255;
+        control.required = true;
+      }
+      controls[key] = control;
+    }
+    const input = field(parent, 'Colors · ' + Object.keys(palette).join(', ') + ' or #RRGGBB',
+      (raw.Colors || ['White']).join(', '));
+    input.parentElement.className = 'lib-colors';
+    const dots = element('div');
+    input.parentElement.append(dots);
+    input.oninput = () => {
+      dots.replaceChildren();
+      try {
+        for (const c of colors(input.value)) {
+          const dot = element('i', 'lib-swatch');
+          dot.style.backgroundColor = c.startsWith('#') ? c : '#' + palette[c].toString(16).padStart(6,'0');
+          dots.append(dot);
+        }
+      } catch { dots.textContent = 'Check colors'; }
+    };
+    input.oninput();
+    return {
+      layout(zoned) {
+        input.parentElement.hidden = zoned;
+        controls.BulbsPerColor.parentElement.hidden = zoned;
+      },
+      values(zoned=false) {
+        const result = {...raw};
+        for (const [key, control] of Object.entries(controls)) {
+          if (zoned && key === 'BulbsPerColor') continue;
+          if (!control.checkValidity() || !control.value) throw Error('Invalid ' + key);
+          const value = Number(control.value);
+          if (value !== Number(raw[key] ?? defaults[key])) result[key] = value;
+        }
+        if (!zoned) result.Colors = colors(input.value);
+        return result;
+      }
+    };
+  }
+  // The server validates the raw maps before sending them. Keep their
+  // original spelling for export and use decimal keys in the editor.
+  function zoneMap(values = {}) {
+    const map = {};
+    for (const [key, value] of Object.entries(values)) {
+      const n = String(Number(key));
+      if (Object.hasOwn(map, n)) throw Error('Duplicate physical zone in preset.');
+      map[n] = value;
+    }
+    return map;
+  }
+  function edit(name) {
+    source = name;
+    const raw = name ? doc.presets[name] : {Type:'Pattern', Colors:['White','Red']};
+    ui('list').value = name || '';
+    ui('name').value = name || '';
+    ui('description').value = raw.Description || '';
+    ui('type').value = raw.Zones ? 'Zones' : 'Pattern';
+    for (const id of ['play','delete','copy']) ui(id).disabled = !source;
+    base = effect(ui('base'), raw);
+    ui('overrides').replaceChildren();
+    const zoneColors = zoneMap(raw.Zones);
+    const zoneEffects = zoneMap(raw.ZoneEffects);
+    regions = doc.zones.map(zone => {
+      const n = String(Number(zone.Zone));
+      const row = element('div','lib-zone');
+      row.append(element('strong','', n + ' · ' + zone.Name));
+      const color = field(row, 'Base color', zoneColors[n] || 'White');
+      const check = field(row,'Override effect', '', 'checkbox');
+      check.parentElement.className = 'lib-check';
+      const box = element('div', 'lib-grid');
+      row.append(box);
+      const settings = zoneEffects[n];
+      check.checked = !!settings;
+      box.hidden = !check.checked;
+      let editor;
+      check.onchange = () => {
+        box.hidden = !check.checked;
+        if (check.checked && !editor) editor = effect(box, settings || {Colors:[color.value,'Off']});
+      };
+      check.onchange();
+      ui('overrides').append(row);
+      return {n, color, override: () => check.checked ? editor.values() : null};
+    });
+    ui('type').onchange();
+  }
+  ui('type').onchange = () => {
+    const zoned = ui('type').value === 'Zones';
+    base.layout(zoned);
+    for (const row of regions) row.color.parentElement.hidden = !zoned;
+  };
+  function draft() {
+    const zoned = ui('type').value === 'Zones';
+    const preset = base.values(zoned);
+    if (zoned !== !!preset.Zones) {
+      preset.Type = zoned ? 'Zones' : 'Pattern';
+      delete preset.Colors;
+      delete preset.Zones;
+      if (!zoned) preset.Colors = base.values().Colors;
+    }
+    if (zoned) {
+      const updated = {};
+      for (const row of regions) {
+        const value = colors(row.color.value);
+        if (value.length !== 1) throw Error('Choose one base color for each zone.');
+        updated[row.n] = value[0];
+      }
+      if (JSON.stringify(updated) !== JSON.stringify(zoneMap(preset.Zones))) preset.Zones = updated;
+    }
+    const overrides = {};
+    for (const row of regions) {
+      const value = row.override();
+      if (value) overrides[row.n] = value;
+    }
+    if (JSON.stringify(overrides) !== JSON.stringify(zoneMap(preset.ZoneEffects))) {
+      if (Object.keys(overrides).length) preset.ZoneEffects = overrides;
+      else delete preset.ZoneEffects;
+    }
+    if (ui('description').value || 'Description' in preset) preset.Description = ui('description').value;
+    return preset;
+  }
+  function layout() {
+    ui('house').replaceChildren();
+    const rows = doc.zones.map(z => {
+      const row = element('div','lib-row');
+      row.append(element('strong','', z.Zone));
+      const name = field(row,'Name', z.Name);
+      const count = field(row,'Bulbs', z.Count, 'number');
+      count.min = 1;
+      count.max = 387;
+      const range = element('output');
+      row.append(range);
+      ui('house').append(row);
+      return {name, count, range};
+    });
+    function ranges() {
+      let end = 0;
+      const zones = rows.map(({name,count,range}, i) => {
+        const start = end+1;
+        end += Number(count.value);
+        range.textContent = start + '–' + end;
+        return {Zone:i+1, Name:name.value, Start:start, End:end, Count:Number(count.value)};
+      });
+      ui('total').textContent = end + ' / 387 bulbs';
+      ui('layout').disabled = end !== 387 || zones.some(z => z.Count < 1 || !Number.isInteger(z.Count));
+      return zones;
+    }
+    ui('house').oninput = ranges;
+    ranges();
+    action('layout', async () => {
+      if (!confirm('Replace the saved zone layout and refresh the dashboard?')) return;
+      await write('zones', {zones:ranges()});
+      location.reload();
+    });
+  }
+  async function load(selected) {
+    const result = await read('library');
+    doc = result.document;
+    revision = result.revision;
+    identities = result.identities;
+    document.getElementById('library').dataset.revision = revision;
+    if (result.recovery) {
+      msg('Storage recovery required. Only the validated previous version is available. Writes are blocked.', true);
+      ui('recover').hidden = false;
+      action('recover', async () => {
+        if (!confirm('Restore the previous library and restart this dashboard view?')) return;
+        await write('recover', {});
+        location.reload();
+      });
+      doc = null;
+      return;
+    }
+    palette = result.colors;
+    doc.zones.sort((a,b) => Number(a.Zone)-Number(b.Zone));
+    const names = Object.keys(doc.presets);
+    ui('source').textContent = result.samples ? 'Sample data · import your house below' : 'Local library · ' + names.length + ' presets';
+    ui('list').replaceChildren(new Option('New preset',''), ...names.map(n => new Option(n,n)));
+    document.querySelectorAll('[data-preset]').forEach(button => {
+      const name = button.dataset.preset;
+      button.hidden = !names.includes(name);
+      button.dataset.revision = revision;
+      button.dataset.identity = identities[name] ?? '';
+    });
+    document.getElementById('edit-christmas-animation').hidden = !names.includes('Christmas');
+    edit(names.includes(selected) ? selected : names[0]);
+    layout();
+    ui('controls').disabled = false;
+    msg('Edits stay local. Preview a draft before saving.');
+  }
+  ui('list').onchange = () => edit(ui('list').value);
+  action('new', () => { edit(''); ui('name').focus(); });
+  action('reload', () => location.reload());
+  action('play', async () => {
+    await dashboardRequest('action',{method:'POST',body:JSON.stringify({command:'preset',name:source,revision,identity:identities[source]})});
+    refreshController(); loadZones();
+    msg('Playing ' + source);
+  });
+  action('preview', async () => {
+    await write('preview',{preset:draft()});
+    await trimlightRefreshPreviewStatus();
+    msg('Previewing draft. Restore original playback from the bulb panel.');
+    document.getElementById('sim-map').scrollIntoView();
+  });
+  async function save(operation, data) {
+    await write(operation, data);
+    await load(data.name);
+    await Promise.all([refreshSchedules(), loadAnimationLibrary()]);
+    msg(operation === 'delete' ? 'Deleted. Previous version backed up.' : 'Saved locally. Previous version backed up.');
+  }
+  action('save', () => save(source ? 'edit' : 'create', {
+    ...(source ? {source} : {}), name:ui('name').value.trim(), preset:draft()
+  }));
+  action('copy', () => {
+    const name = prompt('Name for the saved copy', source + ' copy');
+    if (name) return save('duplicate',{source,name:name.trim()});
+  });
+  action('delete', () => {
+    if (confirm('Delete “' + source + '” from this simulator?'))
+      return save('delete',{name:source,confirm:source});
+  });
+  async function file(id) {
+    const item = ui(id).files[0];
+    if (!item || item.size > 65536 || !/\.json$/i.test(item.name)) throw Error('Select a JSON file up to 64 KiB.');
+    try { return new TextDecoder('utf-8', {fatal:true}).decode(await item.arrayBuffer()); }
+    catch { throw Error('Select a UTF-8 JSON file.'); }
+  }
+  action('import-house', async () => {
+    const zones = await file('zones'), presets = await file('presets');
+    if (!confirm('Back up and replace the layout and six named presets?')) return;
+    await write('house',{zones,presets});
+    location.reload();
+  });
+  action('import', async () => {
+    const document = await file('file');
+    if (!confirm('Back up and replace the entire simulator library?')) return;
+    await write('import',{document});
+    location.reload();
+  });
+  async function download(backup) {
+    const result = await read(backup ? 'library/backup' : 'library');
+    const url = URL.createObjectURL(new Blob([JSON.stringify(result.document)], {type:'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = backup ? 'trimlight-previous.json' : 'trimlight-library.json';
+    link.click();
+    if (backup) {
+      const changes = result.changes;
+      msg('Since this backup: ' + changes.added.length + ' added, ' + changes.updated.length +
+        ' changed, ' + changes.removed.length + ' removed.');
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  action('export', () => download(false));
+  action('backup', () => download(true));
+  read('animations').then(catalog => {
+    animations = catalog.custom;
+    const christmas = document.getElementById('christmas-animation-mode');
+    for (const mode of animations) {
+      if (![...christmas.options].some(o => Number(o.value) === mode.mode)) {
+        christmas.add(new Option(mode.name, mode.mode));
+      }
+    }
+    return load();
+  }).catch(error => msg(error.message, true));
+})();

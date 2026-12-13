@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from test_trimlight_safety import isolated
 from trimlight_offline import ASSETS, ORIGIN, create_dashboard, OfflineAdapter
+import trimlight_library as library
 from trimlight_safety import OfflineError
 from trimlight_simulator import Controller, pattern
 
@@ -35,6 +36,17 @@ def authorized(app):
     return client
 
 
+def activation(state, *, name=None, number=None):
+    """Bind test clicks to the exact selection seen when rendering the controls."""
+    if name is not None:
+        effect = next(e for e in state["effects"] if e["name"] == name)
+        action = dict(command="preset", name=name)
+    else:
+        effect = next(e for e in state["effects"] if e["id"] == number)
+        action = dict(command="saved_effect", effectId=number)
+    return dict(action, identity=effect["identity"], revision=state["revision"])
+
+
 class DashboardTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
@@ -50,6 +62,8 @@ class DashboardTests(unittest.TestCase):
             return read(path, **kwargs)
         with patch.object(Path, "read_text", resource), patch.object(
                 Path, "home", side_effect=AssertionError("home access")):
+            store = stack.enter_context(patch("trimlight_offline.library.LibraryStore")).return_value
+            store.read.return_value = library.snapshot(library.samples())
             self.app = create_dashboard()
         self.app.testing = True
         self.app.config["SERVER_NAME"] = ORIGIN.split("//")[1]
@@ -62,6 +76,12 @@ class DashboardTests(unittest.TestCase):
         return result.get_json()
 
     def post(self, path, expected=200, **data):
+        if expected == 200 and path == "preset/christmas":
+            data["revision"] = self.get(path)["revision"]
+        if expected == 200 and path == "schedules/save":
+            state = self.get("schedules")
+            data.update(revision=state["revision"], identity=next(
+                e["identity"] for e in state["effects"] if e["id"] == data["proposed"]["effectId"]))
         result = self.client.post("/offline/api/" + path, json=data)
         self.assertEqual(result.status_code, expected, result.data)
         return result.get_json()
@@ -161,13 +181,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(set(names), set(re.findall(r'data-preset="([A-Za-z]+)"', HTML)))
         for name in names:
             self.assertTrue(self.get("animation-preview/preset?name=" + name)["colors"])
-            self.post("action", command="preset", name=name)
+            self.post("action", **activation(self.get("schedules"), name=name))
             self.assertTrue(any(self.bulbs()))
         before = self.bulbs()
         self.post("preset/christmas", mode=5, brightness=100, speed=77)
         self.assertEqual(self.bulbs(), before)
         self.assertEqual(self.get("preset/christmas")["speed"], 77)
-        self.post("action", command="saved_effect", effectId=1)
+        self.post("action", **activation(self.get("schedules"), number=1))
         self.assertEqual(self.bulbs(), [0xffffff]*387)
 
     def test_every_catalog_entry_and_nested_preview(self):
@@ -191,7 +211,10 @@ class DashboardTests(unittest.TestCase):
         for slot in self.get("schedules")["schedules"]:
             original = dict(id=slot["id"], enable=slot["enabled"], effectId=slot["effectId"],
                             repetition=slot["repetition"], startTime=slot["start"], endTime=slot["end"])
-            data = dict(original=original, proposed=dict(original, enable=True, repetition=0))
+            state = self.get("schedules")
+            data = dict(original=original, proposed=dict(original, enable=True, repetition=0),
+                        revision=state["revision"], identity=next(e["identity"] for e in state["effects"]
+                                                                 if e["id"] == original["effectId"]))
             self.assertTrue(self.post("schedules/save", **data)["verified"])
             self.post("schedules/save", 400, **data)
         self.post("action", command="timer")
@@ -206,7 +229,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.get("frame")["mode"], "Timer")
 
     def test_invalid_commands_preserve_state(self):
-        self.post("action", command="saved_effect", effectId=2)
+        self.post("action", **activation(self.get("schedules"), number=2))
         before = self.get("frame")
         for path, data in [
             ("paint", dict(zone=19, color="#abcdef")), ("paint", dict(zone=True, color="red")),
@@ -308,7 +331,7 @@ class DashboardTests(unittest.TestCase):
         zones = self.get("zone/state")
         self.post("animation-preview/start", **pattern([1,2]))
         for path, data in (("paint", dict(zone=7, color="#aabbcc")),
-                           ("action", dict(command="preset", name="Christmas")),
+                           ("action", activation(self.get("schedules"), name="Christmas")),
                            ("action", dict(command="timer")), ("power", dict(mode=0)),
                            ("brightness", dict(value=10)),
                            ("animation-preview/start", pattern([3,4]))):

@@ -1,10 +1,9 @@
-<div id="sim-tag">● OFFLINE SIMULATION · <a href="#sim-map">View bulbs</a> <output id="sim-status">Loading…</output>
+<div id="sim-tag">● OFFLINE SIMULATION · <a href="#sim-map">View bulbs</a> · <a href="#library">Presets</a> <output id="sim-status">Loading…</output>
 <div id="sim-pending" role="status"></div>
 <div id="sim-error" role="alert"></div></div>
 <section id="sim" aria-label="Lighting simulator">
 <h2>18 zones · 387 bulbs</h2>
-<p>Bulbs in wiring order. Select a zone to highlight it. Palettes are samples and motion is approximate.
-Changes stay in memory until reset or restart.</p>
+<p>Bulbs in wiring order. Select a zone to highlight it. Motion is approximate. Saved presets and house settings survive playback resets and restarts.</p>
 <div class="tools">
 <button data-mode="0">Off</button><button data-mode="1">Manual</button>
 <button data-mode="2">Timer</button>
@@ -34,3 +33,57 @@ Changes stay in memory until reset or restart.</p>
 </div>
 <p>Choose Timer to test the schedules below. The clock starts paused. Animation playback is independent.</p>
 </section>
+<link rel="stylesheet" href="/offline/assets/library.css">
+<section id="library" class="card" aria-labelledby="lib-title">
+  <div class="lib-head"><h2 id="lib-title">Preset studio</h2><small id="lib-source">Local simulator</small></div>
+  <p id="lib-message" role="status">Loading library…</p>
+  <button type="button" id="lib-recover" hidden>Restore validated backup</button>
+  <fieldset id="lib-controls" disabled>
+    <div class="lib-bar">
+      <label>Saved presets<select id="lib-list"></select></label>
+      <button id="lib-play">Play saved</button>
+      <button id="lib-new">New</button>
+      <button id="lib-copy">Duplicate</button>
+      <button id="lib-delete">Delete</button>
+      <button id="lib-reload">Reload</button>
+    </div>
+    <div class="lib-grid">
+      <label>Preset name<input id="lib-name" maxlength="64"></label>
+      <label>Description<input id="lib-description" maxlength="512"></label>
+      <label>Layout<select id="lib-type"><option value="Pattern">Repeating pattern</option><option value="Zones">Color per zone</option></select></label>
+    </div>
+    <div id="lib-base" class="lib-grid"></div>
+    <details>
+      <summary>Zone colors and independent effects</summary>
+      <p>Set a base color per zone in the zone layout. Enable an override to run a separate effect inside that zone. Use two or more colors to see chase motion.</p>
+      <div id="lib-overrides"></div>
+    </details>
+    <div class="lib-bar">
+      <button id="lib-preview">Preview draft</button>
+      <button id="lib-save">Save preset</button>
+      <span>Preview leaves saved settings unchanged.</span>
+    </div>
+    <details>
+      <summary>House configuration · 18 zones</summary>
+      <p>Edit names and bulb counts. Ranges follow wiring order and must total 387. Reset playback before changing an active zone layout.</p>
+      <div id="lib-house"></div>
+      <div class="lib-bar"><output id="lib-total"></output><button id="lib-layout">Save zones</button></div>
+    </details>
+    <details>
+      <summary>Import, export and backups</summary>
+      <p>Choose lighting-only JSON files. Do not include credentials. House import replaces the zone layout and six named presets, retaining other presets. Library import replaces all definitions. Each change keeps one previous version.</p>
+      <div class="lib-bar">
+        <label>zones.json<input id="lib-zones" type="file" accept=".json"></label>
+        <label>presets.json<input id="lib-presets" type="file" accept=".json"></label>
+        <button id="lib-import-house">Import house</button>
+      </div>
+      <div class="lib-bar">
+        <label>Library or backup<input id="lib-file" type="file" accept=".json"></label>
+        <button id="lib-import">Import library</button>
+        <button id="lib-export">Export library</button>
+        <button id="lib-backup">Download previous version</button>
+      </div>
+    </details>
+  </fieldset>
+</section>
+<script defer src="/offline/assets/library.js"></script>
