@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trimlight Companion · Sign in</title>
+<style nonce="{{ style_nonce }}">
+* {box-sizing:border-box}
+body {margin:0;background:#101827;color:#edf6ff;font:16px/1.5 system-ui;color-scheme:dark}
+main {max-width:26rem;margin:10vh auto;padding:24px}
+h1 {font-size:26px;margin:0}
+h1+p {color:#92eed7;margin:4px 0 28px}
+form {background:#10283a;padding:20px;border:1px solid #467893;border-radius:16px}
+input,button {width:100%;font:inherit;border:1px solid #7f9eb3;border-radius:8px;padding:12px;margin-top:10px}
+button {background:#92eed7;color:#10283a;font-weight:bold;cursor:pointer}
+p {font-size:14px;color:#c4d6e3}
+</style></head><body>
+<main>
+<h1>Trimlight Companion</h1>
+<p>Home Wi-Fi · Mobile access</p>
+<form action="/mobile/login" method="post">
+<input type="hidden" name="nonce" value="{{ nonce }}">
+<label>Mobile password <input type="password" name="password" autocomplete="current-password" required maxlength="128"></label>
+<button type="submit">Sign in</button>
+</form>
+<p>Use the separate mobile password. Never enter your Trimlight account or API credentials here.</p>
+<p>Access expires after 30 minutes. Signing out leaves lights and automation unchanged.</p>
+</main></body></html>

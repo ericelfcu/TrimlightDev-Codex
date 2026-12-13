@@ -59,6 +59,7 @@ class Companion:
         self.backup = self.last = self.original_settings = None
         self.note = "Automation paused."
         self.disabled = False
+        self.generation = 0
 
     def available(self):
         if offline() or os.environ.get("TRIMLIGHT_LIVE") != "1":
@@ -80,14 +81,20 @@ class Companion:
                 fields += ("session",)
             if operation not in ("info","discover","connect","disconnect","status","pause"):
                 fields += ("state","revision","planRevision","confirm")
+            if operation == "disconnect" and self.shared:
+                fields += ("generation",)
             exact_fields(data, fields)
             if "confirm" in fields:
                 check(data["confirm"] is True, "Review and confirm the operation.")
             with lock:
+                if self.shared:
+                    self.mobile.recheck()
                 check(self.available(), "Live access disabled.")
                 if operation != "info":
                     check(data["session"] == self.session, "Connection changed. Reload this page.")
                 if operation == "disconnect":
+                    if self.shared:
+                        check(data["generation"] == self.generation, "State changed. Review before disconnecting.")
                     self.pause("Disconnected. No lighting change sent.")
                     self.edge.selected = None
                     self.session = secrets.token_hex(16)
@@ -130,13 +137,17 @@ class Companion:
                 and all(isinstance(data.get(k), list) for k in ("daily", "effects"))
                 and native_hash(data) == self.original_settings)
 
+    def review_token(self, data):
+        # Include local changes even if playback returns to an identical value.
+        return lib.revision([self.generation, state_hash(data)]) if self.shared else state_hash(data)
+
     def status(self, sim):
         row, data = self.edge.read()
         plan = self.plans.read(self.edge.selected)
         actual = playback(data)
         native = native_effects(data)
         return dict(session=self.session, key=self.edge.selected, name=row["name"], firmware=row["firmware"],
-                    state=state_hash(data), mode=actual["mode"], effect=actual["effect"],
+                    state=self.review_token(data), generation=self.generation, shared=self.shared, mode=actual["mode"], effect=actual["effect"],
                     native=[dict(id=i, name=str(e.get("name", i))[:80]) for i,e in native.items()],
                     daily=active_native(data), plan=plan, planRevision=lib.revision(plan), note=self.note,
                     revision=sim.revision, armed=bool(self.armed), backup=self.backup is not None,
@@ -146,6 +157,7 @@ class Companion:
                     layout=lib.revision(sim.zones), matched=self.edge.pins[self.edge.selected] == lib.revision(sim.zones))
 
     def pause(self, note):
+        self.generation += 1
         self.armed = None
         self.note = note
 
@@ -159,13 +171,16 @@ class Companion:
         check(lib.revision(plan) == body["planRevision"], "Schedule changed. Reload and review.")
         with stage("ACT-01 initial state"):
             row, data = self.edge.read()
-            check(state_hash(data) == body["state"], "Controller changed. Refresh and review before sending.")
+            check(self.review_token(data) == body["state"], "Controller changed. Refresh and review before sending.")
             actual = playback(data)
+        # Consuming the review under the controller lock also invalidates
+        # concurrent submissions when dispatch times out or changes nothing.
+        self.generation += 1
         if op == "resume":
             # Explicit local handoff only. The fresh read above must match
             # the reviewed state. Invalidate commands from pre-handoff tabs.
             check(self.can_resume(data), "Cannot continue. Review playback and native settings.")
-            self.last = body["state"]
+            self.last = state_hash(data)
             self.session = secrets.token_hex(16)
             return dict(session=self.session, message="Reviewed playback accepted. Original playback retained. No lighting change sent.")
         if op == "forget":
@@ -185,13 +200,13 @@ class Companion:
             check(self.backup is None, "Restore or discard the playback snapshot before arming.")
             self.safe_owner(data)
             self.armed = dict(revision=sim.revision, plan=body["planRevision"],
-                              state=body["state"], occurrence=None)
+                              state=state_hash(data), occurrence=None)
             self.note = "Armed. Checking weekly windows every 30 seconds."
             return dict(message=self.note)
 
         native = None
         if op == "restore":
-            check(self.backup is not None and self.last == body["state"],
+            check(self.backup is not None and self.last == state_hash(data),
                   "Restoration blocked because the controller changed.")
             target = self.backup
         elif op == "mode":
@@ -216,7 +231,7 @@ class Companion:
         else:
             raise EdgeError("Unsupported command.")
 
-        check(self.backup is None or self.last == body["state"],
+        check(self.backup is None or self.last == state_hash(data),
               "Playback changed or was not verified. Review current state before continuing.")
         try:
             result = self.edge.apply(row, data, target, native)
@@ -272,6 +287,7 @@ class Companion:
             target = manual(preset(record, plan["rules"][current[0]]["identity"]))
         else:
             target = dict(mode=0, effect=None)
+        self.generation += 1
         result = self.edge.apply(row, data, target)
         arm.update(state=state_hash(result), occurrence=current)
 
@@ -281,7 +297,7 @@ class Companion:
             self.tick()
 
 
-def create_companion(*, store=None, plans=None, api=None, pause=None):
+def create_companion(*, store=None, plans=None, api=None, pause=None, mobile=None):
     enabled()
     pins = {}
     for pair in os.environ.get("TRIMLIGHT_EDGE_PINS", "").split():
@@ -293,6 +309,8 @@ def create_companion(*, store=None, plans=None, api=None, pause=None):
     if pause is not None:
         edge.pause = pause
     service = Companion(edge, plans or automation.Plans())
-    app = _dashboard(store, service)
+    service.mobile = mobile
+    service.shared = mobile is not None
+    app = _dashboard(store, service, mobile)
     app.extensions["companion"] = service
     return app

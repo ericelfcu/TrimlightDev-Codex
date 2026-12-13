@@ -2,12 +2,14 @@
 <section id="edge" aria-labelledby="edge-title">
   <header><div><small>TRIMLIGHT COMPANION</small><h2 id="edge-title">Offline simulator</h2></div>
     <div class="row">
+      <button id="edge-logout" hidden>Sign out</button>
       <button id="edge-discover">Discover controllers</button>
       <button id="edge-refresh" hidden>Review current state</button>
       <button id="edge-stop" hidden>Disconnect to simulator</button>
     </div>
   </header>
   <output id="edge-status" role="status">Checking local session…</output>
+  <output id="edge-result" role="alert"></output>
   <div id="edge-picker" hidden>
     <label>Discovered controllers<select id="edge-device"></select></label>
     <p id="edge-pin"></p>
@@ -16,7 +18,7 @@
   <div id="edge-connected" hidden>
     <div class="row"><strong id="edge-actual"></strong><button id="edge-pause">Pause automation</button></div>
     <p id="edge-note"></p>
-    <p>Live actions below affect physical lights. Controls below this panel always simulate. Review current state before taking control.</p>
+    <p class="live-warning">These controls change real lights. The teal Offline Simulation section below is separate.</p>
     <fieldset id="edge-playback" hidden disabled>
       <legend>Playback recovery</legend>
       <p id="edge-recovery"></p>
@@ -69,6 +71,5 @@
       <p>Keep Companion running. Closing this tab does not stop armed schedules. Restart pauses automation until you review and arm again.</p>
     </details>
   </div>
-  <output id="edge-result" role="alert"></output>
 </section>
 <script defer src="/offline/assets/companion.js"></script>

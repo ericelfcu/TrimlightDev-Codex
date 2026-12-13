@@ -67,9 +67,9 @@ use your official app login password as an API secret.
 Use the password and launch steps on subsequent starts. Enrollment and
 dependency installation are one-time steps. Any presence of
 `TRIMLIGHT_OFFLINE`, including 0 or false, prevents live access. Close the
-shell after stopping to clear its environment. A future phone client requires
-a separate authenticated TLS boundary and security review. Do not expose
-this server via LAN binding, reverse proxy, tunnels or port forwarding.
+shell after stopping to clear its environment. For optional home Wi-Fi access
+use the separate [secure mobile launcher](MOBILE.md). Keep the standard
+launchers on loopback. Never forward their ports or publish a tunnel.
 
 ## Controlled connection and lighting test
 
