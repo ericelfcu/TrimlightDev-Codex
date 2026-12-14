@@ -58,6 +58,120 @@ and photo paths. Only explicit live controls use /edge/api under the existing
 identity, session, revision, playback and automation locks. Native playback
 is external state. Never infer real playback from the preview.
 
+## Windows upgrade from the previous release candidate
+
+1. On the existing instance, record the local preset list, physical ranges,
+   approved device and layout, weekly rules and current native ownership.
+   Export the local library and map. Preserve your original photographs.
+   Pause dashboard automation and finish any playback recovery before
+   stopping with Ctrl+C. Leave the native timer untouched.
+2. Retain the complete old directory privately. In PowerShell, from the old
+   folder, choose a **new** archive name in an existing private directory.
+   Do not upload that archive to GitHub.
+
+   ```powershell
+   .\.venv\Scripts\python.exe center_backup.py backup ..\before-views.tlbackup
+   .\.venv\Scripts\python.exe center_backup.py verify ..\before-views.tlbackup
+   ```
+
+3. Install the updated branch in a **new sibling folder** under the same
+   Windows account. Follow Installation below for its venv. From that new
+   folder restore to an unused directory.
+
+   ```powershell
+   .\.venv\Scripts\python.exe center_backup.py restore ..\before-views.tlbackup --into ..\verified-views
+   ```
+
+   Using File Explorer copy the restored .simulator-data and, if present,
+   .companion-plans into the new folder only if neither is already there.
+   Never combine two installations. Keep the private preferences directory,
+   credential vault, Caddy installation and trust settings in place. Do not
+   re-enroll, repin or change the network address merely for this update.
+4. Launch Preview only first. Check every local original and variation,
+   all 18 zones, 387 bulbs and old paths against your inventory. Start
+   Desktop control separately after stopping Preview. Review read-only,
+   compare controller counts and confirm weekly rules, owner, approved
+   wiring and native timer before considering physical operations.
+5. To roll back stop the new version, keep its data and photos backed up,
+   and resume from the untouched older folder. Older clients cannot edit
+   the new Sections or originalMap fields. Do not point them at new data.
+   The same browser profile retains its separate photo store.
+
+## House photos and paths
+
+**Zone Manager → Map house photos** opens the manager. Save zone changes
+first. If you see Original paths, these were copied from the old map with
+their existing bulb numbers. No earlier version recorded the image itself.
+Select that paths-only view, check Replace selected photo, choose the exact
+original picture and inspect alignment. Never attach an unrelated image.
+A boundary change also preserves the original path-bearing map in the
+library. Detached paths remain available after a split or merge.
+
+Enter a unique view name and choose a photo to add another view. Tap in
+ascending bulb order, starting and ending at the outermost bulbs. Include
+every turn. At least two distinct points are required for a multi-bulb
+path. Bulbs follow distance along the displayed segments. The spacing
+assumes uniform distance in the image and does not correct perspective.
+Select another zone for another path. A physical bulb can appear once
+per view and in multiple views. Use numbers, zoom and scroll to check
+detail. Undo applies to path edits in the active view. Clear path explicitly
+removes whole intersecting paths. Reset draft reloads all saved views.
+
+**Save views** asks before keeping photos in IndexedDB on this device.
+Return in the same non-private browser profile at the exact same address
+and port. Browser profiles, mobile HTTPS, desktop and offline preview
+have separate storage. No photograph is uploaded to the host or controller.
+Use only a trusted, encrypted personal device. Browser data is accessible
+to the profile owner. Logout does not erase it. Removing a photo keeps
+its paths. The prior saved version can still contain the photo.
+
+Use **Private backup and photo removal → Export views** regularly and
+before clearing browser data, changing devices, changing address or
+upgrading. Protect this private JSON as a house photograph. Import only
+your own archive, inspect the draft, then save. A SHA-256 checksum detects
+accidental corruption, not a malicious replacement. Review previous views
+can recover the previous collection. If storage is damaged, export the
+recovered draft to a new private profile. A stale tab cannot replace a
+newer saved collection. Export that tab's work before reloading.
+
+Up to 32 views share a 32 MB serialized limit subject to browser quota.
+Input images are JPEG, PNG or WebP up to 12 MiB. The manager stores a JPEG
+render up to 2000 pixels on the long edge. Keep original photographs.
+Photos and their new paths require their own backup alongside the host
+archive. The application does not automatically synchronize devices.
+
+Use Preview on a library card, then House view. Switching views preserves
+the animation. Photo and LED strip use the same simulated frame, speed,
+play state and preview brightness. These controls never activate lights.
+
+## Collection and schedule review
+
+The old and new controller selectors require integer IDs 0–255 for native
+activation. Previously records failing that check were omitted. Review
+controller now shows the returned row count, valid IDs and reference-only
+entries. Clear search, choose All sources, All categories and All effects
+(the All option) to compare counts. Unrecognized IDs remain visible and
+cannot trigger writes. Duplicate numeric IDs still block ambiguous review.
+If the reported count itself is 23, no missing 24th item can be inferred.
+Controller definitions missing required parameters cannot be reconstructed.
+
+In Studio choose **Zone colors and independent effects** and add one
+logical effect per roofline. For example use red and green Chase above and
+white Breath below. Each range restarts the sequence. These assignments
+are stored by fixed bulb ranges and take priority over physical overrides.
+Overlapping logical effects are rejected. Mixed motion is preview-only.
+Save variation leaves the original intact.
+
+**Schedules → Simulate eight days** accepts multiple disposable weekly test
+windows. Select start weekdays, an IANA time zone and a date. The agenda
+shows initial state and transitions with UTC offsets. Use Preview to see
+a preset. The connected weekly editor has a separate Simulate weekly draft
+button that tests unsaved rules using the same date and their configured
+zone. The calculation uses the same weekly clock rules as automation.
+No simulation saves a plan, changes ownership or arms the worker. Save and
+arm are separate authorized operations. Local test windows are temporary.
+The native schedule is never copied into the test timeline.
+
 ## Installation
 
 Use a local, private, trusted checkout. Stop earlier versions after pausing
@@ -143,9 +257,8 @@ Unattended boot, Raspberry Pi hardware and ARM Caddy are pending validation.
   A wiring boundary edit can move legacy per-run overrides. Review affected
   designs and schedules and reapprove the layout before live operation.
 * To map a house, pick a local PNG, WebP or JPEG. Select each zone, tap
-  points in ascending bulb order and save the map. Paths are proportional
-  coordinates. Reselect the same image each session and redraw after geometry
-  changes. Only one photo is displayed at a time.
+  points in ascending bulb order, then Save views and export a private backup.
+  Review placement after geometry changes.
 * **Preset Library** searches name, description, category and tags. Star a
   preset in Studio to pin it. Connect and review to include Controller cards alongside Local cards.
   Search by name or #ID. Controller names may repeat. Use the ID and

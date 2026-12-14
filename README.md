@@ -4,6 +4,7 @@ Design, preview and schedule lighting from a desktop, phone or tablet.
 Start with **Preview only**. Use one host and one running instance.
 Physical operation requires independent enrollment, approval and review.
 
+* [Windows upgrade and private photo backup](CONTROL_CENTER.md#windows-upgrade-from-the-previous-release-candidate)
 * [Install, migrate, operate, back up and roll back](CONTROL_CENTER.md#installation)
 * [Feature inventory and architecture](CONTROL_CENTER.md)
 * [Acceptance evidence, known issues and owner checklist](ACCEPTANCE.md)

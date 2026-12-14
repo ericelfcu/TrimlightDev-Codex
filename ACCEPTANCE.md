@@ -31,10 +31,10 @@ required real-world or remaining manual checks. Test names omit test_.
 | Zone sessions → Zone Manager | Static, animated, preserve, darken, restore | animated_masks, zone_ranges_color_and_restore | Pass | Physical static controls only |
 | Wiring → Zone Manager | Validate variable geometry, preserve absolute bulb masks | variable_wiring_noncontiguous_targets, nonuniform_layout_and_all_bulbs | Pass | Installation boundaries |
 | Logical map → Zone Manager | Add, merge, undo, split, rename, validate and assess impact | center_browser, map_validation_and_migration | Partial | Reorder, delete and portable map exchange by hand |
-| Photo → Zone Manager and Preview | Decode locally and persist normalized path | center_browser | Partial | Actual alignment and touch precision |
+| Photo → Zone Manager and Preview | Verify distance, numbering, multi-view persistence, undo, checksum, reload, stale writes and detached paths | photo_manager, legacy_detached_paths | Partial | Actual alignment and touch precision |
 | LED simulator → Preview | 387 individual bulbs, selection, masks, animation and brightness | simulator_dashboard, speed_and_brightness_extremes, center_browser | Partial | Visual rate and restart |
 | Daily timers → Schedules | Overnight windows, paused shared clock and correct restore | clock_bounds_and_overnight, shared_monotonic_clock, timer_restore_reused_slot_and_unchanged_occurrence | Pass | None |
-| Weekly automation → Schedules | Reject overlap, preserve owner, next event across DST, pause on drift and restart | weekly_reference_and_next_event, conflicts_native_ownership_and_end, schedule_restart_reconnect_and_app_override | Pass | Clock and optional supervised window |
+| Weekly automation → Schedules | Reject overlap, preserve owner, next event across DST, pause on drift and restart | weekly_projection_and_overlaps, offline_forecast_browser, weekly_reference_and_next_event, conflicts_native_ownership_and_end, schedule_restart_reconnect_and_app_override | Pass | Clock and optional supervised window |
 | Live operations → Dashboard and Zones | Confirm modes, presets, brightness, native selection and static zones | browser_live_session_with_fake_controller, mobile_chromium, all_presets_crud_readback_manual_restore | Pass | Edge |
 | Playback snapshot → Dashboard | Continue after review, restore Native Timer, stop after conflicting changes | delayed_timer_to_manual_consecutive_presets_and_restore, recovery_checks_reviewed_state_and_native_settings | Pass | Edge |
 | Error and retry boundary → Dashboard | ACT stage, no automatic resend, stop on changed native state | activation_diagnostics_and_native_timer_preservation, ambiguous_preview_recovery_does_not_resend, scheduler_never_retries_interrupted_transition | Pass | Incomplete firmware responses |
@@ -76,7 +76,7 @@ required real-world or remaining manual checks. Test names omit test_.
 | Medium operational | Power failure, host sleep or exit can leave lights active and lose RAM playback snapshots | Review after restart, retain native ownership when unattended |
 | Medium operational | Trusted host compromise or leaked home CA could expose local control | Dedicated login, disk encryption, private ACLs and CA removal |
 | Medium compatibility | Preview cannot guarantee built-in appearance or precise timing. Masked motion and complex frames cannot be transmitted safely | Preview only where refused, confirm supported designs visually |
-| Low | Activity is bounded and volatile. Photo must be reselected. Native times may be unavailable | Keep originals, review enabled count and do not infer native timing |
+| Low | Activity is bounded and volatile. Photos are per browser profile and need a separate backup. Native times may be unavailable | Keep originals, review enabled count and do not infer native timing |
 | Low | Raspberry Pi OS, WebKit and actual touch devices are outside desktop Chromium CI | Validate before adopting those platforms |
 
 ## Consolidated owner checklist
