@@ -42,7 +42,7 @@ class MobileTests(unittest.TestCase):
         self.access = MobileAccess(HOST, [PHONE], PASSWORD)
         self.origin = self.access.origin
         self.base = self.origin.replace("https:", "http:")
-        self.app = create_companion(api=self.api, mobile=self.access, store=self.store,
+        self.app = create_companion(api=self.api, mobile=self.access, store=self.store, center=True,
                                     plans=Plans(root / "plans"), pause=lambda _: None)
         self.app.testing = True
         self.pc = self.app.test_client()
@@ -261,7 +261,8 @@ class MobileTests(unittest.TestCase):
                 page.click("#edge-discover")
                 page.click("#edge-connect")
                 expect(page.locator("#edge-actual")).to_contain_text("Native timer")
-                page.locator("#edge summary").nth(1).click()
+                page.click('nav a[href="#zones"]')
+                expect(page.locator('#cc-groups > div')).to_have_count(18)
                 expect(page.locator("#edge-zones input[type=checkbox]")).to_have_count(18)
                 for width in (320, 390, 768, 1024):
                     page.set_viewport_size({"width":width, "height":812})
@@ -269,6 +270,7 @@ class MobileTests(unittest.TestCase):
                     self.assertTrue(page.locator("#edge").evaluate(
                         "e=>e.scrollWidth<=e.clientWidth+1 && e.getBoundingClientRect().right<=innerWidth+1"))
                 page.set_viewport_size({"width":375, "height":812})
+                page.click('nav a[href="#home"]')
                 page.select_option("#edge-preset", label="CandyCane")
                 page.once("dialog", lambda d: d.dismiss())
                 page.click("#edge-send")
@@ -280,10 +282,12 @@ class MobileTests(unittest.TestCase):
                 expect(page.locator("#edge-actual")).to_contain_text("Manual")
                 page.click("#edge-off")
                 expect(page.locator("#edge-actual")).to_contain_text("Off")
+                page.click('nav a[href="#zones"]')
                 page.locator("#edge-zones input[type=checkbox]").last.check()
                 page.click("#edge-apply")
                 expect(page.locator("#edge-actual")).to_contain_text("Manual")
                 self.assertEqual(fixtures.static_frame(self.api.data["currentEffect"])[-10:], [0x007aff]*10)
+                page.click('nav a[href="#home"]')
                 page.click("#edge-restore")
                 expect(page.locator("#edge-actual")).to_contain_text("Native timer")
                 self.assertEqual(self.api.data["daily"], [dict(enable=True)])

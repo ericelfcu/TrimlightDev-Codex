@@ -17,7 +17,7 @@ def launch(access, executable):
     binary = Path(executable)
     if not binary.is_absolute() or not binary.is_file():
         raise ValueError("Supply the absolute path to the trusted Caddy executable.")
-    app = create_companion(mobile=access)
+    app = create_companion(mobile=access, center=True)
     # Reserve the loopback backend before starting the only LAN listener.
     server = create_server(app, host="127.0.0.1", port=5003, threads=6,
                            clear_untrusted_proxy_headers=True, expose_tracebacks=False,

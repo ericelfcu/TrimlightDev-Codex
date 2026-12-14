@@ -36,14 +36,17 @@
     controls(false);
     if (!live) {
       state = null;
+      document.dispatchEvent(new CustomEvent('cc-state',{detail:null}));
       el('status').textContent = 'No controller selected. Discovery reads your account without changing lights.';
     }
   }
   function fail(error) {
+    document.dispatchEvent(new CustomEvent('cc-state',{detail:null}));
     state = null; // Pause polling until review so the diagnostic stays visible.
     controls(false);
     el('status').textContent = 'Controls locked. Review current state before sending.';
     show(error.message, true);
+    document.dispatchEvent(new CustomEvent('cc-error',{detail:error.message}));
     el('result').scrollIntoView({block:'nearest'});
   }
   async function run(fn) {
@@ -67,7 +70,9 @@
     el('forget').disabled = !state.backup;
     el('resume').disabled = !state.canResume;
     el('view').disabled = !state.native.length;
-    el('send').disabled = !el('preset').value;
+    const name = el('preset').selectedOptions[0]?.text;
+    el('send').disabled = !el('preset').value || !!library.limits?.[name];
+    el('send').textContent = library.limits?.[name] ? 'Preview only' : 'Activate on lights';
     el('arm').disabled = dirty || state.plan.owner !== 'dashboard' || state.backup;
     el('pause').disabled = !state.armed;
   }
@@ -125,6 +130,7 @@
     });
   }
   function render(actual) {
+    document.dispatchEvent(new CustomEvent('cc-state',{detail:actual}));
     state=actual;
     const effect = state.effect;
     el('status').textContent = state.name+' · '+state.firmware+' · '+(state.matched?'Identity and layout approved':'Layout mismatch — writes blocked');
@@ -214,6 +220,23 @@
   on('resume',()=>send('resume',{},'Take control from the reviewed '+modes[state.mode]+
     ' state? Confirm the lights are stable and no other app is making changes. This keeps original playback, sends no lighting command and requires other tabs to reload.'));
   on('forget',()=>send('forget',{},'Discard the original playback snapshot without changing lights?'));
+  el('preset').onchange=updateButtons;
+  if (document.getElementById('cc')) {
+    window.ccPhysical = (identity, revision, schedule=false) => run(async()=>{
+      if (!state || !state.matched || state.armed || state.revision!==revision ||
+          library.revision!==revision || !Object.values(library.identities).includes(identity))
+        throw Error('Review current state again before using this preset.');
+      if (schedule) {
+        addRule({days:[0,1,2,3,4,5,6],enabled:false,start:'18:00',end:'22:00',identity});
+        edited();
+        return;
+      }
+      const name = Object.keys(library.identities).find(key=>library.identities[key]===identity);
+      if (library.limits?.[name] || state.backup && !state.canRestore)
+        throw Error('Review playback or choose a supported design.');
+      await send('preset',{identity},'Activate '+name+' on the physical lights?');
+    });
+  }
   on('send',()=>send('preset',{identity:el('preset').value},'Send '+el('preset').selectedOptions[0].text+' to physical lights?'));
   on('view',()=>send('native',{id:Number(el('native').value)},'Activate native effect '+el('native').selectedOptions[0].text+'?'));
   on('dim',()=>send('brightness',{brightness:el('brightness').valueAsNumber},'Change physical brightness?'));

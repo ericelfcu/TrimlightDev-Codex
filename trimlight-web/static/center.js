@@ -1,0 +1,442 @@
+(() => {
+  'use strict';
+  const $ = id=>document.getElementById(id);
+  const cc = id=>$('cc-'+id);
+  const lib = window.ccLibrary;
+  const node = (type, text='')=>{const e=document.createElement(type);e.textContent=text;return e;};
+  const notice = text=>{cc('notice').textContent=text;if(text) cc('notice').scrollIntoView({block:'nearest'});};
+  const run = fn=>async(...args)=>{try {await fn(...args);} catch(e){notice(e.message);}};
+  function button(label, handler, cls='') {
+    const b=node('button',label);b.className=cls;b.onclick=run(handler);return b;
+  }
+  const row=()=>{const d=node('div');d.className='cc-row';return d;};
+  const clone = value=>JSON.parse(JSON.stringify(value));
+  const edge=$('edge'), studio=$('library'), photo=cc('photo');
+  let model, doc, groups=[], motions={}, actual, page, dirty=false, editing=false;
+  let previewTimer, lastFrame=[], image, undo=[], selected=new Set();
+  document.title='Trimlight Control Center';
+  const cards=[...document.querySelectorAll('body > .card')].filter(e=>e!==studio);
+  const [controller,shortcuts,catalog,zoneTools,timers,summary]=cards;
+  cc('sim-status').append(controller,summary);
+  cc('shortcuts').append(shortcuts);
+  cc('catalog').append(catalog);
+  cc('zone-tools').append(zoneTools);
+  cc('timers').append(timers);
+  document.querySelectorAll('body > h1, body > .subtitle').forEach(e=>e.hidden=true);
+  $('toggle-zones').textContent='Show all zones';
+  zoneTools.querySelector('.subtitle').textContent='Preview controls only. Use the live panel for physical changes.';
+  const [effects,wiring,files]=studio.querySelectorAll('details');
+  const controls=$('lib-controls');
+  const weekly=$('edge-schedule')?.closest('details'), liveZones=$('edge-zones')?.closest('details');
+  if(edge) {
+    edge.querySelector('small').textContent='PHYSICAL LIGHTS';
+    edge.querySelector('a').href='#studio';
+  }
+  const nav=[...document.querySelectorAll('#cc nav a')];
+  function route() {
+    clearTimeout(previewTimer);
+    const alias={'#library':'designs','#sim-map':'preview'};
+    const key=alias[location.hash] || location.hash.slice(1);
+    const link=nav.find(a=>a.hash==='#'+key)||nav[0];
+    page=link.hash.slice(1);
+    nav.forEach(a=>{
+      $(a.hash.slice(1)).hidden=a!==link;
+      if(a===link) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current');
+    });
+    cc('title').textContent=link.textContent;
+    $('cc').dataset.view=page;
+    notice('');
+    const place=(e,parent,visible)=>{if(!e)return; parent.append(e);e.hidden=!visible;};
+    const sim=page==='studio' ? $('studio') : cc('simulator');
+    place($('sim-tag'),sim,true);place($('sim'),sim,true);
+    const libraryPage=page==='settings'||page==='zones';
+    place(studio,libraryPage?(page==='settings'?cc('files'):$('zones')):cc('studio'),true);
+    for(const child of controls.children) child.hidden=libraryPage;
+    wiring.hidden=page!=='zones';files.hidden=page!=='settings';
+    files.open=page==='settings';
+    $('lib-title').textContent=page==='settings'?'Backups and imports':page==='zones'?'Physical wiring':'Preset & animation studio';
+    if(edge) {
+      place(edge,page==='plans'?cc('weekly'):page==='zones'?cc('physical'):cc('live'),true);
+      weekly.hidden=page!=='plans';weekly.open=!weekly.hidden;
+      liveZones.hidden=page!=='zones';liveZones.open=!liveZones.hidden;
+      $('edge-controls').hidden=page==='plans';
+      for(const child of $('edge-controls').children) {
+        if(child!==liveZones)child.hidden=page==='zones';
+      }
+    }
+    place(photo,page==='zones'?cc('mapping'):sim,['preview','studio','zones'].includes(page));
+    cc('path').hidden=cc('clear-path').hidden=page!=='zones';
+    window.scrollTo(0,0);
+    link.scrollIntoView({inline:'nearest',block:'nearest'});
+  }
+  function go(key){location.hash=key;route();}
+  window.addEventListener('hashchange',route);
+  const tools=$('sim-play').parentElement;
+  const rate=node('select');rate.setAttribute('aria-label','Preview speed');
+  for(const n of [0.25,0.5,1,2,4])rate.add(new Option(n+'×',n));
+  rate.value='1';
+  rate.onchange=()=>document.dispatchEvent(new CustomEvent('cc-speed',{detail:Number(rate.value)}));
+  tools.append(button('Restart',()=>document.dispatchEvent(new Event('cc-restart'))),rate);
+  const extra=node('div');extra.className='cc-extra';
+  extra.innerHTML=`<div class="lib-grid"><label>Category<input id="cc-category" maxlength="64"></label>
+    <label>Tags (comma separated)<input id="cc-tags"></label><label>Favorite<input id="cc-star" type="checkbox"></label></div>
+    <div class="cc-row"><select id="cc-motion" aria-label="Reusable animation"></select>
+    <button id="cc-apply-motion">Use animation</button><button id="cc-save-motion">Save animation</button></div>
+    <details><summary>Target logical zones</summary><p>Unselected bulbs turn off. Partial animated designs are preview only.</p>
+    <div id="lib-targets"></div><output id="cc-fixed"></output><button id="cc-whole">Whole house</button></details>`;
+  $('lib-base').after(extra);
+  const variation=button('Save variation',async()=>{
+    const name=prompt('New preset name');
+    if(name)await lib.save('create',{name:name.trim(),preset:lib.draft()});
+  });
+  $('lib-save').after(variation);
+  let pinned;
+  const rangesText = ranges=>ranges.map(([a,b])=>a+'-'+b).join(', ');
+  function targets(ranges) {
+    pinned=ranges;
+    cc('fixed').textContent=ranges?'Fixed bulbs: '+rangesText(ranges):'Whole house';
+    const inputs=$('lib-targets').querySelectorAll('input');
+    inputs.forEach((input,i)=>input.checked=!!ranges && savedGroups()[i].ranges.every(([a,b])=>
+      ranges.some(([l,r])=>l<=a&&b<=r)));
+  }
+  function savedGroups(){
+    return doc.groups || doc.zones.map(z=>({name:z.Name,description:'',ranges:[[+z.Start,+z.End]],points:[]}));
+  }
+  function changed(){
+    if(page!=='studio') return;
+    editing=true;
+    clearTimeout(previewTimer);
+    previewTimer=setTimeout(run(async()=>{
+      if(page!=='studio'||!editing||controls.disabled)return;
+      await lib.write('preview',{preset:lib.draft()});
+      lib.msg('Draft preview · unsaved');
+    }),350);
+  }
+  window.centerEditor={
+    open(raw){
+      clearTimeout(previewTimer);editing=false;
+      cc('category').value=raw.Category||'';
+      cc('tags').value=(raw.Tags||[]).join(', ');
+      cc('star').checked=!!raw.Favorite;
+      $('lib-targets').replaceChildren();
+      savedGroups().forEach(group=>{
+        const label=node('label',group.name), input=node('input');input.type='checkbox';
+        input.onchange=()=>{
+          const rows=savedGroups().filter((_,i)=>$('lib-targets').querySelectorAll('input')[i].checked);
+          targets(rows.length?rows.flatMap(g=>g.ranges):undefined);
+          changed();
+        };
+        label.prepend(input);$('lib-targets').append(label);
+      });
+      targets(raw.Targets);
+    },
+    apply(raw){
+      for(const k of ['Category','Tags','Favorite','Targets'])delete raw[k];
+      if(cc('category').value.trim()) raw.Category=cc('category').value.trim();
+      if(cc('tags').value.trim()) raw.Tags=cc('tags').value.split(',').map(v=>v.trim());
+      if(cc('star').checked)raw.Favorite=true;
+      if(pinned)raw.Targets=pinned;
+    }
+  };
+  cc('whole').onclick=()=>{targets();changed();};
+  controls.addEventListener('input',e=>{
+    if(e.target!==$('lib-list') && !files.contains(e.target) && !wiring.contains(e.target) && e.target!==cc('motion')) changed();
+  });
+  const baseFields=()=>$('lib-base').querySelectorAll('select,input');
+  cc('apply-motion').onclick=()=>{
+    const m=motions[cc('motion').value]; if(!m)return;
+    const [mode,speed]=baseFields(); mode.value=m.Mode;speed.value=m.Speed;changed();
+  };
+  cc('save-motion').onclick=run(async()=>{
+    const name=prompt('Name for this reusable mode and speed');
+    if(!name||Object.hasOwn(motions,name))return;
+    const [mode,speed]=baseFields();
+    const next={...motions,[name]:{Mode:+mode.value,Speed:+speed.value}};
+    // Keep the unsaved draft open. Advance only to the revision just written.
+    await lib.syncProject(savedGroups(),next);
+    notice('Animation saved. Save the draft separately.');
+  });
+  function openEditor(name) {
+    if(editing&&!confirm('Leave the unsaved draft?'))return false;
+    go('studio');lib.edit(name);return true;
+  }
+  cc('new').onclick=()=>openEditor('');
+  function card(name){
+    const p=doc.presets[name], art=node('article'), bar=node('div'), buttons=row();
+    const colors=p.Zones?Object.values(p.Zones):p.Colors;
+    bar.className='strand';
+    for(let i=0;i<24;i++){
+      const color=colors[Math.floor(i/(p.Zones?1:Number(p.BulbsPerColor||1)))%colors.length];
+      const bulb=node('i');
+      bulb.style.color=color.startsWith('#')?color:'#'+model.colors[color].toString(16).padStart(6,'0');
+      bar.append(bulb);
+    }
+    const id=model.identities[name], rev=model.revision;
+    art.append(bar,node('strong',(p.Favorite?'★ ':'')+name),
+      node('small',[p.Category,...(p.Tags||[]),animated(p)?'Animated':'Static'].filter(Boolean).join(' · ')));
+    if(model.limits?.[name]) art.append(node('p',model.limits[name]));
+    buttons.append(button('Edit',()=>openEditor(name)),button('Preview',()=>{
+      if(openEditor(name)){$('lib-play').click();go('preview');}
+    },'go'));
+    if(edge&&!model.limits?.[name]){
+      for(const schedule of [false,true]) buttons.append(button(schedule?'Schedule':'Activate',()=>{
+        go(schedule?'plans':'home');
+        if(!actual||actual.revision!==rev)return notice('Connect and review the latest library first.');
+        window.ccPhysical(id,rev,schedule);
+      },schedule?'':'physical'));
+    }
+    art.append(buttons);return art;
+  }
+  const animated=p=>Number(p.Mode||0)>0||Object.values(p.ZoneEffects||{}).some(e=>Number(e.Mode||0)>0);
+  function listing(){
+    if(!doc)return;
+    const term=cc('search').value.trim().toLowerCase(), filter=cc('filter').value;
+    const names=Object.keys(doc.presets);
+    const matches=names.filter(name=>{
+      const p=doc.presets[name];
+      return [name,p.Category,p.Description,...(p.Tags||[])].join(' ').toLowerCase().includes(term) &&
+        (filter==='All'||(filter==='Favorites'?p.Favorite:animated(p)===(filter==='Animated')));
+    });
+    cc('cards').replaceChildren(...matches.map(card));
+    if(!matches.length)cc('cards').append(node('p','No presets match this filter.'));
+    const favorites=names.filter(n=>doc.presets[n].Favorite);
+    cc('favorites').replaceChildren(...favorites.map(card));
+    if(!favorites.length)cc('favorites').append(node('p','Mark a favorite in the Studio for quick access here.'));
+  }
+  cc('filter').onchange=cc('search').oninput=listing;
+  // Logical coverage is a partition. Presets store the intervals, never indices.
+  const total=()=>Number(doc.zones.at(-1).End);
+  const flatten=g=>g.ranges.flatMap(([a,b])=>Array.from({length:b-a+1},(_,j)=>a+j)).sort((a,b)=>a-b);
+  function parseRanges(text){
+    return text.split(',').map(part=>{
+      const m=/^(\d{1,4})(?:\s*-\s*(\d{1,4}))?$/.exec(part.trim());
+      if(!m||+m[1]<1||+(m[2]||m[1])>total()||+m[1]>+(m[2]||m[1]))throw Error('Use inclusive ranges from 1 to '+total()+'.');
+      return [+m[1],+(m[2]||m[1])];
+    });
+  }
+  function coverage(){
+    const used=new Set();
+    const names=new Set();
+    for(const g of groups){
+      if(!g.name.trim()||names.has(g.name.trim().toLowerCase()))throw Error('Use distinct names.');
+      names.add(g.name.trim().toLowerCase());
+      for(const n of flatten(g)){
+        if(used.has(n))throw Error('Bulb '+n+' is assigned twice.');
+        used.add(n);
+      }
+    }
+    if(used.size!==total())throw Error((total()-used.size)+' bulbs uncovered.');
+    const previous=savedGroups();
+    const changed=new Set();
+    groups.forEach((g,i)=>{
+      if(JSON.stringify(g.ranges)!==JSON.stringify(previous[i]?.ranges)){
+        for(const n of flatten(g))changed.add(n);
+      }
+    });
+    const affected=Object.keys(doc.presets).filter(n=>{
+      const p=doc.presets[n];
+      return changed.size&&(!p.Targets||flatten({ranges:p.Targets}).some(b=>changed.has(b)));
+    });
+    return used.size+' bulbs covered. '+(affected.length?'Review '+affected.join(', ')+
+      '. Their scenes, animations and scheduled playback keep the original bulb numbers. Reopen a preset to retarget it.':'No design needs remapping.');
+  }
+  function checkMap(){
+    try{
+      if(cc('groups').querySelector('[aria-invalid=true]'))throw Error('Correct the highlighted ranges.');
+      cc('impact').textContent=coverage();cc('save-map').disabled=false;
+    }catch(e){cc('impact').textContent=e.message;cc('save-map').disabled=true;}
+  }
+  function remember(){
+    undo.push(clone(groups));if(undo.length>40)undo.shift();dirty=true;
+  }
+  function mutate(fn){
+    if(cc('groups').querySelector('[aria-invalid=true]'))throw Error('Correct the range before continuing.');
+    remember();fn();selected.clear();renderMap();
+  }
+  function renderMap(){
+    cc('groups').replaceChildren();cc('bands').replaceChildren();
+    const current=cc('path').selectedIndex;
+    cc('path').replaceChildren(...groups.map((g,i)=>new Option(g.name,i)));
+    cc('path').selectedIndex=Math.max(0,Math.min(current,groups.length-1));
+    groups.forEach((g,i)=>{
+      const band=node('i');band.style.flex=String(flatten(g).length);
+      band.style.backgroundColor='hsl('+((i*47+168)%360)+' 70% 62%)';
+      band.title=g.name;cc('bands').append(band);
+      const r=node('div'), choose=node('input');choose.type='checkbox';
+      choose.setAttribute('aria-label','Select '+g.name);choose.checked=selected.has(i);
+      choose.onchange=()=>choose.checked?selected.add(i):selected.delete(i);r.append(choose);
+      for(const [name,key] of [['Zone','name'],['Description','description'],['Bulb ranges','ranges']]){
+        const label=node('label',name), input=node('input');
+        input.value=key==='ranges'?rangesText(g.ranges):g[key];
+        input.maxLength=key==='name'?64:key==='description'?512:12000;
+        let saved=false;
+        input.oninput=()=>{
+          if(!saved){remember();saved=true;}
+          try{
+            g[key]=key==='ranges'?parseRanges(input.value):input.value;
+            if(key==='name')cc('path').options[i].text=g.name;
+            if(key==='ranges'){
+              band.style.flex=String(flatten(g).length);count.textContent=flatten(g).length+' bulbs';
+            }
+            input.removeAttribute('aria-invalid');
+          }catch{input.setAttribute('aria-invalid','true');}
+          checkMap();
+        };
+        label.append(input);r.append(label);
+      }
+      const actions=row(),count=node('small',flatten(g).length+' bulbs');
+      actions.append(count,button('Split',()=>{
+        const bulbs=flatten(g);
+        const n=prompt('First bulb of the new zone',bulbs[Math.floor(bulbs.length/2)]);
+        if(n===null)return;
+        if(!bulbs.includes(+n)||+n===bulbs[0])throw Error('Choose a bulb after the first in this zone.');
+        mutate(()=>{
+          const left=[],right=[];
+          for(const [a,b] of g.ranges){
+            if(a<+n)left.push([a,Math.min(+n-1,b)]);
+            if(b>=+n)right.push([Math.max(a,+n),b]);
+          }
+          g.ranges=left;
+          groups.splice(i+1,0,{name:g.name+' B',description:g.description,ranges:right,points:[]});
+        });
+      }),button('↑',()=>i>0&&mutate(()=>groups.splice(i-1,0,...groups.splice(i,1)))),
+      button('↓',()=>i<groups.length-1&&mutate(()=>groups.splice(i+1,0,...groups.splice(i,1)))),
+      button('Delete',()=>confirm('Remove '+g.name+'? Reassign its bulbs before saving.')&&mutate(()=>groups.splice(i,1))));
+      r.append(actions);cc('groups').append(r);
+    });
+    checkMap();drawPhoto();
+  }
+  cc('add').onclick=run(()=>mutate(()=>groups.push({name:'Zone '+(groups.length+1),description:'',ranges:[],points:[]})));
+  cc('merge').onclick=run(()=>{
+    const picks=groups.filter((_,i)=>selected.has(i));
+    if(picks.length<2)throw Error('Choose at least two zones.');
+    if(confirm('Merge into '+picks[0].name+' and redraw its photo path?'))mutate(()=>{
+      picks[0].ranges=picks.flatMap(g=>g.ranges).sort((a,b)=>a[0]-b[0]);
+      picks[0].points=[];
+      groups=groups.filter(g=>!picks.slice(1).includes(g));
+    });
+  });
+  cc('undo').onclick=()=>{if(undo.length){groups=undo.pop();selected.clear();renderMap();}};
+  cc('revert').onclick=()=>{if(confirm('Reset map to saved version?')){dirty=false;undo=[];selected.clear();groups=clone(savedGroups());renderMap();}};
+  cc('use').onclick=run(()=>{
+    coverage();
+    if(!selected.size||dirty)throw Error('Save the map and select zones first.');
+    const ranges=groups.filter((_,i)=>selected.has(i)).flatMap(g=>g.ranges);
+    if(openEditor('')){targets(ranges);extra.querySelector('details').open=true;changed();}
+  });
+  cc('save-map').onclick=run(async()=>{
+    if(editing)throw Error('Save the Studio draft first.');
+    if(confirm(coverage()+' Save this logical map without changing any design?')){
+      await lib.write('project',{groups,motions});dirty=false;undo=[];selected.clear();
+      await lib.load(lib.name);notice('Zone map saved. Playback and wiring unchanged.');
+    }
+  });
+  cc('map-export').onclick=run(()=>{
+    coverage();
+    const link=node('a');link.download='trimlight-zones.json';
+    link.href=URL.createObjectURL(new Blob([JSON.stringify({version:1,bulbs:total(),groups})],{type:'application/json'}));
+    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000);
+  });
+  cc('map-import').onchange=run(async()=>{
+    const file=cc('map-import').files[0];
+    if(!file||file.size>48000)throw Error('Select a zone map under 48 KB.');
+    const result=await dashboardRequest('map/validate',{method:'POST',body:await file.text()});
+    const data=await result.json();mutate(()=>groups=data.groups);
+  });
+  cc('image').onchange=run(async()=>{
+    const f=cc('image').files[0];
+    if(!f||f.size>12582912||!['image/png','image/jpeg','image/webp'].includes(f.type))throw Error('Use a JPEG, WebP or PNG under 12 MB.');
+    const next=await createImageBitmap(f);
+    image?.close();image=next;
+    const canvas=cc('canvas'), scale=Math.min(1,1800/Math.max(image.width,image.height));
+    canvas.width=Math.round(image.width*scale);canvas.height=Math.round(image.height*scale);
+    canvas.hidden=false;drawPhoto();
+  });
+  cc('canvas').onclick=run(e=>{
+    if(page!=='zones')return;
+    const rect=e.target.getBoundingClientRect(), group=groups[cc('path').selectedIndex];
+    if(!group||group.points.length>=128)throw Error('Select a zone with fewer than 128 path points.');
+    remember();group.points.push([Math.round((e.clientX-rect.left)*10000/rect.width),Math.round((e.clientY-rect.top)*10000/rect.height)]);
+    drawPhoto();
+  });
+  cc('clear-path').onclick=run(()=>mutate(()=>groups[cc('path').selectedIndex].points=[]));
+  function drawPhoto(){
+    if(!image||photo.hidden)return;
+    const c=cc('canvas'),ctx=c.getContext('2d');
+    ctx.drawImage(image,0,0,c.width,c.height);
+    ctx.fillStyle='#02081580';ctx.fillRect(0,0,c.width,c.height);
+    for(const g of groups){
+      if(!g.points.length)continue;
+      const ns=flatten(g),pts=g.points;
+      ns.forEach((n,i)=>{
+        const p=i*(pts.length-1)/Math.max(ns.length-1,1),a=pts[Math.floor(p)],b=pts[Math.ceil(p)],f=p%1;
+        const rgb=lastFrame[n-1]||0;
+        ctx.fillStyle=rgb?'#'+rgb.toString(16).padStart(6,'0'):'#526882';
+        ctx.beginPath();ctx.arc((a[0]*(1-f)+b[0]*f)*c.width/10000,(a[1]*(1-f)+b[1]*f)*c.height/10000,
+          Math.max(2,c.width/420),0,Math.PI*2);ctx.fill();
+      });
+    }
+  }
+  document.addEventListener('cc-frame',e=>{lastFrame=e.detail;drawPhoto();});
+  function refresh(){
+    model=lib.result;doc=model.document;
+    if(!dirty){groups=clone(savedGroups());selected.clear();renderMap();}
+    motions=clone(doc.motions||{});
+    cc('motion').replaceChildren(...Object.keys(motions).map(n=>new Option(n,n)));
+    cc('total').textContent=groups.length+' zones · '+total()+' bulbs';
+    $('sim').querySelector('h2').textContent=doc.zones.length+' wiring runs · '+total()+' bulbs';
+    summary.querySelector('p').textContent=doc.zones.length+' physical runs in wiring order.';
+    wiring.querySelector('summary').textContent='Wiring names and boundaries';
+    wiring.querySelector('p').textContent='Review changes carefully. Physical order and total count must match the approved installation.';
+    listing();
+  }
+  document.addEventListener('cc-library',refresh);
+  if(lib.result){refresh();lib.edit(lib.name);}
+  function activity(items){
+    cc('events').replaceChildren(...items.map(e=>node('li',new Date(e.time).toLocaleTimeString()+' · '+e.message)));
+  }
+  document.addEventListener('cc-error',e=>{
+    cc('diagnostic').textContent=e.detail;
+    cc('events').prepend(node('li',e.detail));
+  });
+  document.addEventListener('cc-state',e=>{
+    actual=e.detail;
+    cc('connection').classList.toggle('live',!!actual);
+    cc('connection').textContent=actual?'Physical lights connected':'Review required';
+    cc('current').textContent=actual?$('edge-actual').textContent:'Not verified';
+    cc('match').textContent='';cc('next').textContent='No verified local plan';
+    cc('native').replaceChildren(node('h2','Controller references'));
+    if(!actual)return;
+    const effect=actual.effect;
+    cc('current').textContent=['Off','Manual','Native Timer'][actual.mode]+(effect?' · '+effect.brightness+'/255':'');
+    cc('match').textContent=actual.matches.length===1?'Matches '+actual.matches[0]:effect?'Effect mode '+effect.mode+' · no unique match':'';
+    cc('diagnostic').textContent=actual.name+' · '+actual.firmware+' · '+(actual.matched?'Wiring approved':'Approval required');
+    const upcoming=actual.upcoming;
+    const nextName=upcoming&&Object.keys(model?.identities||{}).find(k=>model.identities[k]===upcoming.identity);
+    cc('next').textContent=upcoming?(actual.armed?'':'Paused · ')+(upcoming.identity?nextName||'Missing preset':'Off')+' · '+upcoming.time.replace('T',' '):'No local windows';
+    cc('owner').textContent=actual.note+' · Native rules enabled: '+(actual.daily??'unknown')+'. Native times are managed on the controller.';
+    activity(actual.history);
+    for(const item of actual.native){
+      cc('native').append(button(item.name+' · Review',()=>{
+        go('home');$('edge-native').value=item.id;
+        const box=$('edge-native').closest('details');box.open=true;box.scrollIntoView();
+      }));
+    }
+  });
+  cc('access').textContent=edge?(location.protocol==='https:'?'Private mobile session · 30 minute expiry':'Local desktop session'):'Offline preview · no controller access';
+  files.querySelector('p').textContent='Merge adds missing designs and refuses name conflicts. Full replacement creates new identities. Export first. Never select a credentials file.';
+  files.append(button('Merge library file',async()=>{
+    const raw=await lib.file('file');
+    if(confirm('Add missing presets from the selected library?')){await lib.write('merge',{document:raw});location.reload();}
+  }));
+  cc('rollback').onclick=run(async()=>{
+    const res=await dashboardRequest('library/backup');
+    if(!res.ok)throw Error('Previous version unavailable.');
+    const {changes}=await res.json();
+    if(confirm('Restore the previous library? Added since: '+changes.added.join(', ')+'. Removed: '+changes.removed.join(', ')+'. Updated: '+changes.updated.join(', ')+'. Current version becomes the backup.')){
+      await lib.write('rollback',{});location.reload();
+    }
+  });
+  window.addEventListener('beforeunload',e=>{if(dirty||editing){e.preventDefault();e.returnValue=true;}});
+  route();
+})();

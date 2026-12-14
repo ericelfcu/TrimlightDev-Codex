@@ -1,4 +1,5 @@
 """Opt-in dashboard integration. No credential reads, network or timers on import."""
+from collections import deque
 from datetime import datetime, timezone
 import os
 import re
@@ -60,6 +61,7 @@ class Companion:
         self.note = "Automation paused."
         self.disabled = False
         self.generation = 0
+        self.history = deque(maxlen=32)
 
     def available(self):
         if offline() or os.environ.get("TRIMLIGHT_LIVE") != "1":
@@ -87,7 +89,7 @@ class Companion:
             if "confirm" in fields:
                 check(data["confirm"] is True, "Review and confirm the operation.")
             with lock:
-                if self.shared:
+                if self.mobile:
                     self.mobile.recheck()
                 check(self.available(), "Live access disabled.")
                 if operation != "info":
@@ -125,7 +127,26 @@ class Companion:
                     return jsonify(**self.status(sim))
                 with storage.exclusive(store.directory):
                     store.verify(sim.record)
-                    return jsonify(**self.execute(sim, operation, data))
+                    try:
+                        result = self.execute(sim, operation, data)
+                    except ActivationError as error:
+                        self.record(str(error))
+                        raise
+                    self.record(operation + " · " + result["message"])
+                    return jsonify(**result)
+
+    def record(self, message):
+        self.history.appendleft(dict(time=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                     message=message))
+
+    def limits(self, sim):
+        blocked = {}
+        for name, raw in sim.document["presets"].items():
+            try:
+                compile_live(raw, sim.zones)
+            except (EdgeError, ValueError):
+                blocked[name] = "Preview only · motion with partial coverage or more than 30 segments"
+        return blocked
 
     def remember(self, actual, data):
         if self.backup is None:
@@ -146,7 +167,17 @@ class Companion:
         plan = self.plans.read(self.edge.selected)
         actual = playback(data)
         native = native_effects(data)
-        return dict(session=self.session, key=self.edge.selected, name=row["name"], firmware=row["firmware"],
+        matches = []
+        if actual["mode"] == 1:
+            for name, raw in sim.document["presets"].items():
+                try:
+                    if compile_live(raw, sim.zones) == actual["effect"]:
+                        matches.append(name)
+                except (EdgeError, ValueError):
+                    pass
+        upcoming = automation.next_change(plan, datetime.now(timezone.utc))
+        return dict(matches=matches, upcoming=upcoming, history=list(self.history),
+                    session=self.session, key=self.edge.selected, name=row["name"], firmware=row["firmware"],
                     state=self.review_token(data), generation=self.generation, shared=self.shared, mode=actual["mode"], effect=actual["effect"],
                     native=[dict(id=i, name=str(e.get("name", i))[:80]) for i,e in native.items()],
                     daily=active_native(data), plan=plan, planRevision=lib.revision(plan), note=self.note,
@@ -160,6 +191,7 @@ class Companion:
         self.generation += 1
         self.armed = None
         self.note = note
+        self.record(note)
 
     def execute(self, sim, op, body):
         check(not self.armed, "Pause dashboard schedules before a manual command.")
@@ -289,6 +321,7 @@ class Companion:
             target = dict(mode=0, effect=None)
         self.generation += 1
         result = self.edge.apply(row, data, target)
+        self.record("Schedule · verified " + ("preset playback" if current else "Off"))
         arm.update(state=state_hash(result), occurrence=current)
 
     def run(self):
@@ -297,7 +330,7 @@ class Companion:
             self.tick()
 
 
-def create_companion(*, store=None, plans=None, api=None, pause=None, mobile=None):
+def create_companion(*, store=None, plans=None, api=None, pause=None, mobile=None, center=False):
     enabled()
     pins = {}
     for pair in os.environ.get("TRIMLIGHT_EDGE_PINS", "").split():
@@ -310,7 +343,7 @@ def create_companion(*, store=None, plans=None, api=None, pause=None, mobile=Non
         edge.pause = pause
     service = Companion(edge, plans or automation.Plans())
     service.mobile = mobile
-    service.shared = mobile is not None
-    app = _dashboard(store, service, mobile)
+    service.shared = mobile is not None or center
+    app = _dashboard(store, service, mobile, center)
     app.extensions["companion"] = service
     return app

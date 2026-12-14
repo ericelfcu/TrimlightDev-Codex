@@ -1,6 +1,7 @@
 (() => {
   const el = id => document.getElementById('sim-' + id);
   const bulbs = [], rows = [];
+  let speed = 1;
   let tick = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   let running = false, pending = false;
   async function api(path, data) {
@@ -42,7 +43,7 @@
     pending = true;
     try {
       if (!rows.length) build((await api('zones')).zones);
-      const frame = await api('frame?tick=' + tick);
+      const frame = await api('frame?tick=' + Math.floor(tick));
       if (frame.bulbs.length !== bulbs.length) throw Error('Unexpected bulb count');
       frame.bulbs.forEach((c,i) => {
         if (bulbs[i].rgb === c) return;
@@ -74,7 +75,8 @@
         el('level').value = frame.brightness;
         el('value').textContent = frame.brightness;
       }
-      if (playing) tick++;
+      if (document.getElementById('cc')) document.dispatchEvent(new CustomEvent('cc-frame',{detail:frame.bulbs}));
+      if (playing) tick += speed;
     } catch (error) {
       el('status').textContent = 'Frame unavailable';
       el('error').textContent = error.message;
@@ -106,6 +108,8 @@
       el('error').textContent = error.message;
     }
   }
+  document.addEventListener('cc-restart',()=>{tick=0; draw();});
+  document.addEventListener('cc-speed',e=>{speed=e.detail;});
   el('target').onchange = e => select(Number(e.target.value));
   el('play').onclick = () => { playing = !playing; labels(); };
   el('run').onclick = () => change('clock', {running: !running}, false);

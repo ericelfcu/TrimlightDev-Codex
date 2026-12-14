@@ -1,0 +1,70 @@
+<link rel="stylesheet" href="/offline/assets/center.css">
+<div id="cc">
+  <aside>
+    <a class="brand" href="#home"><i aria-hidden="true"></i>Trimlight<span>Control Center</span></a>
+    <nav aria-label="Main navigation">
+      <a href="#home">Dashboard</a><a href="#zones">Zone Manager</a><a href="#designs">Preset Library</a>
+      <a href="#studio">Animation Studio</a><a href="#plans">Schedules</a><a href="#preview">Preview</a><a href="#settings">Settings</a>
+    </nav>
+    <small>CONTROL CENTER · 1.0 RC</small>
+  </aside>
+  <main>
+    <div class="cc-row"><h1 id="cc-title">Dashboard</h1><span id="cc-connection">Preview only</span></div>
+    <output id="cc-notice" role="status"></output>
+    <section id="home">
+      <div class="cc-grid">
+        <article><small>INSTALLATION</small><strong id="cc-total">Reading layout…</strong><a href="#zones">Manage zones</a></article>
+        <article><small>PHYSICAL PLAYBACK</small><strong id="cc-current">Not connected</strong><span id="cc-match">Review the lights before changing them.</span></article>
+        <article><small>NEXT WINDOW</small><strong id="cc-next">No local plan loaded</strong><a href="#plans">View schedules</a></article>
+      </div>
+      <div id="cc-live"></div>
+      <div class="cc-row"><h2>Favorites</h2><a href="#designs">All presets →</a></div>
+      <div id="cc-favorites" class="cc-grid"></div>
+      <article><h2>Recent activity</h2><ol id="cc-events"></ol></article>
+    </section>
+    <section id="designs" hidden>
+      <div class="cc-row"><input id="cc-search" type="search" aria-label="Search presets" placeholder="Search names, categories, tags…">
+        <select id="cc-filter" aria-label="Filter presets"><option>All</option><option>Favorites</option><option>Static</option><option>Animated</option></select>
+        <button id="cc-new">New preset</button></div>
+      <div id="cc-cards" class="cc-grid"></div>
+      <article id="cc-native"><h2>Controller references</h2><p>Connect and review to see saved native effects. They stay on the controller.</p></article>
+      <details id="cc-shortcuts"><summary>Simulator shortcuts and Christmas editor</summary></details>
+    </section>
+    <section id="zones" hidden>
+      <article><h2>Logical zones</h2>
+        <p>Group physical bulb numbers without changing wiring. Use ranges like 1-12, 27-32. Cover every bulb exactly once. Saved designs keep their original numbers.</p>
+        <div id="cc-bands"></div><div id="cc-groups"></div>
+        <div class="cc-row"><button id="cc-add">Add zone</button><button id="cc-merge">Merge selected</button>
+        <button id="cc-undo">Undo</button><button id="cc-revert">Reset draft</button><button id="cc-save-map">Review and save map</button></div>
+        <output id="cc-impact" role="status"></output>
+        <div class="cc-row"><button id="cc-use">Design for selection</button><button id="cc-map-export">Export map</button>
+          <label>Import map<input type="file" accept=".json" id="cc-map-import"></label></div>
+      </article>
+      <div id="cc-mapping"></div>
+      <div id="cc-physical"></div>
+      <details id="cc-zone-tools"><summary>Simulated wiring controls</summary></details>
+    </section>
+    <section id="studio" hidden>
+      <div class="cc-row"><a href="#designs">← Preset Library</a><span>Edits and previews never send lighting commands</span></div>
+      <div id="cc-studio"></div><details id="cc-catalog"><summary>Animation catalog · 197 modes and preview controls</summary></details>
+    </section>
+    <section id="plans" hidden>
+      <article><h2>Weekly lighting</h2><p id="cc-owner">Connect to review your local plan. Native timers are read-only. Test times below with the simulator clock.</p>
+        <p>Target zones by selecting a saved preset with fixed bulb ranges. The rest of the house turns off. Resolve conflicts by disabling or moving overlapping windows.</p></article>
+      <div id="cc-weekly"></div>
+      <details id="cc-timers" open><summary>Simulator only · test daily timers</summary></details>
+    </section>
+    <section id="preview" hidden><div id="cc-simulator"></div><details id="cc-sim-status"><summary>Simulator details</summary></details></section>
+    <section id="settings" hidden>
+      <article><h2>Access &amp; approval</h2><p id="cc-access"></p><p>Controller enrollment, login secrets and physical layout approval are restricted to the host computer. Use Control Center setup there. Never paste credentials into an import.</p>
+      <p id="cc-diagnostic"></p><button id="cc-rollback">Review previous library version</button></article>
+      <div id="cc-files"></div>
+    </section>
+    <article id="cc-photo" hidden><h2>House view</h2>
+      <p>Choose a private local photo. Only the path coordinates are saved. In Zone Manager select a zone, then tap the photo along its bulbs in ascending order.</p>
+      <div class="cc-row"><input id="cc-image" type="file" accept="image/png,image/jpeg,image/webp" aria-label="House photo">
+      <select id="cc-path" aria-label="Zone to map"></select><button id="cc-clear-path">Clear path</button></div>
+      <canvas id="cc-canvas" hidden aria-label="Simulated bulbs over house photo"></canvas>
+    </article>
+  </main>
+</div>

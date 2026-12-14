@@ -22,7 +22,7 @@
     // Keep raw JSON tokens for server-side duplicate-key detection. Parse each
     // file first so it cannot inject sibling fields into the request envelope.
     const fields = Object.entries(data).map(([key, value]) => {
-      const raw = operation === 'import' || operation === 'house';
+      const raw = operation === 'import' || operation === 'house' || operation === 'merge';
       if (raw) {
         try { JSON.parse(value); }
         catch { throw Error('Invalid JSON file. Check syntax and try again.'); }
@@ -32,7 +32,8 @@
     const body = ['"revision":' + JSON.stringify(revision), ...fields].join(',');
     const payload = '{' + body + '}';
     if (new Blob([payload]).size > 65536) throw Error('Request exceeds 64 KiB. Remove extra JSON formatting.');
-    await dashboardRequest('library/' + operation, {method:'POST', body:payload});
+    const response=await dashboardRequest('library/' + operation, {method:'POST', body:payload});
+    return response.json();
   }
   function action(id, fn) {
     ui(id).onclick = async () => {
@@ -155,6 +156,7 @@
       return {n, color, override: () => check.checked ? editor.values() : null};
     });
     ui('type').onchange();
+    window.centerEditor?.open(raw);
   }
   ui('type').onchange = () => {
     const zoned = ui('type').value === 'Zones';
@@ -189,17 +191,19 @@
       else delete preset.ZoneEffects;
     }
     if (ui('description').value || 'Description' in preset) preset.Description = ui('description').value;
+    window.centerEditor?.apply(preset);
     return preset;
   }
   function layout() {
     ui('house').replaceChildren();
+    const total = Number(doc.zones.at(-1).End);
     const rows = doc.zones.map(z => {
       const row = element('div','lib-row');
       row.append(element('strong','', z.Zone));
       const name = field(row,'Name', z.Name);
       const count = field(row,'Bulbs', z.Count, 'number');
       count.min = 1;
-      count.max = 387;
+      count.max = total;
       const range = element('output');
       row.append(range);
       ui('house').append(row);
@@ -213,14 +217,16 @@
         range.textContent = start + '–' + end;
         return {Zone:i+1, Name:name.value, Start:start, End:end, Count:Number(count.value)};
       });
-      ui('total').textContent = end + ' / 387 bulbs';
-      ui('layout').disabled = end !== 387 || zones.some(z => z.Count < 1 || !Number.isInteger(z.Count));
+      ui('total').textContent = end + ' / ' + total + ' bulbs';
+      ui('layout').disabled = end !== total || zones.some(z => z.Count < 1 || !Number.isInteger(z.Count));
       return zones;
     }
     ui('house').oninput = ranges;
     ranges();
     action('layout', async () => {
-      if (!confirm('Replace the saved zone layout and refresh the dashboard?')) return;
+      const affected = Object.keys(doc.presets).filter(n=>doc.presets[n].Zones||doc.presets[n].ZoneEffects);
+      if (!confirm('Reassign physical boundaries? This changes every schedule using these designs: '+affected.join(', ')+
+        '. Native wiring stays unchanged. Reapproval is required. Cancel to keep the current assignments.')) return;
       await write('zones', {zones:ranges()});
       location.reload();
     });
@@ -239,6 +245,7 @@
         await write('recover', {});
         location.reload();
       });
+      if(document.getElementById("cc")) location.hash="settings";
       doc = null;
       return;
     }
@@ -254,6 +261,10 @@
       button.dataset.identity = identities[name] ?? '';
     });
     document.getElementById('edit-christmas-animation').hidden = !names.includes('Christmas');
+    if (window.ccLibrary) {
+      window.ccLibrary.result = result;
+      document.dispatchEvent(new Event('cc-library'));
+    }
     edit(names.includes(selected) ? selected : names[0]);
     layout();
     ui('controls').disabled = false;
@@ -298,7 +309,7 @@
   }
   action('import-house', async () => {
     const zones = await file('zones'), presets = await file('presets');
-    if (!confirm('Back up and replace the layout and six named presets?')) return;
+    if (!confirm('Replace wiring and all incoming names? Check affected schedules and export a backup first.')) return;
     await write('house',{zones,presets});
     location.reload();
   });
@@ -324,6 +335,18 @@
   }
   action('export', () => download(false));
   action('backup', () => download(true));
+  if (document.getElementById('cc')) {
+    window.ccLibrary = {edit, load, save, draft, write, file, msg, get name(){return source;},
+      async syncProject(groups,motions){
+        const saved=await write('project',{groups,motions});
+        revision=saved.revision;
+        this.result.revision=revision;
+        Object.assign(doc,{version:2,groups,motions});
+        document.getElementById('library').dataset.revision=revision;
+        document.dispatchEvent(new Event('cc-library'));
+      }
+    };
+  }
   read('animations').then(catalog => {
     animations = catalog.custom;
     const christmas = document.getElementById('christmas-animation-mode');

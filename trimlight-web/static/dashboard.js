@@ -194,7 +194,7 @@ function toggleZones() {
 
     panel.hidden = !panel.hidden;
     button.textContent = panel.hidden
-        ? "Show All 18 Zones"
+        ? (isSimulation ? "Show all zones" : "Show All 18 Zones")
         : "Hide Zones";
 
     if (!panel.hidden) {
@@ -225,7 +225,7 @@ async function initializeZoneMode() {
             "reported colors? This may replace a running animation.";
     } else {
         description =
-            "Enter static Zone Control Mode and turn off all 18 zones?";
+            "Enter static Zone Control Mode and turn off all zones?";
     }
 
     try {
@@ -434,13 +434,13 @@ async function loadZones() {
             );
         }
 
-        if (!Array.isArray(data.zones) || data.zones.length !== 18) {
+        if (!Array.isArray(data.zones) || (!isSimulation && data.zones.length !== 18) || !data.zones.length) {
             throw new Error("Expected 18 zones");
         }
 
         const animated = state.controlType === "animated";
 
-        if (!Array.isArray(state.colors) || state.colors.length !== 18) {
+        if (!Array.isArray(state.colors) || state.colors.length !== data.zones.length) {
             throw new Error("Invalid zone colors");
         }
 
@@ -448,7 +448,7 @@ async function loadZones() {
             ? state.disabledZones
             : state.colors.map(color => color.toUpperCase() === "#000000");
 
-        if (!Array.isArray(disabledZones) || disabledZones.length !== 18) {
+        if (!Array.isArray(disabledZones) || disabledZones.length !== data.zones.length) {
             throw new Error("Invalid zone status");
         }
 

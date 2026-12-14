@@ -148,7 +148,7 @@ class OfflineAdapter:
         self.preview = self.snapshot = None
 
     def pixels(self, tick):
-        frame = (self.preview or self.edge).frame(tick)
+        frame = (self.preview or self.edge).frame(tick, self.zones[-1]["End"])
         if self.control and self.mode() == "Manual":
             for i, zone in enumerate(self.zones):
                 if i in self.disabled or i in self.paint:
@@ -202,7 +202,7 @@ class OfflineAdapter:
         elif action == "restore":
             self.paint.pop(i, None)
         elif action == "on":
-            if self.control == "static" and i not in self.paint and not self.edge.frame()[self.zones[i]["Start"]-1]:
+            if self.control == "static" and i not in self.paint and not self.edge.frame(size=self.zones[-1]["End"])[self.zones[i]["Start"]-1]:
                 self.paint[i] = 0xffffff
         else:
             raise ValueError("Unknown zone action")
@@ -236,6 +236,10 @@ class OfflineAdapter:
 
 # Exact request shapes. The simulator validates numeric ranges and effect semantics.
 FIELDS = {
+    "library/merge": ("revision", "document"),
+    "library/rollback": ("revision",),
+    "map/validate": ("version","bulbs","groups"),
+    "library/project": ("revision", "groups", "motions"),
     "library/create": ("revision", "name", "preset"),
     "library/edit": ("revision", "source", "name", "preset"),
     "library/duplicate": ("revision", "source", "name"),
@@ -326,13 +330,13 @@ def parse_command(path):
     return data
 
 
-def create_dashboard(*, store=None):
+def create_dashboard(*, store=None, center=False):
     if not offline():
         raise OfflineError("Offline flag required")
-    return _dashboard(store, None)
+    return _dashboard(store, None, center=center)
 
 
-def _dashboard(store, companion, mobile=None):
+def _dashboard(store, companion, mobile=None, center=False):
     # The dedicated simulator never imports a live adapter or registers live routes.
     user = "companion" if companion else "simulator"
     host = "127.0.0.1:5003" if companion else HOST
@@ -382,6 +386,10 @@ def _dashboard(store, companion, mobile=None):
         for name in ("companion.css", "companion.js"):
             assets[name] = resource("static/" + name)
         companion.register(app, store, lock, lambda: None if recovery else adapter)
+    if center:
+        panel = resource("center.html") + panel + '<script defer src="/offline/assets/center.js"></script>'
+        for name in ("center.js", "center.css"):
+            assets[name] = resource("static/" + name)
     template = resource("dashboard.html")
     login = resource("mobile-login.html") if mobile else None
 
@@ -427,7 +435,7 @@ def _dashboard(store, companion, mobile=None):
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            "img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         if g.get("signin"):
             # A no-referrer form POST can produce a null Origin in Chromium.
             response.headers["Referrer-Policy"] = "same-origin"
@@ -459,6 +467,9 @@ def _dashboard(store, companion, mobile=None):
             result = query(adapter, path, request.args, catalog)
             if path == "library":
                 result["recovery"] = recovery
+                if companion and center:
+                    result["limits"] = companion.limits(adapter)
+
             return jsonify(success=True, **result)
 
     @app.post("/offline/api/<path:path>")
@@ -473,9 +484,24 @@ def _dashboard(store, companion, mobile=None):
             if "revision" in data:
                 library.require(data["revision"] == adapter.revision,
                                 "Library changed. Reload and review before saving.")
+            if path == "map/validate":
+                total = adapter.zones[-1]["End"]
+                library.require(type(data["version"]) is int and data["version"] == 1 and
+                                type(data["bulbs"]) is int and data["bulbs"] == total, "Wrong map version or size.")
+                library.validate_groups(data["groups"], total)
+                return jsonify(groups=data["groups"])
+            if path == "library/rollback":
+                previous = deepcopy(store.read(backup=True))
+                previous["generation"] = secrets.token_hex(16)
+                candidate = deepcopy(adapter)
+                candidate.install(previous, "rollback")
+                library.require(not companion or not companion.armed, "Pause automation before rollback.")
+                store.commit(adapter.record, previous)
+                adapter = candidate
+                return jsonify(success=True, revision=adapter.revision)
             if path == "library/recover":
                 library.require(recovery, "Recovery is not required.")
-                restored = library.snapshot(adapter.document, adapter.record)
+                restored = dict(adapter.record, generation=secrets.token_hex(16))
                 candidate = OfflineAdapter(restored)
                 store.commit(adapter.record, restored, recover=True)
                 adapter, recovery = candidate, False
@@ -544,7 +570,7 @@ def query(sim, path, args, catalog):
         colors = raw.get("Colors")
         if not colors:
             values = library.zone_map(raw["Zones"])
-            colors = list(dict.fromkeys(values[str(i)] for i in range(1, 19)))
+            colors = list(dict.fromkeys(values[str(i)] for i in range(1, len(sim.zones)+1)))
         return dict(revision=sim.revision, colors=colors, bulbsPerColor=int(raw.get("BulbsPerColor", 1)))
     if path == "animation-preview/status":
         return dict(restoreAvailable=sim.snapshot is not None)

@@ -11,7 +11,7 @@ try:
 finally:
     sys.path.pop(0)
 
-app = create_dashboard()
+app = create_dashboard(center=True)
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=PORT, debug=False, use_reloader=False, load_dotenv=False)
