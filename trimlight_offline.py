@@ -387,8 +387,8 @@ def _dashboard(store, companion, mobile=None, center=False):
             assets[name] = resource("static/" + name)
         companion.register(app, store, lock, lambda: None if recovery else adapter)
     if center:
-        panel = resource("center.html") + panel + '<script defer src="/offline/assets/center.js"></script>'
-        for name in ("center.js", "center.css"):
+        panel = resource("center.html") + panel + '<script defer src="/offline/assets/photos.js"></script><script defer src="/offline/assets/center.js"></script>'
+        for name in ("photos.js", "center.js", "center.css"):
             assets[name] = resource("static/" + name)
     template = resource("dashboard.html")
     login = resource("mobile-login.html") if mobile else None

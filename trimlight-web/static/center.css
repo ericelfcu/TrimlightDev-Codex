@@ -73,3 +73,7 @@ body:has(#cc){margin:0;padding:0;background:#0b1220;color:#e9f1fb;font:16px/1.45
 #cc [aria-invalid=true]{outline:2px solid #ff9a88}
 #cc #cc-favorites{margin-bottom:20px}
 #cc .strand{padding-inline:5px}
+#cc .photo-scroll{overflow:auto;max-height:72vh;overscroll-behavior:contain}
+#cc #cc-canvas{max-width:none;cursor:crosshair}
+#cc #cc-photo-status{color:#ffda95;margin:10px 0}
+#cc #cc-photo{min-width:0}

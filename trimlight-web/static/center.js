@@ -13,7 +13,7 @@
   const clone = value=>JSON.parse(JSON.stringify(value));
   const edge=$('edge'), studio=$('library'), photo=cc('photo');
   let model, doc, groups=[], motions={}, actual, page, dirty=false, editing=false;
-  let previewTimer, lastFrame=[], image, undo=[], selected=new Set();
+  let previewTimer, photos, undo=[], selected=new Set();
   document.title='Trimlight Control Center';
   const cards=[...document.querySelectorAll('body > .card')].filter(e=>e!==studio);
   const [controller,shortcuts,catalog,zoneTools,timers,summary]=cards;
@@ -69,7 +69,7 @@
       }
     }
     place(photo,page==='zones'?cc('mapping'):sim,['preview','studio','zones'].includes(page));
-    cc('path').hidden=cc('clear-path').hidden=page!=='zones';
+    cc('photo-edit').hidden=page!=='zones';
     window.scrollTo(0,0);
     link.scrollIntoView({inline:'nearest',block:'nearest'});
   }
@@ -367,7 +367,7 @@
   cc('merge').onclick=run(()=>{
     const picks=groups.filter((_,i)=>selected.has(i));
     if(picks.length<2)throw Error('Choose at least two zones.');
-    if(confirm('Merge into '+picks[0].name+' and redraw its photo path?'))mutate(()=>{
+    if(confirm('Merge into '+picks[0].name+'? Existing photo paths retain their physical bulbs.'))mutate(()=>{
       picks[0].ranges=picks.flatMap(g=>g.ranges).sort((a,b)=>a[0]-b[0]);
       picks[0].points=[];
       groups=groups.filter(g=>!picks.slice(1).includes(g));
@@ -384,7 +384,12 @@
   cc('save-map').onclick=run(async()=>{
     if(editing)throw Error('Save the Studio draft first.');
     if(confirm(coverage()+' Save this logical map without changing any design?')){
-      await lib.write('project',{groups,motions});dirty=false;undo=[];selected.clear();
+      await photos.archive();
+      // The detached migration is authoritative after a boundary change.
+      const originals=savedGroups().filter(g=>g.points.length);
+      const updated=groups.map(g=>originals.some(o=>JSON.stringify(o.points)===JSON.stringify(g.points)&&
+        JSON.stringify(flatten(o))!==JSON.stringify(flatten(g)))?{...g,points:[]}:g);
+      await lib.write('project',{groups:updated,motions});dirty=false;undo=[];selected.clear();
       await lib.load(lib.name);notice('Zone map saved. Playback and wiring unchanged.');
     }
   });
@@ -400,44 +405,14 @@
     const result=await dashboardRequest('map/validate',{method:'POST',body:await file.text()});
     const data=await result.json();mutate(()=>groups=data.groups);
   });
-  cc('image').onchange=run(async()=>{
-    const f=cc('image').files[0];
-    if(!f||f.size>12582912||!['image/png','image/jpeg','image/webp'].includes(f.type))throw Error('Use a JPEG, WebP or PNG under 12 MB.');
-    const next=await createImageBitmap(f);
-    image?.close();image=next;
-    const canvas=cc('canvas'), scale=Math.min(1,1800/Math.max(image.width,image.height));
-    canvas.width=Math.round(image.width*scale);canvas.height=Math.round(image.height*scale);
-    canvas.hidden=false;drawPhoto();
-  });
-  cc('canvas').onclick=run(e=>{
-    if(page!=='zones')return;
-    const rect=e.target.getBoundingClientRect(), group=groups[cc('path').selectedIndex];
-    if(!group||group.points.length>=128)throw Error('Select a zone with fewer than 128 path points.');
-    remember();group.points.push([Math.round((e.clientX-rect.left)*10000/rect.width),Math.round((e.clientY-rect.top)*10000/rect.height)]);
-    drawPhoto();
-  });
-  cc('clear-path').onclick=run(()=>mutate(()=>groups[cc('path').selectedIndex].points=[]));
-  function drawPhoto(){
-    if(!image||photo.hidden||cc('save-map').disabled)return;
-    const c=cc('canvas'),ctx=c.getContext('2d');
-    ctx.drawImage(image,0,0,c.width,c.height);
-    ctx.fillStyle='#02081580';ctx.fillRect(0,0,c.width,c.height);
-    for(const g of groups){
-      if(!g.points.length)continue;
-      const ns=flatten(g),pts=g.points;
-      ns.forEach((n,i)=>{
-        const p=i*(pts.length-1)/Math.max(ns.length-1,1),a=pts[Math.floor(p)],b=pts[Math.ceil(p)],f=p%1;
-        const rgb=lastFrame[n-1]||0;
-        ctx.fillStyle=rgb?'#'+rgb.toString(16).padStart(6,'0'):'#526882';
-        ctx.beginPath();ctx.arc((a[0]*(1-f)+b[0]*f)*c.width/10000,(a[1]*(1-f)+b[1]*f)*c.height/10000,
-          Math.max(2,c.width/420),0,Math.PI*2);ctx.fill();
-      });
-    }
-  }
-  document.addEventListener('cc-frame',e=>{lastFrame=e.detail;drawPhoto();});
+  function drawPhoto(){photos?.draw();}
   function refresh(){
     model=lib.result;doc=model.document;
     if(!dirty){groups=clone(savedGroups());selected.clear();renderMap();}
+    if(!photos){
+      photos=houseViews({cc,layout:savedGroups,editable:()=>!dirty,flatten});
+      run(photos.open)();
+    }
     motions=clone(doc.motions||{});
     cc('motion').replaceChildren(...Object.keys(motions).map(n=>new Option(n,n)));
     cc('total').textContent=savedGroups().length+' zones · '+total()+' bulbs';

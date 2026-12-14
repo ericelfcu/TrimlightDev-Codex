@@ -192,6 +192,60 @@ class CenterTests(unittest.TestCase):
             self.assertEqual(self.api.writes,writes)
         self.browser(scenario)
 
+    def test_photo_manager(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept(d.default_value) if d.type=="prompt" else d.accept())
+            go("zones")
+            expect(page.locator("#cc-groups > div")).to_have_count(18)
+            png=page.evaluate("document.createElement('canvas').toDataURL().split(',')[1]")
+            for i,name in enumerate(("Front","Garage")):
+                page.fill("#cc-view-name",name)
+                page.set_input_files("#cc-image",dict(name="image.png",mimeType="image/png",buffer=base64.b64decode(png)))
+                expect(page.locator("#cc-views")).to_have_value(str(i))
+                page.click("#cc-canvas",position=dict(x=20,y=25))
+                page.click("#cc-canvas",position=dict(x=220,y=25))
+                if i==0:
+                    page.click("#cc-canvas",position=dict(x=220,y=110))
+                    page.select_option("#cc-path","1")
+                    page.click("#cc-canvas",position=dict(x=30,y=135))
+                    page.click("#cc-canvas",position=dict(x=240,y=135))
+                    page.select_option("#cc-path","0")
+                expect(page.locator("#cc-coverage")).to_contain_text(("49" if not i else "20")+" / 387")
+                page.click("#cc-save-photos")
+                expect(page.locator("#cc-photo-status")).to_contain_text("Views saved")
+            page.reload()
+            expect(page.locator("#cc-views option")).to_have_count(2)
+            expect(page.locator("#cc-coverage")).to_contain_text("20 / 387")
+            page.select_option("#cc-views","0")
+            expect(page.locator("#cc-coverage")).to_contain_text("49 / 387")
+            page.check("#cc-numbers")
+            page.click("#cc-clear-path")
+            expect(page.locator("#cc-coverage")).to_contain_text("29 / 387")
+            page.click("#cc-undo-path")
+            expect(page.locator("#cc-coverage")).to_contain_text("49 / 387")
+            page.locator("#cc-photo details summary").click()
+            with page.expect_download() as download:
+                page.click("#cc-export-photos")
+            archive=download.value.path().read_bytes()
+            import json
+            front,garage=json.loads(archive)["payload"]["views"]
+            self.assertEqual(front["paths"][0]["bulbs"],list(range(1,21)))
+            self.assertEqual(len(front["paths"][0]["points"]),3)
+            self.assertEqual(len(garage["paths"][0]["points"]),2)
+            for data,message in ((archive.replace(b"Front",b"Other"),"checksum failed"),(archive,"Unsaved")):
+                page.set_input_files("#cc-import-photos",dict(name="views.json",mimeType="application/json",buffer=data))
+                expect(page.locator("#cc-photo-status")).to_contain_text(message)
+            page.click("#cc-save-photos")
+            expect(page.locator("#cc-photo-status")).to_contain_text("Views saved")
+            page.locator("#cc-groups button").first.click()
+            page.click("#cc-save-map")
+            expect(page.locator("#cc-notice")).to_contain_text("Zone map saved")
+            go("preview")
+            expect(page.locator("#cc-coverage")).to_contain_text("49 / 387")
+            self.assertFalse(self.api.log)
+        self.browser(scenario)
+
     def test_center_browser(self):
         self.browser()
 
@@ -252,14 +306,16 @@ class CenterTests(unittest.TestCase):
                 expect(page.locator("#cc-save-map")).to_be_disabled()
                 page.locator("#cc-groups input").nth(3).fill("1-10")
                 expect(page.locator("#cc-impact")).to_contain_text("CandyCane")
+                page.click("#cc-save-map")
+                expect(page.locator("#cc-notice")).to_contain_text("Zone map saved")
                 png = page.evaluate("document.createElement('canvas').toDataURL().split(',')[1]")
                 page.set_input_files('#cc-image', dict(name="test.png", mimeType="image/png",
                                                         buffer=base64.b64decode(png)))
                 page.click("#cc-canvas",position=dict(x=10,y=10))
                 page.click("#cc-canvas",position=dict(x=120,y=45))
-                page.click("#cc-save-map")
-                expect(page.locator("#cc-notice")).to_contain_text("Zone map saved")
-                self.assertEqual(len(self.store.read()["document"]["groups"][0]["points"]),2)
+                page.click("#cc-save-photos")
+                expect(page.locator("#cc-photo-status")).to_contain_text("Views saved")
+                expect(page.locator("#cc-coverage")).to_contain_text("10 / 387")
                 go("designs")
                 page.click("#cc-new")
                 page.fill("#lib-name","Porch")

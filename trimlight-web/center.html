@@ -63,10 +63,27 @@
       <div id="cc-files"></div>
     </section>
     <article id="cc-photo" hidden><h2>House view</h2>
-      <p>Choose a private local photo. Only the path coordinates are saved. In Zone Manager select a zone, then tap the photo along its bulbs in ascending order.</p>
-      <div class="cc-row"><input id="cc-image" type="file" accept="image/png,image/jpeg,image/webp" aria-label="House photo">
-      <select id="cc-path" aria-label="Zone to map"></select><button id="cc-clear-path">Clear path</button></div>
-      <canvas id="cc-canvas" hidden aria-label="Simulated bulbs over house photo"></canvas>
+      <p>Simulation only · choose a view, select a zone and tap along the roofline from lowest to highest bulb number. Add a point at every corner. Zoom and scroll to place points.</p>
+      <div class="cc-row"><select id="cc-views" aria-label="House views"></select>
+        <label>Zoom<input id="cc-zoom" type="range" min="1" max="8" step=".25" value="1"></label>
+        <label><input id="cc-numbers" type="checkbox"> Bulb numbers</label>
+        <output id="cc-coverage"></output></div>
+      <div id="cc-photo-edit">
+        <div class="cc-row"><label>View name<input list="cc-names" id="cc-view-name" maxlength="64" value="Front"></label>
+        <datalist id="cc-names"><option>Front</option><option>North Side</option><option>South Side</option><option>Back</option><option>Garage Detail</option></datalist>
+        <label><input id="cc-replace-photo" type="checkbox"> Replace selected photo</label>
+        <input id="cc-image" type="file" accept="image/png,image/jpeg,image/webp" aria-label="House photo"></div>
+        <div class="cc-row"><select id="cc-path" aria-label="Zone to map"></select>
+        <button id="cc-undo-path">Undo path edit</button><button id="cc-clear-path">Clear path</button>
+        <button id="cc-save-photos" class="go">Save views</button><button id="cc-reset-photos">Reset draft</button></div>
+        <details><summary>Private backup and photo removal</summary>
+          <p>Photos stay in this browser. Export before changing devices or clearing site data.</p>
+          <button id="cc-export-photos">Export views</button>
+          <label>Import backup<input id="cc-import-photos" type="file" accept=".json"></label>
+          <button id="cc-previous-photos">Review previous views</button><button id="cc-delete-photo">Remove photo</button></details>
+      </div>
+      <output id="cc-photo-status" role="status"></output>
+      <div class="photo-scroll"><canvas id="cc-canvas" hidden aria-label="Simulated bulbs over house photo"></canvas></div>
     </article>
   </main>
 </div>
