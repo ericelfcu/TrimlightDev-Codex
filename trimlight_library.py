@@ -25,7 +25,8 @@ SAMPLES = {
     "CandyCane": ["White", "Red"],
     "ChristmasMagic": ["Green", "White", "Red", "White"],
 }
-ZONE_KEYS = {str(i) for i in range(1, 19)}
+MAX_SEGMENTS = 30
+MAX_BULBS = MAX_SEGMENTS * 60
 
 
 class LibraryError(ValueError):
@@ -53,20 +54,21 @@ def label(value, limit=64):
 
 
 def zones(rows):
-    require(isinstance(rows, list) and len(rows) == 18, "Exactly 18 zones required.")
+    require(isinstance(rows, list) and 1 <= len(rows) <= MAX_SEGMENTS, "Use 1 to 30 physical runs.")
     result = []
     for row in rows:
         require(isinstance(row, dict) and set(row) == {"Zone","Name","Start","End","Count"},
                 "Each zone needs Zone, Name, Start, End and Count.")
         result.append(dict(Name=label(row["Name"]), **{
-            k: number(row[k], 1, BULBS) for k in ("Zone", "Start", "End", "Count")}))
+            k: number(row[k], 1, MAX_BULBS) for k in ("Zone", "Start", "End", "Count")}))
     result.sort(key=lambda z: z["Zone"])
     start = 1
     for i, row in enumerate(result, 1):
         require(row["Zone"] == i and row["Start"] == start and row["End"] == start + row["Count"] - 1,
                 "Zone numbers and bulb ranges must be contiguous, with matching counts.")
         start = row["End"] + 1
-    require(start == BULBS + 1, "Zones must cover bulbs 1 through 387.")
+    require(sum((z["Count"]+59)//60 for z in result) <= MAX_SEGMENTS,
+            "Wiring requires more than 30 physical segments.")
     return result
 
 
@@ -89,8 +91,7 @@ def base_effect(definition):
 
 
 def zone_pattern(colors, layout):
-    # Split long runs at the simulator segment limit. 18 zones and 387 bulbs
-    # require at most 24 segments, even with a highly uneven layout.
+    # Long physical runs span multiple controller segments.
     effect = pattern([])
     for rgb, zone in zip(colors, layout):
         for offset in range(0, zone["Count"], 60):
@@ -99,22 +100,66 @@ def zone_pattern(colors, layout):
     return effect
 
 
-def zone_map(values):
+def zone_map(values, maximum=MAX_SEGMENTS):
     """Index a rendering copy by physical zone, preserving the imported document."""
     require(isinstance(values, dict), "Expected a zone map.")
     result = {}
     for key, value in values.items():
-        canonical = str(number(key, 1, 18))
+        canonical = str(number(key, 1, maximum))
         require(canonical not in result, "Duplicate physical zone in preset.")
         result[canonical] = value
     return result
 
 
+def bulbs_in(ranges, total):
+    require(isinstance(ranges, list) and 1 <= len(ranges) <= total, "Provide one or more bulb ranges.")
+    bulbs = set()
+    for pair in ranges:
+        require(isinstance(pair, list) and len(pair) == 2 and all(type(n) is int for n in pair)
+                and 1 <= pair[0] <= pair[1] <= total, "Invalid or out-of-bounds bulb range.")
+        span = range(pair[0], pair[1]+1)
+        require(bulbs.isdisjoint(span), "Overlapping bulb ranges.")
+        bulbs.update(span)
+    return bulbs
+
+
+def initial_groups(layout):
+    return [dict(name=z["Name"], description="", ranges=[[z["Start"], z["End"]]], points=[])
+            for z in layout]
+
+
+def validate_groups(groups, total):
+    require(isinstance(groups, list) and 1 <= len(groups) <= total, "Provide logical zones.")
+    names, covered = set(), set()
+    for group in groups:
+        require(isinstance(group, dict) and set(group) == {"name","description","ranges","points"},
+                "Invalid logical zone.")
+        key = label(group["name"]).casefold()
+        require(key not in names, "Duplicate logical zone name.")
+        names.add(key)
+        if group["description"] != "":
+            label(group["description"], 512)
+        points = group["points"]
+        require(isinstance(points, list) and len(points) <= 128 and all(
+            isinstance(pt, list) and len(pt) == 2 and all(type(x) is int and 0 <= x <= 10000 for x in pt)
+            for pt in points), "Invalid photo path.")
+        bulbs = bulbs_in(group["ranges"], total)
+        require(covered.isdisjoint(bulbs), "Zones overlap. Assign each bulb once.")
+        covered.update(bulbs)
+    require(len(covered) == total, "Uncovered bulbs. Complete the map before saving.")
+
+
 def compile_preset(raw, layout):
     """Translate the source definition into a simulator-only playback snapshot."""
     fields = {"Colors", "Brightness", "Speed", "Mode", "BulbsPerColor"}
-    require(isinstance(raw, dict) and raw.keys() <= fields | {"Type","Description","Zones","ZoneEffects"},
+    require(isinstance(raw, dict) and raw.keys() <= fields | {"Type","Description","Zones","ZoneEffects","Targets","Favorite","Category","Tags"},
             "Unsupported preset fields. Import lighting settings only.")
+    require(type(raw.get("Favorite", False)) is bool, "Invalid favorite.")
+    if "Category" in raw:
+        label(raw["Category"])
+    tags = raw.get("Tags", [])
+    require(isinstance(tags, list) and len(tags) <= 20 and
+            len({label(tag).casefold() for tag in tags}) == len(tags), "Use distinct tags.")
     kind = raw.get("Type", "Zones" if "Zones" in raw else "Pattern")
     require(kind in ("Zones", "Zone", "Pattern"), "Unsupported preset type.")
     if raw.get("Description", "") != "":
@@ -125,11 +170,14 @@ def compile_preset(raw, layout):
         require("Zones" not in raw, "A pattern cannot contain a legacy zone map.")
         effect = base_effect(raw)
     else:
-        values = zone_map(raw.get("Zones"))
-        require(values.keys() == ZONE_KEYS, "Provide colors for all 18 zones.")
-        effect = base_effect(dict(raw, Colors=[values[str(i)] for i in range(1, 19)]))
+        values = zone_map(raw.get("Zones"), len(layout))
+        require(len(values) == len(layout), "Provide colors for all physical runs.")
+        effect = base_effect(dict(raw, Colors=[values[str(i)] for i in range(1, len(layout)+1)]))
         effect["pixels"] = zone_pattern([p["color"] for p in effect["pixels"]], layout)["pixels"]
-    overrides = zone_map(raw.get("ZoneEffects", {}))
+    if "Targets" in raw:
+        bulbs_in(raw["Targets"], layout[-1]["End"])
+        effect["targets"] = deepcopy(raw["Targets"])
+    overrides = zone_map(raw.get("ZoneEffects", {}), len(layout))
     for key, settings in overrides.items():
         require(isinstance(settings, dict) and settings.keys() <= fields, "Invalid zone effect.")
         zone = layout[int(key)-1]
@@ -157,9 +205,24 @@ def revision(document):
 
 
 def validate(document):
-    require(isinstance(document, dict) and set(document) == {"version","presets","zones","ids"}
-            and type(document["version"]) is int and document["version"] == 1, "Expected a version 1 library.")
+    require(isinstance(document, dict) and type(document.get("version")) is int
+            and document["version"] in (1, 2), "Expected library version 1 or 2.")
+    extended = document["version"] == 2
+    fields = {"version","presets","zones","ids"}
+    require(set(document) == (fields | {"groups", "motions"} if extended else fields), "Invalid library fields.")
     layout = zones(document["zones"])
+    if extended:
+        validate_groups(document["groups"], layout[-1]["End"])
+        motions = document["motions"]
+        require(isinstance(motions, dict) and len(motions) <= 128, "Invalid motion library.")
+        for name, motion in motions.items():
+            label(name)
+            require(isinstance(motion, dict) and set(motion) == {"Mode","Speed"}, "Invalid motion.")
+            number(motion["Mode"], 0, 16)
+            number(motion["Speed"])
+    else:
+        require(len(layout) == len(ZONE_COUNTS) and layout[-1]["End"] == BULBS,
+                "Use a version 2 document for different wiring.")
     presets, ids = document["presets"], document["ids"]
     require(isinstance(presets, dict) and isinstance(ids, dict) and ids.keys() == presets.keys(),
             "Preset IDs do not match the library.")
@@ -179,10 +242,28 @@ def change(current, operation, data):
     """Pure local edits. Stable simulator IDs are never remote controller identifiers."""
     doc = deepcopy(current)
     defs, ids = doc["presets"], doc["ids"]
-    if operation == "import":
+    if operation == "project":
+        doc.update(version=2, groups=data["groups"], motions=data["motions"])
+    elif operation == "merge":
+        incoming = validate(data["document"])
+        require(zones(incoming["zones"]) == zones(doc["zones"]), "Wiring differs. Review before importing.")
+        for name, raw in incoming["presets"].items():
+            if name in defs:
+                require(raw == defs[name], "Name conflict. Rename the existing preset first.")
+                continue
+            ids[name] = next((i for i in range(3, 256) if i not in ids.values()), None)
+            defs[name] = raw
+        if incoming["version"] == 2:
+            if current["version"] == 1:
+                doc.update(version=2, groups=incoming["groups"], motions={})
+            require(incoming["groups"] == doc["groups"], "Logical map conflict. Review both exports.")
+            for key, value in incoming["motions"].items():
+                require(doc["motions"].get(key, value) == value, "Animation name conflict.")
+                doc["motions"][key] = value
+    elif operation == "import":
         doc = data["document"]
     elif operation == "house":
-        require(isinstance(data["presets"], dict) and set(data["presets"]) == set(SAMPLES),
+        require(isinstance(data["presets"], dict) and set(SAMPLES) <= set(data["presets"]),
                 "The house import requires all six named presets.")
         doc["zones"] = data["zones"]
         for name, raw in data["presets"].items():
@@ -206,6 +287,9 @@ def change(current, operation, data):
             require(name not in defs, "Preset already exists.")
             ids[name] = next((i for i in range(3,256) if i not in ids.values()), None)
         defs[name] = deepcopy(defs[source]) if operation == "duplicate" else data["preset"]
+    if operation in ("create","edit") and isinstance(data["preset"], dict) and (
+            data["preset"].keys() & {"Favorite","Category","Tags","Targets"}) and doc["version"] == 1:
+        doc.update(version=2, groups=initial_groups(zones(doc["zones"])), motions={})
     return validate(doc)
 
 
@@ -341,6 +425,24 @@ class LibraryStore:
     def verify(self, record):
         require(self.read() == record, "Library changed on disk. Restart before editing.")
 
+    def check_references(self, removed):
+        # Avoid importing the live service into the offline process. Both
+        # launchers use the library lock when updating a weekly plan.
+        plans = self.directory.parent / ".companion-plans"
+        if not plans.exists() and not plans.is_symlink():
+            return
+        LibraryStore(plans).check()
+        for path in plans.iterdir():
+            if not re.fullmatch("[a-f0-9]{64}", path.name):
+                continue
+            store = LibraryStore(path)
+            store.check()
+            file = path / "manifest.json"
+            if file.exists() or file.is_symlink():
+                plan = store._load("manifest.json", 32768)
+                require(not any(rule["identity"] in removed for rule in plan["rules"]),
+                        "A weekly schedule uses this preset. Reassign or remove its rule first.")
+
     def commit(self, old, new, *, recover=False):
         validate_snapshot(new)
         self.check()
@@ -354,6 +456,9 @@ class LibraryStore:
             else:
                 require(not recover, "Storage changed. Restart and review.")
             require(current == old, "Library changed on disk. Restart before editing.")
+            removed = set(old["identities"].values()) - set(new["identities"].values())
+            if removed and not recover:
+                self.check_references(removed)
             if not self.directory.exists() or not any(self.directory.iterdir()):
                 # Never expose a half-initialized store on a failed first save.
                 with tempfile.TemporaryDirectory(dir=self.directory.parent, prefix=".library-") as tmp:

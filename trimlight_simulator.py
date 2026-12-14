@@ -183,17 +183,22 @@ class Controller:
     def _current(self):
         return self._manual if self._switch == 1 else self._scheduled
 
-    def frame(self, tick=0):
+    def frame(self, tick=0, size=BULBS):
         """Return packed RGB values in wiring order at an explicit animation tick."""
         if type(tick) is not int or tick < 0:
             raise ValueError("Expected a nonnegative integer tick")
         effect = self._current()
         if not effect:
-            return [0] * BULBS
-        frame = self._render(effect, tick, BULBS)
+            return [0] * size
+        frame = self._render(effect, tick, size)
         for region in effect.get("overrides", ()):
             start, count = region["start"], region["count"]
             frame[start:start+count] = self._render(region["effect"], tick, count)
+        if "targets" in effect:
+            selected = [0] * size
+            for first, last in effect["targets"]:
+                selected[first-1:last] = frame[first-1:last]
+            return selected
         return frame
 
     @staticmethod

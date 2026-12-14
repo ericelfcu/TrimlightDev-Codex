@@ -73,6 +73,28 @@ def active(plan, now):
     return None
 
 
+def next_change(plan, now):
+    """Walk actual UTC minutes so gaps and repeated wall times follow active()."""
+    if not any(rule["enabled"] for rule in plan["rules"]):
+        return None
+    zone = timezone(plan["zone"])
+    slots = [None] * 10080
+    for index, rule in enumerate(plan["rules"]):
+        if rule["enabled"]:
+            for start, length in occurrences(rule):
+                for offset in range(length):
+                    slots[(start+offset) % 10080] = index
+    cursor = now.replace(second=0, microsecond=0)
+    for step in range(8*1440+1):
+        local = cursor.astimezone(zone)
+        index = slots[local.weekday()*1440 + local.hour*60 + local.minute]
+        if step and index != previous:
+            return dict(time=local.isoformat(timespec="minutes"),
+                        identity=plan["rules"][index]["identity"] if index is not None else None)
+        previous = index
+        cursor += timedelta(minutes=1)
+
+
 class Plans:
     """One validated document per controller. The caller holds the storage lock."""
     def __init__(self, path=Path(__file__).resolve().parent / ".companion-plans"):
