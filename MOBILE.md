@@ -1,5 +1,7 @@
 # Trimlight Companion on home Wi-Fi
 
+Use the [Control Center launcher](CONTROL_CENTER.md#installation) for v1.0. The manual launcher instructions below remain available.
+
 Use this guide after [Companion works on your PC](COMPANION.md), including
 your reviewed controller and layout pin. The standard PC launcher still
 works by itself. Mobile access is optional and lasts only while you run

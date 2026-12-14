@@ -1,5 +1,7 @@
 # Offline Edge development
 
+Use the [Control Center launcher](CONTROL_CENTER.md#installation) for v1.0. The manual launcher instructions below remain available.
+
 Use Python 3.9+ from the repository root. The standalone simulator and safety
 tests need only the standard library. Use Flask 3.1.x for the dashboard tests
 (tested with 3.1.3). Tests use mock authorization and require no server.
@@ -136,7 +138,7 @@ are included in local exports. The repository does not ship private house data.
    layout uses one base color per zone. Optional per-zone effects override the
    specified region with their own palette, motion, grouping, brightness and
    speed. Use multiple colors for visible chase motion.
-5. **Export library** downloads a version 1 document. **Download previous
+5. **Export library** downloads a version 1 or 2 document. **Download previous
    version** retrieves the most recent backup. **Import library** restores a
    complete document after confirmation. Full imports generate new local
    identities. First reassign all timer slots referencing library presets

@@ -1,5 +1,7 @@
 # Trimlight Companion — controlled live operation
 
+Use the [Control Center launcher](CONTROL_CENTER.md#installation) for v1.0. The manual launcher instructions below remain available.
+
 The opt-in Companion serves one installation on **http://127.0.0.1:5003/**.
 The original [offline launcher](OFFLINE.md) on port 5002 has no Edge routes.
 Use a separate terminal for Companion. Never change the simulator's offline
@@ -74,7 +76,7 @@ launchers on loopback. Never forward their ports or publish a tunnel.
 ## Controlled connection and lighting test
 
 1. Open the loopback address above. Check the local wiring order, names and
-   counts. This release supports the Phase 3 geometry of 18 contiguous zones
+   counts. The original installation has 18 contiguous zones
    and 387 bulbs. Names and boundaries come from your library. Never approve
    a sample layout unless independently verified. Another installation needs
    its own account, checkout, local library, credentials and controller pins.

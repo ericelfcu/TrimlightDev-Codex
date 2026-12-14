@@ -57,3 +57,171 @@ storage boundary. A local renderer consumes the same RGB frame for strips
 and photo paths. Only explicit live controls use /edge/api under the existing
 identity, session, revision, playback and automation locks. Native playback
 is external state. Never infer real playback from the preview.
+
+## Installation
+
+Use a local, private, trusted checkout. Stop earlier versions after pausing
+automation and resolving playback. Before upgrading, keep a cold copy of the
+original checkout and its private data in encrypted storage. Never delete a
+missing or corrupt primary to make the application boot.
+
+### Windows 11
+
+Use Python 3.13 with the Windows launcher. Open PowerShell in the checkout.
+Install once under your Windows account on local NTFS.
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-companion.txt
+```
+
+Double-click **ControlCenter.cmd** for each start. Use a password manager to
+generate different 64-character random hexadecimal passwords for simulator,
+companion and mobile. Record them in your manager. Only choose Remember on a
+trusted single-user account. Windows Credential Manager stores each choice
+under Trimlight Control Center. To rotate, stop the host, remove that saved
+entry and supply a fresh password next launch. Keep API enrollment separate.
+
+### Linux and future Raspberry Pi
+
+Use a dedicated unprivileged account and a private home on local storage.
+Install Python 3.13, venv support and CA certificates. Run interactively.
+
+```sh
+umask 077
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-companion.txt
+.venv/bin/python control_center.py
+```
+
+Use a password manager for prompts on each start. Linux API enrollment is
+permission-protected plaintext, so use disk encryption. Do not put secrets
+in service files. An interactive launcher keeps live and LAN opt-in explicit.
+Unattended boot, Raspberry Pi hardware and ARM Caddy are pending validation.
+
+### Start and stop
+
+1. **Preview only** is the default. Browse to http://127.0.0.1:5002/ and
+   sign in as **simulator**. No live routes are installed. Start here to
+   migrate the library and check the bulb map.
+2. **Desktop control** uses http://127.0.0.1:5003/ and **companion**.
+   Use a separate clean terminal for live use. Any TRIMLIGHT_OFFLINE flag
+   blocks it. Previous API enrollment is reused. For first enrollment only,
+   run companion_config.py with the venv Python in a private terminal as
+   described in [Companion](COMPANION.md). Discover read-only, independently
+   check identity and wiring, then stop and use **4 Setup** to save the
+   reviewed fingerprint pair. Restart with **2** and review before use.
+3. **Home Wi-Fi** starts the PC and phone on the same instance. First use
+   **4 Setup** to save host and allowed phone IPv4 addresses and the absolute
+   path of a locally installed, checksum-verified Caddy executable. Confirm
+   all values every launch. Follow [Mobile](MOBILE.md) for private firewall,
+   CA verification, phone trust, home screen and removal. Menu 3 replaces
+   the manual environment and launcher commands. Use the printed HTTPS
+   address on your phone. Never bypass TLS warnings or forward ports.
+4. **Setup** stores nonsecret preferences under
+   `~/.config/trimlight-control-center/settings.json`. Blank keeps approvals.
+   CLEAR removes them. Recheck pins after a physical layout change. Preserve
+   this file separately under private permissions or repeat setup on a new
+   host. Never transfer approvals without reviewing identity and paths.
+5. Pause automation, review playback, restore if desired, sign out on
+   phones, then press Ctrl+C on the host. Close the private browser window
+   to clear cached Basic authentication. Stopping ends mobile access and
+   loses volatile timers and snapshots. It sends no lighting command.
+
+## Daily use
+
+* **Dashboard** shows the last review, unique matching definitions where
+  possible, upcoming local windows and recent controller activity. Review
+  refreshes state. A match describes reported settings only. The same
+  Custom 0 label may cover many different effects. Verify visually.
+* **Zone Manager** uses one-based inclusive ranges such as `1-5, 11-15`.
+  Split at the first bulb of the second part. Merge selected rows, reorder
+  with arrows or add a row and reassign its bulbs. Resolve overlap, gaps and
+  duplicate names. Undo steps back through the draft. Review before saving.
+  Logical definitions never write wiring. Existing designs retain absolute
+  bulbs. Keep them, cancel the map change or explicitly retarget a variation.
+  A wiring boundary edit can move legacy per-run overrides. Review affected
+  designs and schedules and reapprove the layout before live operation.
+* To map a house, pick a local PNG, WebP or JPEG. Select each zone, tap
+  points in ascending bulb order and save the map. Paths are proportional
+  coordinates. Reselect the same image each session and redraw after geometry
+  changes. Only one photo is displayed at a time.
+* **Preset Library** searches name, description, category and tags. Star a
+  preset in Studio to pin it. Native references appear separately after
+  review. They are controller-owned and cannot be exported as editable
+  presets. Preview is local even in a connected session.
+* **Animation Studio** opens saved static designs for further editing.
+  Select a mode, spacing, colors, speed and brightness. Save animation
+  stores a reusable custom mode and speed. Use animation copies those
+  values into a draft. Save variation preserves the old definition.
+  Built-ins expose pixel length and reverse. Their colors and motion are
+  illustrative. Zone overrides and masks with motion are preview-only.
+  Static targets switch unselected bulbs off. Complex scenes that cannot
+  be encoded exactly are blocked. Use a simpler scene or keep it local.
+* **Preview** renders individual LEDs and mapped paths from the same frame.
+  Play, pause, restart and change preview rate independently of the test
+  clock. The simulator is shared across tabs. Coordinate preview work.
+* **Schedules** separates two volatile simulator timers from persistent
+  local weekly windows. Choose an IANA zone, days, start, end, preset and
+  enable status. An earlier end crosses midnight. Disable or move overlapping
+  windows before saving. Native Timer retains ownership by default. Leave it
+  there with any enabled or unknown native automation. Never arm both.
+  Dashboard ownership requires independently disabled native automation,
+  verified Manual or Off and explicit arming. The worker checks every 30 s.
+  Active windows apply on arming. Adjacent windows transition directly,
+  otherwise exit turns lights off. Skipped DST minutes do not run, repeated
+  wall times can re-enter a window. No missed-window replay. Restart pauses
+  automation. Check lights after downtime. The activity list retains the
+  last 32 service events in memory. See COMPANION.md for recovery.
+* **Settings** supports portable export, merge and previous-version review.
+  Do not paste credentials. If a stale revision is reported, keep unsaved
+  work separately and reload. If a physical result is uncertain, stop,
+  inspect the lights, review state and native settings. Retry no command
+  blindly. Continue from reviewed playback is an explicit handoff. Restore
+  previous state is a playback operation, never a library restore.
+
+## Migration, backup and rollback
+
+The original v1 documents remain readable. New project features write v2
+only on save. V2 keeps zones, presets and ids, adding groups and motions.
+Groups contain name, description, ranges and normalized points (0–10000).
+Presets may add Category, Tags, Favorite, Targets or a Builtin definition.
+A different installation requires a reviewed v2 document with its matching
+contiguous physical runs and complete logical partition. Application limits
+are 30 segments of at most 60 bulbs each, 253 user IDs and 48 KiB canonical
+library size. These are conservative software limits, not firmware claims.
+
+1. Inventory each original export, including extra preset names and separate
+   animation resources. Retain untouched copies. Use the legacy house importer
+   for matching zones.json and presets.json containing the six required names.
+   Review every collision because that operation replaces incoming names and
+   wiring. Prefer Merge for portable libraries. Conflicting names, layouts or
+   motions block merge. Resolve explicitly in a separate preview copy.
+2. Compare names, counts, ordering, spacing, colors, motion, overrides and
+   schedule references before enabling control. Full portable replacement
+   assigns new private identities. Reassign dependent rules first. Private
+   backups preserve identities. Previous library review swaps one generation
+   at a time. Inspect the previous export before rollback, including map and
+   animation changes.
+3. With the host stopped, use the venv Python from the checkout. Choose
+   unused paths under a trusted private directory outside the checkout.
+
+```sh
+python center_backup.py backup ../before.tlbackup
+python center_backup.py verify ../before.tlbackup
+python center_backup.py restore ../before.tlbackup --into ../verified
+```
+
+4. The utility validates the current and previous snapshots, plan files,
+   checksum and restored contents. No prior saved data needs no archive.
+   Preserve any damaged store for recovery. A checksum detects corruption
+   but cannot prove authenticity. Keep archives encrypted and private.
+   No photo, password, key, device configuration or volatile playback is
+   included. Protect the separate settings copy as well.
+5. Restore into a fresh private checkout by copying the verified
+   `.simulator-data` and, if present, `.companion-plans` together while
+   stopped. Never overlay an active store. Review offline before reconnecting.
+   For downgrade use the original checkout and its pre-upgrade v1 backup.
+   Older versions cannot consume v2. Preserve later edits in a separate
+   archive. If recovery is required, use Settings to restore the validated
+   previous snapshot, then check every rule before arming.

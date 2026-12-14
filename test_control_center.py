@@ -254,6 +254,38 @@ class CenterTests(unittest.TestCase):
         with self.assertRaises(lib.LibraryError):
             center_backup.collect(self.root)
 
+    def test_launcher_defaults_to_isolated_preview(self):
+        import control_center as center
+        with patch.dict(os.environ,{},clear=True), patch.object(center.sys.stdin,"isatty",return_value=True), \
+                patch("builtins.input",return_value=""), patch("builtins.print"), \
+                patch.object(center,"password",return_value="a"*64), \
+                patch.object(center,"load",side_effect=AssertionError("live preferences")), \
+                patch("trimlight_offline.create_dashboard") as factory:
+            center.main()
+            factory.assert_called_once_with(center=True)
+            self.assertEqual(os.environ["TRIMLIGHT_OFFLINE"],"1")
+            self.assertNotIn("TRIMLIGHT_LIVE",os.environ)
+            factory.return_value.run.assert_called_once_with(host="127.0.0.1",port=5002,debug=False,
+                                                             use_reloader=False,load_dotenv=False)
+
+    def test_launcher_live_requires_explicit_choice_and_absent_flag(self):
+        import control_center as center
+        from trimlight_safety import OfflineError
+        config = dict(center.DEFAULT,pins=[fixtures.ENV["TRIMLIGHT_EDGE_PINS"]])
+        with patch.dict(os.environ,{"TRIMLIGHT_OFFLINE":"0"},clear=True), \
+                patch.object(center.sys.stdin,"isatty",return_value=True), \
+                patch("builtins.input",return_value="2"), patch("builtins.print"), \
+                patch.object(center,"password",return_value="a"*64) as password, \
+                patch.object(center,"load",return_value=config),patch("companion_app.main") as start:
+            with self.assertRaises(OfflineError):
+                center.main()
+            password.assert_not_called()
+            start.assert_not_called()
+            del os.environ["TRIMLIGHT_OFFLINE"]
+            center.main()
+            start.assert_called_once_with()
+            self.assertEqual(os.environ["TRIMLIGHT_EDGE_PINS"],config["pins"][0])
+
     def test_private_preferences(self):
         import control_center as center
         folder = self.root / "settings"

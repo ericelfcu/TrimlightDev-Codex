@@ -1,0 +1,15 @@
+# Trimlight Control Center · 1.0.0-rc.1
+
+Design, preview and schedule lighting from a desktop, phone or tablet.
+Start with **Preview only**. Use one host and one running instance.
+Physical operation requires independent enrollment, approval and review.
+
+* [Install, migrate, operate, back up and roll back](CONTROL_CENTER.md#installation)
+* [Feature inventory and architecture](CONTROL_CENTER.md)
+* [Acceptance evidence, known issues and owner checklist](ACCEPTANCE.md)
+* [Home HTTPS and certificate setup](MOBILE.md)
+* [Controller safety and diagnostics](COMPANION.md)
+* [Simulator and legacy storage reference](OFFLINE.md)
+
+This candidate requires owner validation. Automated tests use synthetic
+lighting, isolated files and fake controller responses.
