@@ -272,7 +272,8 @@ class CenterTests(unittest.TestCase):
         import control_center as center
         from trimlight_safety import OfflineError
         config = dict(center.DEFAULT,pins=[fixtures.ENV["TRIMLIGHT_EDGE_PINS"]])
-        with patch.dict(os.environ,{"TRIMLIGHT_OFFLINE":"0"},clear=True), \
+        with patch.dict(os.environ,{"TRIMLIGHT_OFFLINE":"0","USERPROFILE":str(self.root),
+                                    "HOME":str(self.root)},clear=True), \
                 patch.object(center.sys.stdin,"isatty",return_value=True), \
                 patch("builtins.input",return_value="2"), patch("builtins.print"), \
                 patch.object(center,"password",return_value="a"*64) as password, \
