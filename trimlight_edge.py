@@ -243,7 +243,7 @@ def compile_live(raw, layout):
     if not effect.get("overrides") and not effect.get("targets"):
         return clean_effect(effect)
     frame = static_frame(effect, size)
-    for region in effect["overrides"]:
+    for region in effect.get("overrides", ()):
         start, count = region["start"], region["count"]
         frame[start:start + count] = static_frame(region["effect"], count)
     if "targets" in effect:

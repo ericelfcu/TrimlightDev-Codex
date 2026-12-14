@@ -1,0 +1,215 @@
+"""Control Center acceptance tests. All storage and controller data are synthetic."""
+from copy import deepcopy
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import test_trimlight_companion as fixtures
+import trimlight_automation as plans
+import trimlight_library as lib
+from trimlight_companion import create_companion
+from trimlight_edge import compile_live, EdgeError, static_frame
+from trimlight_offline import OfflineAdapter
+from trimlight_simulator import expand
+
+
+def project():
+    runs = [dict(Zone=1, Name="A", Start=1, End=4, Count=4),
+            dict(Zone=2, Name="B", Start=5, End=12, Count=8)]
+    return dict(version=2, zones=runs, presets=dict(Glow=dict(Colors=["Red"], Targets=[[1,2],[7,9]])),
+                ids=dict(Glow=3), groups=lib.initial_groups(runs), motions={})
+
+
+class CenterTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.store = lib.LibraryStore(self.root/".simulator-data")
+        self.plans = plans.Plans(self.root/".companion-plans")
+        self.api = fixtures.Fake()
+        self.api.data.update(switchState=2, daily=[dict(enable=True)])
+        for name in ("http.client.HTTPSConnection.request", "trimlight_safety.read_credentials",
+                     "trimlight_safety.load_live_cli"):
+            guard = patch(name, side_effect=AssertionError(name))
+            guard.start()
+            self.addCleanup(guard.stop)
+        with patch.object(os, "environ", fixtures.ENV.copy()):
+            self.app = create_companion(store=self.store, plans=self.plans, api=self.api,
+                                        pause=lambda _: None, center=True)
+        self.app.testing = True
+
+    def test_variable_wiring_noncontiguous_targets(self):
+        doc = project()
+        adapter = OfflineAdapter(lib.snapshot(doc))
+        adapter.activate(3)
+        frame = [0xff0000]*2 + [0]*4 + [0xff0000]*3 + [0]*3
+        self.assertEqual(adapter.pixels(0), frame)
+        self.assertEqual(expand(compile_live(doc["presets"]["Glow"], adapter.zones)), frame)
+        animated = dict(doc["presets"]["Glow"], Mode=1)
+        adapter.start_preview(lib.compile_preset(animated, adapter.zones))
+        self.assertEqual(adapter.pixels(10), frame)
+        with self.assertRaises(EdgeError):
+            compile_live(animated, adapter.zones)
+
+    def test_map_validation_and_migration(self):
+        for spans in ([[0,1]], [[1,13]], [[1,3]], [[1,5]], [[1,3],[3,4]], [[True,4]]):
+            doc = project()
+            doc["groups"][0]["ranges"] = spans
+            with self.assertRaises(lib.LibraryError):
+                lib.validate(doc)
+        original = self.store.read()
+        groups = lib.initial_groups(lib.zones(original["document"]["zones"]))
+        groups[0].update(name="Entrance", points=[[0,0],[10000,10000]])
+        upgraded = lib.change(original["document"],"project",dict(groups=groups,motions={}))
+        saved = lib.snapshot(upgraded,original,"project")
+        self.store.commit(original, saved)
+        self.assertEqual(self.store.read(backup=True), original)
+        self.assertEqual(lib.LibraryStore(self.store.directory).read(), saved)
+        self.assertEqual(saved["identities"], original["identities"])
+        self.assertEqual(upgraded["presets"],original["document"]["presets"])
+        merged = lib.change(upgraded,"merge",dict(document=original["document"]))
+        self.assertEqual(merged, upgraded)
+        other = deepcopy(upgraded)
+        other["presets"]["Everyday"]["Mode"] = 1
+        with self.assertRaises(lib.LibraryError):
+            lib.change(upgraded,"merge",dict(document=other))
+
+    def test_weekly_reference_and_next_event(self):
+        original = self.store.read()
+        plan = self.plans.read(fixtures.KEY)
+        revision = lib.revision(plan)
+        plan["rules"].append(dict(identity=original["identities"]["Everyday"], enabled=True,
+                                  days=[6], start="02:30", end="04:00"))
+        self.plans.save(fixtures.KEY, plan, revision)
+        upcoming = plans.next_change(plan, datetime(2026,3,8,7,50,tzinfo=timezone.utc))
+        self.assertEqual(upcoming["time"], "2026-03-08T03:00-05:00")
+        after = lib.change(original["document"], "delete", dict(name="Everyday",confirm="Everyday"))
+        with self.assertRaisesRegex(lib.LibraryError, "weekly schedule"):
+            self.store.commit(original,lib.snapshot(after,original,"delete"))
+        self.assertEqual(original,self.store.read())
+
+    def test_center_browser(self):
+        from playwright.sync_api import sync_playwright, expect
+        errors = []
+        client = self.app.test_client()
+        def handle(route):
+            request = route.request
+            if not request.url.startswith(fixtures.ORIGIN + "/"):
+                errors.append("Unexpected network access")
+                route.abort()
+                return
+            headers = {"Authorization": fixtures.AUTH}
+            for key in ("x-csrf-token","content-type","origin"):
+                if key in request.headers:
+                    headers[key] = request.headers[key]
+            with patch.object(os, "environ", fixtures.ENV.copy()):
+                reply = client.open(request.url[len(fixtures.ORIGIN):], base_url=fixtures.ORIGIN,
+                                    headers=headers, method=request.method, data=request.post_data)
+            if reply.status_code >= 400:
+                errors.append((request.url, reply.status_code, reply.text[:160]))
+            route.fulfill(status=reply.status_code, headers=dict(reply.headers), body=reply.data)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=shutil.which("chromium"),
+                args=["--disable-background-networking","--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND"])
+            try:
+                context = browser.new_context(offline=True,service_workers="block",reduced_motion="reduce")
+                context.route("**/*",handle)
+                page = context.new_page()
+                page.set_default_timeout(5500)
+                page.on("pageerror",lambda err:errors.append(str(err)))
+                page.on("dialog",lambda d:d.accept(d.default_value or "Running") if d.type=="prompt" else d.accept())
+                page.goto(fixtures.ORIGIN + "/")
+                def go(view):
+                    page.click('nav a[href="#'+view+'"]')
+                    expect(page.locator("#"+view)).to_be_visible()
+                expect(page.locator("#cc-cards article")).to_have_count(6)
+                go("zones")
+                page.locator("#cc-groups button").first.click()
+                expect(page.locator("#cc-groups>div")).to_have_count(19)
+                page.locator("#cc-groups input").nth(1).fill("Entry")
+                page.locator("#cc-groups input").nth(3).fill("1-12")
+                expect(page.locator("#cc-save-map")).to_be_disabled()
+                page.locator("#cc-groups input").nth(3).fill("1-10")
+                expect(page.locator("#cc-impact")).to_contain_text("CandyCane")
+                page.click("#cc-save-map")
+                expect(page.locator("#cc-notice")).to_contain_text("Zone map saved")
+                go("designs")
+                page.click("#cc-new")
+                page.fill("#lib-name","Porch")
+                page.fill("#cc-tags","summer, weekend")
+                page.check("#cc-star")
+                page.click("#lib-save")
+                expect(page.locator("#lib-message")).to_contain_text("Saved locally")
+                go("home")
+                page.locator("#cc-favorites button").first.click()
+                page.select_option("#lib-base select","1")
+                page.fill("#lib-base input[type=number] >> nth=0","99")
+                page.click("#lib-preview")
+                expect(page.locator("#sim-map i")).to_have_count(387)
+                expect(page.locator("#sim-restore")).to_be_enabled()
+                page.click("#lib-save")
+                expect(page.locator("#lib-message")).to_contain_text("Saved locally")
+                self.assertEqual(self.store.read()["document"]["presets"]["Porch"]["Mode"], 1)
+                self.assertFalse(self.api.log)
+                go("home")
+                page.click("#edge-discover")
+                page.click("#edge-connect")
+                expect(page.locator("#edge-actual")).to_contain_text("Native timer")
+                page.locator("#cc-favorites button.physical").click()
+                expect(page.locator("#edge-restore")).to_be_enabled()
+                self.assertEqual(self.api.data["currentEffect"]["speed"],99)
+                page.click("#edge-restore")
+                expect(page.locator("#edge-actual")).to_contain_text("Native timer")
+                page.locator("#cc-favorites button",has_text="Schedule").click()
+                expect(page.locator("#edge-rules select")).to_have_count(1)
+                page.locator("#edge-rules input[type=checkbox]").first.check()
+                page.click("#edge-save")
+                expect(page.locator("#edge-result")).to_contain_text("Local plan saved")
+                self.assertEqual(self.plans.read(fixtures.KEY)["rules"][0]["identity"],
+                                 self.store.read()["identities"]["Porch"])
+                self.assertEqual(self.api.data["daily"],[dict(enable=True)])
+                self.assertEqual([op for op,_ in self.api.writes],["mode","preview","mode"])
+                self.assertFalse(errors,errors)
+            finally:
+                browser.close()
+
+    def test_private_backup_restore_and_corruption(self):
+        import center_backup
+        old = self.store.read()
+        document = project()
+        latest = lib.snapshot(document, old, "import")
+        self.store.commit(old, latest)
+        plan = self.plans.read(fixtures.KEY)
+        revision = lib.revision(plan)
+        plan["rules"].append(dict(identity=latest["identities"]["Glow"], enabled=True,
+                                  days=[0,1,2,3,4,5,6], start="21:00", end="02:00"))
+        self.plans.save(fixtures.KEY, plan, revision)
+        file = self.root / "test.tlbackup"
+        center_backup.backup(self.root, file)
+        restored = self.root / "restored"
+        center_backup.restore(file, restored)
+        self.assertEqual(center_backup.collect(restored),center_backup.collect(self.root))
+        with self.assertRaises(lib.LibraryError):
+            center_backup.restore(file, restored)
+        file.write_bytes(file.read_bytes().replace(b"Glow",b"Flow"))
+        with self.assertRaises(lib.LibraryError):
+            center_backup.restore(file, self.root/"invalid")
+        self.assertEqual(self.store.read(),latest)
+
+    def test_private_preferences(self):
+        import control_center as center
+        folder = self.root / "settings"
+        config = dict(center.DEFAULT, pins=[fixtures.ENV["TRIMLIGHT_EDGE_PINS"]])
+        center.save(folder, config)
+        self.assertEqual(center.load(folder),config)
+        for bad in (dict(password="private"),dict(pins=["fake"]),dict(pins=config["pins"]*2),
+                    dict(host="0.0.0.0"),dict(version=True)):
+            with self.assertRaises(ValueError):
+                center.save(folder,dict(config,**bad))
+        self.assertEqual(center.load(folder),config)
+        self.assertNotIn(fixtures.TOKEN,(folder/"settings.json").read_text())
