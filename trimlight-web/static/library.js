@@ -324,8 +324,12 @@
     ui('controls').disabled = false;
     msg('Edits stay local. Preview a draft before saving.');
   }
-  ui('list').onchange = () => edit(ui('list').value);
-  action('new', () => { edit(''); ui('name').focus(); });
+  const canLeave=()=>!window.centerEditor||window.centerEditor.canLeave();
+  ui('list').onchange = () => {
+    if(canLeave())edit(ui('list').value);
+    else ui('list').value=source||'';
+  };
+  action('new', () => { if(!canLeave())return;edit(''); ui('name').focus(); });
   action('reload', () => location.reload());
   action('play', async () => {
     await dashboardRequest('action',{method:'POST',body:JSON.stringify({command:'preset',name:source,revision,identity:identities[source]})});
@@ -340,11 +344,10 @@
   });
   async function save(operation, data) {
     if(operation==='edit' && window.centerEditor){
-      if(!confirm('Update '+data.source+' and its linked schedules? Cancel to save a variation instead.'))return;
       const previous=doc.presets[data.source];
       const layout=p=>p.Type==='Builtin'?'Builtin':p.Zones?'Zones':'Pattern';
-      if(layout(previous)!==layout(data.preset)&&
-          !confirm('Replace this layout and its lighting settings in every linked schedule? Cancel to save a variation instead.'))return;
+      const change=layout(previous)!==layout(data.preset)?'Replace the layout and settings of ':'Update ';
+      if(!confirm(change+data.source+' and its linked schedules? Cancel to save a variation instead.'))return;
     }
     await write(operation, data);
     await load(data.name);
@@ -355,6 +358,7 @@
     ...(source ? {source} : {}), name:ui('name').value.trim(), preset:draft()
   }));
   action('copy', () => {
+    if(!canLeave())return;
     const name = prompt('Name for the saved copy', source + ' copy');
     if (name) return save('duplicate',{source,name:name.trim()});
   });

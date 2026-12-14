@@ -211,6 +211,7 @@
   on('refresh',async()=>{
     if (dirty && !confirm('Discard unsaved schedule changes and reload?')) return;
     await review();show('Current controller state reviewed.');
+    document.dispatchEvent(new Event('cc-reviewed'));
   });
   on('pause',async()=>{ show((await request('pause')).message); await review(); });
   async function send(action,body,description) {

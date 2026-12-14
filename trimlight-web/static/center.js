@@ -84,6 +84,24 @@
   rate.value='1';
   rate.onchange=()=>document.dispatchEvent(new CustomEvent('cc-speed',{detail:Number(rate.value)}));
   tools.append(button('Restart',()=>document.dispatchEvent(new Event('cc-restart'))),rate);
+  cc('to-map').onclick=()=>photo.scrollIntoView({block:'start'});
+  tools.append(button('House view ↓',()=>photo.scrollIntoView({block:'start'})));
+  const photoTools=cc('photo-tools');
+  const toggle=button('Play animation',()=>$('sim-play').click());
+  const brightness=node('input');brightness.type='range';brightness.min=0;brightness.max=255;
+  const level=node('label','Preview brightness ');level.append(brightness);
+  brightness.onchange=()=>{
+    $('sim-level').value=brightness.value;
+    $('sim-level').dispatchEvent(new Event('change'));
+  };
+  const photoRate=rate.cloneNode(true);photoRate.value=rate.value;
+  photoRate.onchange=()=>{rate.value=photoRate.value;rate.onchange();};
+  document.addEventListener('cc-frame',()=>{
+    toggle.textContent=$('sim-play').textContent;
+    if(document.activeElement!==brightness)brightness.value=$('sim-level').value;
+    photoRate.value=rate.value;
+  });
+  photoTools.append(toggle,photoRate,level,button('LED strips',()=>{go('preview');$('sim').scrollIntoView();}));
   const extra=node('div');extra.className='cc-extra';
   extra.innerHTML=`<div class="lib-grid"><label>Category<input id="cc-category" maxlength="64"></label>
     <label>Tags (comma separated)<input id="cc-tags"></label><label>Favorite<input id="cc-star" type="checkbox"></label></div>
@@ -120,6 +138,7 @@
     }),350);
   }
   window.centerEditor={
+    canLeave:()=>!editing||confirm('Leave the unsaved Studio draft?'),
     open(raw){
       clearTimeout(previewTimer);editing=false;
       cc('category').value=raw.Category||'';
@@ -264,7 +283,7 @@
     cc('hint').textContent=(model.samples?'Sample library · check your installation before live use. ':'')+
       (favorites.length?'':names.length?'Mark favorites in the Studio to pin them here.':'Open the library to create your first preset.');
   }
-  cc('review').onclick=()=>{go('home');$('edge-refresh').click();};
+  cc('review').onclick=()=>{$('edge-refresh').click();};
   cc('source').onchange=cc('category-filter').onchange=cc('filter').onchange=cc('search').oninput=listing;
   // Logical coverage is a partition. Presets store the intervals, never indices.
   const total=()=>Number(doc.zones.at(-1).End);
@@ -288,7 +307,10 @@
         used.add(n);
       }
     }
-    if(used.size!==total())throw Error((total()-used.size)+' bulbs uncovered.');
+    if(used.size!==total()){
+      const missing=Array.from({length:total()},(_,i)=>i+1).filter(n=>!used.has(n));
+      throw Error(missing.length+' bulbs uncovered. Check '+missing.slice(0,10).join(', ')+(missing.length>10?'…':'.'));
+    }
     const previous=savedGroups();
     const changed=new Set();
     groups.forEach((g,i)=>{
@@ -493,8 +515,9 @@
   function activity(items){
     cc('events').replaceChildren(...items.map(e=>node('li',new Date(e.time).toLocaleTimeString()+' · '+e.message)));
   }
+  document.addEventListener('cc-reviewed',()=>{if(page==='designs')notice('Controller presets refreshed.');});
   document.addEventListener('cc-error',e=>{
-    cc('diagnostic').textContent=e.detail;
+    cc('diagnostic').textContent=e.detail;notice(e.detail);
     cc('events').prepend(node('li',e.detail));
   });
   document.addEventListener('cc-state',e=>{

@@ -35,7 +35,7 @@
       <details id="cc-shortcuts"><summary>Simulator shortcuts and Christmas editor</summary></details>
     </section>
     <section id="zones" hidden>
-      <article><h2>Logical zones</h2>
+      <article><div class="cc-row"><h2>Logical zones</h2><button id="cc-to-map">Map house photos ↓</button></div>
         <p>Group physical bulb numbers without changing wiring. Use ranges like 1-12, 27-32. Cover every bulb exactly once. Saved designs keep their original numbers.</p>
         <div id="cc-bands"></div><div id="cc-groups"></div>
         <div class="cc-row"><button id="cc-add">Add zone</button><button id="cc-merge">Merge selected</button>
@@ -53,7 +53,7 @@
       <div id="cc-studio"></div><details id="cc-catalog"><summary>Animation catalog · 197 modes and preview controls</summary></details>
     </section>
     <section id="plans" hidden>
-      <article><h2>Weekly lighting</h2><p id="cc-owner">Connect to review your local plan. Native timers are read-only. Test times below with the simulator clock.</p>
+      <article><h2>Weekly lighting</h2><p id="cc-owner">Connect to review your local plan. Native timers are read-only. Try local windows in the simulator below.</p>
         <p>Target zones by selecting a saved preset with fixed bulb ranges. The rest of the house turns off. Resolve conflicts by disabling or moving overlapping windows.</p></article>
       <div id="cc-weekly"></div>
       <article id="cc-test-week">
@@ -74,8 +74,8 @@
       <p id="cc-diagnostic"></p><button id="cc-rollback">Review previous library version</button></article>
       <div id="cc-files"></div>
     </section>
-    <article id="cc-photo" hidden><h2>House view</h2>
-      <p>Simulation only · choose a view, select a zone and tap along the roofline from lowest to highest bulb number. Add a point at every corner. Zoom and scroll to place points.</p>
+    <article id="cc-photo" hidden><h2>House photos · simulated lighting</h2><div class="cc-row" id="cc-photo-tools"></div>
+      <p>Simulation only · choose a view, select a zone and tap along the roofline from lowest to highest bulb number. Add a point at every corner. Use Replace selected photo to attach the original to migrated paths. Zoom and scroll to place points.</p>
       <div class="cc-row"><select id="cc-views" aria-label="House views"></select>
         <label>Zoom<input id="cc-zoom" type="range" min="1" max="8" step=".25" value="1"></label>
         <label><input id="cc-numbers" type="checkbox"> Bulb numbers</label>
@@ -86,7 +86,7 @@
         <label><input id="cc-replace-photo" type="checkbox"> Replace selected photo</label>
         <input id="cc-image" type="file" accept="image/png,image/jpeg,image/webp" aria-label="House photo"></div>
         <div class="cc-row"><select id="cc-path" aria-label="Zone to map"></select>
-        <button id="cc-undo-path">Undo path edit</button><button id="cc-clear-path">Clear path</button>
+        <button id="cc-rename-photo">Rename view</button><button id="cc-undo-path">Undo path edit</button><button id="cc-clear-path">Clear path</button>
         <button id="cc-save-photos" class="go">Save views</button><button id="cc-reset-photos">Reset draft</button></div>
         <details><summary>Private backup and photo removal</summary>
           <p>Photos stay in this browser. Export before changing devices or clearing site data.</p>

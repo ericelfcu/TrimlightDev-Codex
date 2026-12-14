@@ -22,22 +22,29 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
     });
   }
   async function transact(next,key=1){
+    const checksum=next?await digest(next):null;
     const db=await database();
-    try{return await new Promise((resolve,reject)=>{
-      const tx=db.transaction('album',next?'readwrite':'readonly'), store=tx.objectStore('album'), read=store.get(key);
-      tx.onabort=()=>reject(Error('Storage changed or full. Export your draft before reloading.'));
-      read.onsuccess=()=>{
-        if(!next)return;
-        if((read.result?.revision??0)!==album.revision){tx.abort();return;}
-        if(read.result)store.put(read.result,0);
-        store.put(next,1);
-      };
-      tx.oncomplete=()=>resolve(read.result);
-    });}finally{db.close();}
+    try{
+      const saved=await new Promise((resolve,reject)=>{
+        const tx=db.transaction('album',next?'readwrite':'readonly'), store=tx.objectStore('album'), read=store.get(key);
+        tx.onabort=()=>reject(Error('Storage changed or full. Export your draft before reloading.'));
+        read.onsuccess=()=>{
+          if(!next)return;
+          if((read.result?.payload.revision??0)!==album.revision){tx.abort();return;}
+          if(read.result)store.put(read.result,0);
+          store.put({payload:next,checksum},1);
+        };
+        tx.oncomplete=()=>resolve(read.result);
+      });
+      if(!next&&saved){
+        check(saved.checksum===await digest(saved.payload),'Stored views damaged. Recover from your exported backup.');
+        return saved.payload;
+      }
+    }finally{db.close();}
   }
   const validName=s=>typeof s==='string'&&s.trim()===s&&s.length>0&&s.length<=64&&!/[<>\x00-\x1f]/.test(s);
   function validate(data){
-    check(data?.version===1&&Array.isArray(data.views)&&data.views.length<=32);
+    check(data?.version===1&&Number.isSafeInteger(data.revision)&&data.revision>=0&&Array.isArray(data.views)&&data.views.length<=32);
     const names=new Set();
     for(const v of data.views){
       check(validName(v.name)&&!names.has(v.name.toLowerCase()),'Use unique photo names of up to 64 characters.');
@@ -101,14 +108,20 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
   }
   async function open(){
     busy=true;
-    let stored;try{stored=await transact();}finally{busy=false;}
+    let stored;
+    try{stored=await transact();}
+    catch(err){
+      report('Could not read saved views. Use Review previous views and export to a fresh private profile. No changes written.');
+      throw err;
+    }
+    finally{busy=false;}
     if(stored){validate(stored);album=stored;}
     if(album.views.length)await show(Math.max(0,album.views.findIndex(v=>v.name===album.selected)));
     initialized=true;
     await archive();
     if(!view&&album.views.length)await show(0);
   }
-  action('views',async()=>{await show(picker.selectedIndex);},'onchange');
+  action('views',async()=>{cc('replace-photo').checked=false;await show(picker.selectedIndex);},'onchange');
   action('image',async e=>{
     ready();
     const file=e.target.files[0];
@@ -131,6 +144,13 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
     cc('replace-photo').checked=false;cc('view-name').value='';
     mark();await show(index);
   },'onchange');
+  action('rename-photo',()=>{
+    check(view,'Select a view first.');
+    const name=prompt('New view name',view.name)?.trim();
+    if(!name)return;
+    check(validName(name)&&!album.views.some(v=>v!==view&&v.name.toLowerCase()===name.toLowerCase()),'Use a unique name.');
+    view.name=name;picker.selectedOptions[0].text=name+(view.photo?'':' · paths only');mark();
+  });
   action('delete-photo',async()=>{
     if(view&&confirm('Remove this photograph? Keep the paths for replacement or remove an empty view.')){
       view.photo=null;
@@ -189,8 +209,8 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
     });
   }
   function draw(){
-    if(!view){cc('coverage').textContent='';return;}
-    if(!image){cc('coverage').textContent='Paths retained · replace image to preview';return;}
+    if(!view){cc('coverage').textContent='No saved view selected';return;}
+    if(!image){cc('coverage').textContent='Paths retained · select Replace selected photo and choose the matching image';return;}
     const w=canvas.width,h=canvas.height;
     ctx.drawImage(image,0,0);ctx.fillStyle='#02081588';ctx.fillRect(0,0,w,h);
     if(view.total!==total()){cc('coverage').textContent='Wiring size mismatch · overlay paused';return;}
@@ -226,6 +246,7 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
     ready();
     const file=e.target.files[0];check(file&&file.size<=40000000);
     let data;try{data=JSON.parse(await file.text());}catch{throw Error('Invalid JSON backup.');}
+    check(data&&typeof data==='object');
     const {payload,checksum}=data;
     validate(payload);check(checksum===await digest(payload),'Photo backup checksum failed.');
     for(const v of payload.views){const b=await decode(v.photo);b?.close();}

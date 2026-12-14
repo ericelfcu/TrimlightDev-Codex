@@ -133,6 +133,11 @@ class CenterTests(unittest.TestCase):
             go("designs")
             cards=page.locator("#cc-cards article")
             expect(cards).to_have_count(31)
+            page.select_option("#cc-source","Controller")
+            expect(cards).to_have_count(24)
+            page.select_option("#cc-source","Local")
+            expect(cards).to_have_count(7)
+            page.select_option("#cc-source","All sources")
             page.fill("#cc-search","Christmas Eric 1")
             expect(cards).to_have_count(3)
             exact=page.locator('[data-native-id="7"]')
@@ -263,12 +268,32 @@ class CenterTests(unittest.TestCase):
                 expect(page.locator("#cc-coverage")).to_contain_text(("49" if not i else "20")+" / 387")
                 page.click("#cc-save-photos")
                 expect(page.locator("#cc-photo-status")).to_contain_text("Views saved")
+            self.restart_host()
             page.reload()
             expect(page.locator("#cc-views option")).to_have_count(2)
             expect(page.locator("#cc-coverage")).to_contain_text("20 / 387")
+            stale=page.context.new_page()
+            stale.on("dialog",lambda d:d.accept())
+            stale.goto(fixtures.ORIGIN+"/#zones")
+            expect(stale.locator("#cc-views option")).to_have_count(2)
             page.select_option("#cc-views","0")
             expect(page.locator("#cc-coverage")).to_contain_text("49 / 387")
-            page.check("#cc-numbers")
+            # Observe the actual canvas rather than a second copy of its interpolation.
+            arcs=page.evaluate("""()=>{
+                const ctx=document.querySelector('#cc-canvas').getContext('2d');
+                const before=ctx.arc,points=[];
+                ctx.arc=function(x,y,...args){points.push([x,y]);before.call(this,x,y,...args);};
+                document.querySelector('#cc-numbers').click();
+                ctx.arc=before;
+                return points;
+            }""")
+            self.assertEqual(len(arcs),49)
+            import math
+            first,last=arcs[0],arcs[19]
+            step=(last[0]-first[0]+last[1]-first[1])/19
+            for a,b in zip(arcs[:19],arcs[1:20]):
+                self.assertAlmostEqual(abs(b[0]-a[0])+abs(b[1]-a[1]),step,delta=.1)
+            self.assertAlmostEqual(math.dist(arcs[20],arcs[21])*28,math.dist(arcs[20],arcs[-1]),delta=.1)
             page.click("#cc-clear-path")
             expect(page.locator("#cc-coverage")).to_contain_text("29 / 387")
             page.click("#cc-undo-path")
@@ -287,6 +312,9 @@ class CenterTests(unittest.TestCase):
                 expect(page.locator("#cc-photo-status")).to_contain_text(message)
             page.click("#cc-save-photos")
             expect(page.locator("#cc-photo-status")).to_contain_text("Views saved")
+            stale.click("#cc-save-photos")
+            expect(stale.locator("#cc-photo-status")).to_contain_text("Storage changed")
+            stale.close()
             page.locator("#cc-groups button").first.click()
             page.click("#cc-save-map")
             expect(page.locator("#cc-notice")).to_contain_text("Zone map saved")
@@ -329,6 +357,31 @@ class CenterTests(unittest.TestCase):
             self.assertFalse(self.plans.path.exists())
         self.browser(scenario)
 
+    def test_logical_studio_variation(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            go("designs")
+            page.on("dialog",lambda d:d.accept("Upper and Lower") if d.type=="prompt" else d.accept())
+            page.locator("#cc-cards article").filter(has_text="Nebraska").get_by_text("Edit",exact=True).click()
+            page.locator("#lib-overrides").evaluate("el=>el.closest('details').open=true")
+            for index,mode in enumerate(("1","6")):
+                page.select_option("#lib-section",str(index))
+                page.click("#lib-add-section")
+                page.locator("#lib-sections select").last.select_option(mode)
+            page.click("#lib-preview")
+            expect(page.locator("#sim-restore")).to_be_enabled()
+            page.get_by_text("Save variation",exact=True).click()
+            expect(page.locator("#lib-message")).to_contain_text("Saved locally")
+            saved=self.store.read()["document"]["presets"]
+            self.assertEqual(saved["Nebraska"],lib.samples()["presets"]["Nebraska"])
+            self.assertEqual([s["effect"]["Mode"] for s in saved["Upper and Lower"]["Sections"]],[1,6])
+            go("designs")
+            page.fill("#cc-search","Upper and Lower")
+            expect(page.locator("#cc-cards")).to_contain_text("Preview only")
+            expect(page.locator("#cc-cards button.physical")).to_have_count(0)
+            self.assertFalse(self.api.log)
+        self.browser(scenario)
+
     def test_center_browser(self):
         self.browser()
 
@@ -336,6 +389,12 @@ class CenterTests(unittest.TestCase):
         from playwright.sync_api import sync_playwright, expect
         errors = []
         client = self.app.test_client()
+        def restart():
+            nonlocal client
+            with patch.object(os,"environ",fixtures.ENV.copy()):
+                client=create_companion(store=self.store,plans=self.plans,api=self.api,
+                                        pause=lambda _:None,center=True).test_client()
+        self.restart_host=restart
         def handle(route):
             request = route.request
             if not request.url.startswith(fixtures.ORIGIN + "/"):
