@@ -319,8 +319,15 @@ class Companion:
             target = manual(preset(record, plan["rules"][current[0]]["identity"]))
         else:
             target = dict(mode=0, effect=None)
+        actual = playback(data)
         self.generation += 1
-        result = self.edge.apply(row, data, target)
+        try:
+            result = self.edge.apply(row, data, target)
+        except ActivationError as error:
+            if error.attempted:
+                self.last = None
+                self.remember(actual, data)
+            raise
         self.record("Schedule · verified " + ("preset playback" if current else "Off"))
         arm.update(state=state_hash(result), occurrence=current)
 

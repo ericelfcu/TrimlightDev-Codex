@@ -43,7 +43,7 @@
     pending = true;
     try {
       if (!rows.length) build((await api('zones')).zones);
-      const frame = await api('frame?tick=' + Math.floor(tick));
+      const frame = await api('frame?tick=' + Math.floor(tick) + (document.getElementById('cc')?'&catalog=1':''));
       if (frame.bulbs.length !== bulbs.length) throw Error('Unexpected bulb count');
       frame.bulbs.forEach((c,i) => {
         if (bulbs[i].rgb === c) return;

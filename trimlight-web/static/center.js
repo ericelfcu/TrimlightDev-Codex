@@ -54,6 +54,10 @@
     for(const child of controls.children) child.hidden=libraryPage;
     wiring.hidden=page!=='zones';files.hidden=page!=='settings';
     files.open=page==='settings';
+    if(!libraryPage){
+      $('lib-builtin-fields').hidden=$('lib-type').value!=='Builtin';
+      effects.hidden=!$('lib-builtin-fields').hidden;
+    }
     $('lib-title').textContent=page==='settings'?'Backups and imports':page==='zones'?'Physical wiring':'Preset & animation studio';
     if(edge) {
       place(edge,page==='plans'?cc('weekly'):page==='zones'?cc('physical'):cc('live'),true);
@@ -145,11 +149,13 @@
   const baseFields=()=>$('lib-base').querySelectorAll('select,input');
   cc('apply-motion').onclick=()=>{
     const m=motions[cc('motion').value]; if(!m)return;
-    const [mode,speed]=baseFields(); mode.value=m.Mode;speed.value=m.Speed;changed();
+    const [mode,speed]=baseFields(); mode.value=Number(m.Mode);speed.value=m.Speed;changed();
   };
   cc('save-motion').onclick=run(async()=>{
     const name=prompt('Name for this reusable mode and speed');
-    if(!name||Object.hasOwn(motions,name))return;
+    if(!name)return;
+    if(Object.hasOwn(motions,name))throw Error('Animation name already used.');
+    if(!baseFields()[1].checkValidity())throw Error('Check speed.');
     const [mode,speed]=baseFields();
     const next={...motions,[name]:{Mode:+mode.value,Speed:+speed.value}};
     // Keep the unsaved draft open. Advance only to the revision just written.
@@ -158,20 +164,22 @@
   });
   function openEditor(name) {
     if(editing&&!confirm('Leave the unsaved draft?'))return false;
+    if(!model||controls.disabled)throw Error('Wait for the library or recover it in Settings.');
     go('studio');lib.edit(name);return true;
   }
-  cc('new').onclick=()=>openEditor('');
+  cc('new').onclick=run(()=>openEditor(''));
   function card(name){
     const p=doc.presets[name], art=node('article'), bar=node('div'), buttons=row();
-    const colors=p.Zones?Object.values(p.Zones):p.Colors;
+    const colors=p.Zones?Object.entries(p.Zones).sort(([a],[b])=>a-b).map(([,v])=>v):p.Colors||[];
     bar.className='strand';
-    for(let i=0;i<24;i++){
+    for(let i=0;colors.length&&i<24;i++){
       const color=colors[Math.floor(i/(p.Zones?1:Number(p.BulbsPerColor||1)))%colors.length];
       const bulb=node('i');
       bulb.style.color=color.startsWith('#')?color:'#'+model.colors[color].toString(16).padStart(6,'0');
       bar.append(bulb);
     }
     const id=model.identities[name], rev=model.revision;
+    if(!colors.length)bar.textContent='Built-in animation · '+p.Mode;
     art.append(bar,node('strong',(p.Favorite?'★ ':'')+name),
       node('small',[p.Category,...(p.Tags||[]),animated(p)?'Animated':'Static'].filter(Boolean).join(' · ')));
     if(model.limits?.[name]) art.append(node('p',model.limits[name]));
@@ -187,7 +195,7 @@
     }
     art.append(buttons);return art;
   }
-  const animated=p=>Number(p.Mode||0)>0||Object.values(p.ZoneEffects||{}).some(e=>Number(e.Mode||0)>0);
+  const animated=p=>p.Type==='Builtin'||Number(p.Mode||0)>0||Object.values(p.ZoneEffects||{}).some(e=>Number(e.Mode||0)>0);
   function listing(){
     if(!doc)return;
     const term=cc('search').value.trim().toLowerCase(), filter=cc('filter').value;
@@ -361,7 +369,7 @@
   });
   cc('clear-path').onclick=run(()=>mutate(()=>groups[cc('path').selectedIndex].points=[]));
   function drawPhoto(){
-    if(!image||photo.hidden)return;
+    if(!image||photo.hidden||cc('save-map').disabled)return;
     const c=cc('canvas'),ctx=c.getContext('2d');
     ctx.drawImage(image,0,0,c.width,c.height);
     ctx.fillStyle='#02081580';ctx.fillRect(0,0,c.width,c.height);
@@ -383,7 +391,7 @@
     if(!dirty){groups=clone(savedGroups());selected.clear();renderMap();}
     motions=clone(doc.motions||{});
     cc('motion').replaceChildren(...Object.keys(motions).map(n=>new Option(n,n)));
-    cc('total').textContent=groups.length+' zones · '+total()+' bulbs';
+    cc('total').textContent=savedGroups().length+' zones · '+total()+' bulbs';
     $('sim').querySelector('h2').textContent=doc.zones.length+' wiring runs · '+total()+' bulbs';
     summary.querySelector('p').textContent=doc.zones.length+' physical runs in wiring order.';
     wiring.querySelector('summary').textContent='Wiring names and boundaries';

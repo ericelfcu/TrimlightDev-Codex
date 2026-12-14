@@ -152,7 +152,11 @@ def validate_groups(groups, total):
 def compile_preset(raw, layout):
     """Translate the source definition into a simulator-only playback snapshot."""
     fields = {"Colors", "Brightness", "Speed", "Mode", "BulbsPerColor"}
-    require(isinstance(raw, dict) and raw.keys() <= fields | {"Type","Description","Zones","ZoneEffects","Targets","Favorite","Category","Tags"},
+    require(isinstance(raw, dict), "Expected a preset.")
+    if raw.get("Type") == "Builtin":
+        fields = {"Brightness","Speed","Mode","PixelLen","Reverse"}
+        require(not raw.keys() & {"Zones","ZoneEffects","Targets"}, "Built-ins are whole-house effects.")
+    require(raw.keys() <= fields | {"Type","Description","Zones","ZoneEffects","Targets","Favorite","Category","Tags"},
             "Unsupported preset fields. Import lighting settings only.")
     require(type(raw.get("Favorite", False)) is bool, "Invalid favorite.")
     if "Category" in raw:
@@ -161,9 +165,14 @@ def compile_preset(raw, layout):
     require(isinstance(tags, list) and len(tags) <= 20 and
             len({label(tag).casefold() for tag in tags}) == len(tags), "Use distinct tags.")
     kind = raw.get("Type", "Zones" if "Zones" in raw else "Pattern")
-    require(kind in ("Zones", "Zone", "Pattern"), "Unsupported preset type.")
+    require(kind in ("Zones", "Zone", "Pattern", "Builtin"), "Unsupported preset type.")
     if raw.get("Description", "") != "":
         label(raw["Description"], 512)
+    if kind == "Builtin":
+        require(type(raw.get("Reverse")) is bool, "Choose an animation direction.")
+        return dict(category=0, mode=number(raw.get("Mode"),0,179),
+                    speed=number(raw.get("Speed")), brightness=number(raw.get("Brightness")),
+                    pixelLen=number(raw.get("PixelLen"),1,90), reverse=raw["Reverse"])
     if "Colors" in raw:
         base_effect(raw)
     if kind == "Pattern":
@@ -288,7 +297,7 @@ def change(current, operation, data):
             ids[name] = next((i for i in range(3,256) if i not in ids.values()), None)
         defs[name] = deepcopy(defs[source]) if operation == "duplicate" else data["preset"]
     if operation in ("create","edit") and isinstance(data["preset"], dict) and (
-            data["preset"].keys() & {"Favorite","Category","Tags","Targets"}) and doc["version"] == 1:
+            data["preset"].keys() & {"Favorite","Category","Tags","Targets","PixelLen"}) and doc["version"] == 1:
         doc.update(version=2, groups=initial_groups(zones(doc["zones"])), motions={})
     return validate(doc)
 

@@ -147,8 +147,8 @@ class OfflineAdapter:
             self.clear_zones()
         self.preview = self.snapshot = None
 
-    def pixels(self, tick):
-        frame = (self.preview or self.edge).frame(tick, self.zones[-1]["End"])
+    def pixels(self, tick, *, catalog=False):
+        frame = (self.preview or self.edge).frame(tick, self.zones[-1]["End"], catalog=catalog)
         if self.control and self.mode() == "Manual":
             for i, zone in enumerate(self.zones):
                 if i in self.disabled or i in self.paint:
@@ -156,8 +156,8 @@ class OfflineAdapter:
                     frame[zone["Start"]-1:zone["End"]] = [color] * zone["Count"]
         return frame
 
-    def frame(self, tick):
-        frame = self.pixels(tick)
+    def frame(self, tick, *, catalog=False):
+        frame = self.pixels(tick, catalog=catalog)
         if self.master != 255:
             frame = [sum((((c >> s) & 255) * self.master // 255) << s
                          for s in (16, 8, 0)) for c in frame]
@@ -550,7 +550,7 @@ def query(sim, path, args, catalog):
         tick = args.get("tick", "0")
         if not re.fullmatch("[0-9]{1,12}", tick):
             raise ValueError("Invalid animation tick")
-        return sim.frame(int(tick))
+        return sim.frame(int(tick), catalog=args.get("catalog") == "1")
     if path == "health":
         return dict(offline=True)
     if path == "controller":
@@ -564,7 +564,7 @@ def query(sim, path, args, catalog):
     if path == "animations":
         return dict(custom=catalog["custom"], builtin=catalog["builtin"])
     if path == "animation-presets":
-        return dict(presets=list(sim.document["presets"]))
+        return dict(presets=[k for k,v in sim.document["presets"].items() if v.get("Type") != "Builtin"])
     if path == "animation-preview/preset":
         raw = sim.document["presets"][args["name"]]
         colors = raw.get("Colors")

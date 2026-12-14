@@ -50,7 +50,13 @@
     <div class="lib-grid">
       <label>Preset name<input id="lib-name" maxlength="64"></label>
       <label>Description<input id="lib-description" maxlength="512"></label>
-      <label>Layout<select id="lib-type"><option value="Pattern">Repeating pattern</option><option value="Zones">Color per zone</option></select></label>
+      <label>Layout<select id="lib-type"><option value="Pattern">Repeating pattern</option><option value="Zones">Color per zone</option><option value="Builtin">Built-in animation</option></select></label>
+    </div>
+    <div id="lib-builtin-fields" class="lib-grid" hidden>
+      <label>Animation<select id="lib-builtin"></select></label>
+      <label>Pixel length<input type="number" min="1" max="90" id="lib-length" value="10"></label>
+      <label>Reverse direction<input type="checkbox" id="lib-reverse"></label>
+      <span>Whole house only. Preview illustrates movement, not firmware colors.</span>
     </div>
     <div id="lib-base" class="lib-grid"></div>
     <details>

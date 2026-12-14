@@ -8,7 +8,7 @@
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  let doc, revision, identities, palette, animations, source, base, regions;
+  let doc, revision, identities, palette, animations, builtins, source, base, regions;
   const msg = (text, error=false) => {
     ui('message').textContent = text;
     ui('message').dataset.error = error ? 'yes' : 'no';
@@ -128,9 +128,12 @@
     ui('list').value = name || '';
     ui('name').value = name || '';
     ui('description').value = raw.Description || '';
-    ui('type').value = raw.Zones ? 'Zones' : 'Pattern';
+    ui('type').value = raw.Type==='Builtin'?'Builtin':raw.Zones?'Zones':'Pattern';
+    ui('builtin').value=String(Number(raw.Type==='Builtin'?raw.Mode:0));
+    ui('length').value=raw.PixelLen||10;
+    ui('reverse').checked=!!raw.Reverse;
     for (const id of ['play','delete','copy']) ui(id).disabled = !source;
-    base = effect(ui('base'), raw);
+    base = effect(ui('base'), raw.Type==='Builtin'?{Mode:0,Speed:raw.Speed,Brightness:raw.Brightness}:raw);
     ui('overrides').replaceChildren();
     const zoneColors = zoneMap(raw.Zones);
     const zoneEffects = zoneMap(raw.ZoneEffects);
@@ -160,11 +163,27 @@
   }
   ui('type').onchange = () => {
     const zoned = ui('type').value === 'Zones';
-    base.layout(zoned);
+    const builtin=ui('type').value==='Builtin';
+    ui('builtin-fields').hidden=!builtin;
+    ui('base').querySelector('select').parentElement.hidden=builtin;
+    ui('overrides').closest('details').hidden=builtin;
+    base.layout(zoned||builtin);
+    document.querySelectorAll('#cc-motion,#cc-apply-motion,#cc-save-motion,#lib-targets').forEach(item=>{
+      (item.id==='lib-targets'?item.closest('details'):item).hidden=builtin;
+    });
     for (const row of regions) row.color.parentElement.hidden = !zoned;
   };
   function draft() {
     const zoned = ui('type').value === 'Zones';
+    if(ui('type').value==='Builtin'){
+      const values=ui('base').querySelectorAll('input[type=number]');
+      const builtin={Type:'Builtin',Mode:Number(ui('builtin').value),Speed:values[0].valueAsNumber,
+        Brightness:values[1].valueAsNumber,PixelLen:ui('length').valueAsNumber,Reverse:ui('reverse').checked,
+        Description:ui('description').value};
+      window.centerEditor?.apply(builtin);
+      delete builtin.Targets;
+      return builtin;
+    }
     const preset = base.values(zoned);
     if (zoned !== !!preset.Zones) {
       preset.Type = zoned ? 'Zones' : 'Pattern';
@@ -349,6 +368,8 @@
   }
   read('animations').then(catalog => {
     animations = catalog.custom;
+    builtins=catalog.builtin;
+    ui('builtin').replaceChildren(...builtins.map(a=>new Option(a.name,a.mode)));
     const christmas = document.getElementById('christmas-animation-mode');
     for (const mode of animations) {
       if (![...christmas.options].some(o => Number(o.value) === mode.mode)) {
