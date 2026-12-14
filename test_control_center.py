@@ -1,4 +1,5 @@
 """Control Center acceptance tests. All storage and controller data are synthetic."""
+import base64
 from copy import deepcopy
 from datetime import datetime, timezone
 import os
@@ -55,6 +56,16 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(adapter.pixels(10), frame)
         with self.assertRaises(EdgeError):
             compile_live(animated, adapter.zones)
+
+    def test_builtin_variation(self):
+        source = self.store.read()["document"]
+        preset = dict(Type="Builtin", Mode=4, Speed=89, Brightness=81, PixelLen=8, Reverse=True)
+        doc = lib.change(source, "create", dict(name="Motion",preset=preset))
+        self.assertEqual(doc["version"],2)
+        expected = dict(category=0,mode=4,speed=89,brightness=81,pixelLen=8,reverse=True)
+        self.assertEqual(compile_live(preset,lib.zones(doc["zones"])),expected)
+        with self.assertRaises(lib.LibraryError):
+            lib.change(source,"create",dict(name="Bad",preset=dict(preset,Targets=[[1,2]])))
 
     def test_map_validation_and_migration(self):
         for spans in ([[0,1]], [[1,13]], [[1,3]], [[1,5]], [[1,3],[3,4]], [[True,4]]):
@@ -128,7 +139,16 @@ class CenterTests(unittest.TestCase):
                     page.click('nav a[href="#'+view+'"]')
                     expect(page.locator("#"+view)).to_be_visible()
                 expect(page.locator("#cc-cards article")).to_have_count(6)
+                expect(page.locator("#cc-hint")).to_contain_text("Sample library")
                 go("zones")
+                page.click("#cc-add")
+                expect(page.locator("#cc-save-map")).to_be_disabled()
+                page.click("#cc-undo")
+                page.locator("#cc-groups input[type=checkbox]").nth(0).check()
+                page.locator("#cc-groups input[type=checkbox]").nth(2).check()
+                page.click("#cc-merge")
+                expect(page.locator("#cc-groups>div")).to_have_count(17)
+                page.click("#cc-undo")
                 page.locator("#cc-groups button").first.click()
                 expect(page.locator("#cc-groups>div")).to_have_count(19)
                 page.locator("#cc-groups input").nth(1).fill("Entry")
@@ -136,8 +156,14 @@ class CenterTests(unittest.TestCase):
                 expect(page.locator("#cc-save-map")).to_be_disabled()
                 page.locator("#cc-groups input").nth(3).fill("1-10")
                 expect(page.locator("#cc-impact")).to_contain_text("CandyCane")
+                png = page.evaluate("document.createElement('canvas').toDataURL().split(',')[1]")
+                page.set_input_files('#cc-image', dict(name="test.png", mimeType="image/png",
+                                                        buffer=base64.b64decode(png)))
+                page.click("#cc-canvas",position=dict(x=10,y=10))
+                page.click("#cc-canvas",position=dict(x=120,y=45))
                 page.click("#cc-save-map")
                 expect(page.locator("#cc-notice")).to_contain_text("Zone map saved")
+                self.assertEqual(len(self.store.read()["document"]["groups"][0]["points"]),2)
                 go("designs")
                 page.click("#cc-new")
                 page.fill("#lib-name","Porch")
@@ -156,6 +182,15 @@ class CenterTests(unittest.TestCase):
                 expect(page.locator("#lib-message")).to_contain_text("Saved locally")
                 self.assertEqual(self.store.read()["document"]["presets"]["Porch"]["Mode"], 1)
                 self.assertFalse(self.api.log)
+                go("settings")
+                with page.expect_event("load"):
+                    page.click("#cc-rollback")
+                expect(page.locator("#cc-cards article")).to_have_count(7)
+                self.assertEqual(int(self.store.read()["document"]["presets"]["Porch"].get("Mode",0)),0)
+                with page.expect_event("load"):
+                    page.click("#cc-rollback")
+                page.wait_for_function("document.querySelector('#cc-cards').childElementCount===7")
+                self.assertEqual(self.store.read()["document"]["presets"]["Porch"]["Mode"],1)
                 go("home")
                 page.click("#edge-discover")
                 page.click("#edge-connect")
@@ -200,6 +235,24 @@ class CenterTests(unittest.TestCase):
         with self.assertRaises(lib.LibraryError):
             center_backup.restore(file, self.root/"invalid")
         self.assertEqual(self.store.read(),latest)
+
+    def test_backup_plans_before_first_library_edit(self):
+        import center_backup
+        key = fixtures.KEY
+        plan = self.plans.read(key)
+        revision = lib.revision(plan)
+        identity = self.store.read()["identities"]["Everyday"]
+        plan["rules"].append(dict(identity=identity, enabled=True, days=[2], start="12:00", end="13:00"))
+        self.plans.save(key,plan,revision)
+        file = self.root/"example.tlbackup"
+        center_backup.backup(self.root,file)
+        center_backup.restore(file,self.root/"copy")
+        self.assertEqual(center_backup.collect(self.root/"copy")["plans"][key],plan)
+        revision = lib.revision(plan)
+        plan["rules"][0]["identity"] = "0"*32
+        self.plans.save(key,plan,revision)
+        with self.assertRaises(lib.LibraryError):
+            center_backup.collect(self.root)
 
     def test_private_preferences(self):
         import control_center as center

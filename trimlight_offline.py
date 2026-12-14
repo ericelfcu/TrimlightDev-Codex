@@ -435,7 +435,7 @@ def _dashboard(store, companion, mobile=None, center=False):
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; script-src 'self'; style-src 'self'; "
-            "img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         if g.get("signin"):
             # A no-referrer form POST can produce a null Origin in Chromium.
             response.headers["Referrer-Policy"] = "same-origin"

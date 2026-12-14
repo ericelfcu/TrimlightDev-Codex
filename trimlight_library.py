@@ -242,6 +242,8 @@ def validate(document):
         used.add(key)
         require(type(ids[name]) is int and 3 <= ids[name] <= 255, "Invalid preset ID.")
         compile_preset(definition, layout)
+        require(extended or not definition.keys() & {"Favorite","Category","Tags","Targets","PixelLen"},
+                "Use version 2 for metadata, targets or built-in effects.")
     require(len(set(ids.values())) == len(ids), "Duplicate preset ID.")
     require(len(encode(document)) <= LIMIT, "Library exceeds 48 KiB.")
     return document

@@ -69,3 +69,7 @@ body:has(#cc){margin:0;padding:0;background:#0b1220;color:#e9f1fb;font:16px/1.45
 }
 #cc .cc-row>*{max-width:100%;min-width:0;overflow-wrap:anywhere}
 #cc input[type=file]{display:block;width:100%}
+#cc-events:empty::before{content:"No recent controller activity";color:#b6c7dd}
+#cc [aria-invalid=true]{outline:2px solid #ff9a88}
+#cc #cc-favorites{margin-bottom:20px}
+#cc .strand{padding-inline:5px}

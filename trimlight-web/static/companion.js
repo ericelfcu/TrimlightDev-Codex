@@ -205,6 +205,10 @@
   });
   on('pause',async()=>{ show((await request('pause')).message); await review(); });
   async function send(action,body,description) {
+    if(action==='preset'){
+      const name=Object.keys(library.identities).find(k=>library.identities[k]===body.identity);
+      if(library.document.presets[name]?.Targets)description+=' Unselected bulbs will turn off.';
+    }
     if (!confirm(state.name+' · '+state.key.slice(0,12)+'\n'+description)) return;
     const response=await request(action,{...body,confirm:true,state:state.state,
       planRevision:state.planRevision,revision:state.revision});

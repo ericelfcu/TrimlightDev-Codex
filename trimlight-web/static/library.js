@@ -304,6 +304,12 @@
     document.getElementById('sim-map').scrollIntoView();
   });
   async function save(operation, data) {
+    if(operation==='edit' && window.centerEditor){
+      const previous=doc.presets[data.source];
+      const layout=p=>p.Type==='Builtin'?'Builtin':p.Zones?'Zones':'Pattern';
+      if(layout(previous)!==layout(data.preset)&&
+          !confirm('Replace this layout and its lighting settings in every linked schedule? Cancel to save a variation instead.'))return;
+    }
     await write(operation, data);
     await load(data.name);
     await Promise.all([refreshSchedules(), loadAnimationLibrary()]);

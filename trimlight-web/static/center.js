@@ -73,7 +73,10 @@
     window.scrollTo(0,0);
     link.scrollIntoView({inline:'nearest',block:'nearest'});
   }
-  function go(key){location.hash=key;route();}
+  function go(key){
+    if(location.hash!=='#'+key)history.pushState(null,'','#'+key);
+    route();
+  }
   window.addEventListener('hashchange',route);
   const tools=$('sim-play').parentElement;
   const rate=node('select');rate.setAttribute('aria-label','Preview speed');
@@ -127,6 +130,10 @@
         const label=node('label',group.name), input=node('input');input.type='checkbox';
         input.onchange=()=>{
           const rows=savedGroups().filter((_,i)=>$('lib-targets').querySelectorAll('input')[i].checked);
+          if(pinned&&!confirm('Replace fixed bulb ranges '+rangesText(pinned)+' with '+
+            (rows.length?rangesText(rows.flatMap(g=>g.ranges)):'the whole house')+'?')){
+            targets(pinned);return;
+          }
           targets(rows.length?rows.flatMap(g=>g.ranges):undefined);
           changed();
         };
@@ -142,7 +149,7 @@
       if(pinned)raw.Targets=pinned;
     }
   };
-  cc('whole').onclick=()=>{targets();changed();};
+  cc('whole').onclick=()=>{if(!pinned||confirm('Remove fixed ranges and light the whole house?')){targets();changed();}};
   controls.addEventListener('input',e=>{
     if(e.target!==$('lib-list') && !files.contains(e.target) && !wiring.contains(e.target) && e.target!==cc('motion')) changed();
   });
@@ -209,7 +216,10 @@
     if(!matches.length)cc('cards').append(node('p','No presets match this filter.'));
     const favorites=names.filter(n=>doc.presets[n].Favorite);
     cc('favorites').replaceChildren(...favorites.map(card));
-    if(!favorites.length)cc('favorites').append(node('p','Mark a favorite in the Studio for quick access here.'));
+    cc('quick-title').textContent=favorites.length?'Favorites':'Try a preset';
+    if(!favorites.length)cc('favorites').append(...names.slice(0,3).map(card));
+    cc('hint').textContent=(model.samples?'Sample library · check your installation before live use. ':'')+
+      (favorites.length?'':names.length?'Mark favorites in the Studio to pin them here.':'Open the library to create your first preset.');
   }
   cc('filter').onchange=cc('search').oninput=listing;
   // Logical coverage is a partition. Presets store the intervals, never indices.
@@ -226,6 +236,7 @@
     const used=new Set();
     const names=new Set();
     for(const g of groups){
+      if(!g.ranges.length)throw Error('Add a bulb range to '+g.name+'.');
       if(!g.name.trim()||names.has(g.name.trim().toLowerCase()))throw Error('Use distinct names.');
       names.add(g.name.trim().toLowerCase());
       for(const n of flatten(g)){
@@ -245,7 +256,9 @@
       const p=doc.presets[n];
       return changed.size&&(!p.Targets||flatten({ranges:p.Targets}).some(b=>changed.has(b)));
     });
-    return used.size+' bulbs covered. '+(affected.length?'Review '+affected.join(', ')+
+    const ids=new Set(affected.map(n=>model.identities[n]));
+    const rules=actual?.plan.rules.filter(rule=>ids.has(rule.identity)).length;
+    return used.size+' bulbs covered. '+(rules?rules+' linked weekly rules on the reviewed controller. ':'')+(affected.length?'Review '+affected.join(', ')+
       '. Their scenes, animations and scheduled playback keep the original bulb numbers. Reopen a preset to retarget it.':'No design needs remapping.');
   }
   function checkMap(){
@@ -347,7 +360,7 @@
   });
   cc('map-import').onchange=run(async()=>{
     const file=cc('map-import').files[0];
-    if(!file||file.size>48000)throw Error('Select a zone map under 48 KB.');
+    if(!file||file.size>65536)throw Error('Select a zone map up to 64 KiB.');
     const result=await dashboardRequest('map/validate',{method:'POST',body:await file.text()});
     const data=await result.json();mutate(()=>groups=data.groups);
   });
@@ -414,7 +427,11 @@
     cc('current').textContent=actual?$('edge-actual').textContent:'Not verified';
     cc('match').textContent='';cc('next').textContent='No verified local plan';
     cc('native').replaceChildren(node('h2','Controller references'));
-    if(!actual)return;
+    if(!actual){
+      cc('owner').textContent='Review the controller to see schedule ownership. Native schedules stay on the controller.';
+      cc('diagnostic').textContent='Controller status unavailable. Connect or review again.';
+      return;
+    }
     const effect=actual.effect;
     cc('current').textContent=['Off','Manual','Native Timer'][actual.mode]+(effect?' · '+effect.brightness+'/255':'');
     cc('match').textContent=actual.matches.length===1?'Matches '+actual.matches[0]:effect?'Effect mode '+effect.mode+' · no unique match':'';

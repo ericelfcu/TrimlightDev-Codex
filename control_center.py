@@ -29,7 +29,8 @@ def validate(settings):
             or not isinstance(settings["clients"], list)):
         raise ValueError("Invalid address settings")
     if settings["host"] or settings["clients"] or settings["caddy"]:
-        if (not Path(settings["caddy"]).is_absolute() or not Path(settings["caddy"]).is_file()
+        if (settings["caddy"].replace(chr(92), "/").startswith("//")
+                or not Path(settings["caddy"]).is_absolute()
                 or not all(isinstance(ip, str) for ip in settings["clients"])):
             raise ValueError("Invalid Caddy or client list")
         MobileAccess(settings["host"], settings["clients"], "validation"*4)

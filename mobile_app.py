@@ -15,7 +15,8 @@ def launch(access, executable):
     from waitress import create_server
 
     binary = Path(executable)
-    if not binary.is_absolute() or not binary.is_file():
+    if (str(executable).replace(chr(92), "/").startswith("//")
+            or not binary.is_absolute() or not binary.is_file()):
         raise ValueError("Supply the absolute path to the trusted Caddy executable.")
     app = create_companion(mobile=access, center=True)
     # Reserve the loopback backend before starting the only LAN listener.

@@ -29,7 +29,6 @@ def validate(payload):
 def collect(root):
     store = lib.LibraryStore(root / ".simulator-data")
     store.check()
-    lib.require(store.directory.is_dir() and any(store.directory.iterdir()), "No saved library.")
     plans = Plans(root / ".companion-plans")
     lib.LibraryStore(plans.path).check()
     with storage.exclusive(store.directory):
@@ -41,6 +40,11 @@ def collect(root):
             for folder in plans.path.iterdir():
                 if re.fullmatch("[a-f0-9]{64}", folder.name):
                     saved[folder.name] = plans.read(folder.name)
+        if not store.directory.is_dir() or not any(store.directory.iterdir()):
+            # A user can schedule the bundled examples before ever editing them.
+            known = set(current["identities"].values())
+            lib.require(saved and all(rule["identity"] in known for plan in saved.values()
+                                      for rule in plan["rules"]), "No matching library for backup.")
         return validate(dict(version=1, current=current, previous=previous, plans=saved))
 
 
