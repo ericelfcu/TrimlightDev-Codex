@@ -155,8 +155,8 @@ def compile_preset(raw, layout):
     require(isinstance(raw, dict), "Expected a preset.")
     if raw.get("Type") == "Builtin":
         fields = {"Brightness","Speed","Mode","PixelLen","Reverse"}
-        require(not raw.keys() & {"Zones","ZoneEffects","Targets","Segments"}, "Built-ins are whole-house effects.")
-    require(raw.keys() <= fields | {"Segments","Type","Description","Zones","ZoneEffects","Targets","Favorite","Category","Tags"},
+        require(not raw.keys() & {"Zones","ZoneEffects","Targets","Segments","Sections"}, "Built-ins are whole-house effects.")
+    require(raw.keys() <= fields | {"Segments","Sections","Type","Description","Zones","ZoneEffects","Targets","Favorite","Category","Tags"},
             "Unsupported preset fields. Import lighting settings only.")
     require(type(raw.get("Favorite", False)) is bool, "Invalid favorite.")
     if "Category" in raw:
@@ -203,8 +203,22 @@ def compile_preset(raw, layout):
         zone = layout[int(key)-1]
         effect.setdefault("overrides", []).append(dict(
             start=zone["Start"]-1, count=zone["Count"], effect=base_effect(settings)))
+    sections = raw.get("Sections", [])
+    require(isinstance(sections,list) and len(sections)<=128,"Invalid logical zone effects.")
+    assigned=set()
+    for section in sections:
+        require(isinstance(section,dict) and set(section)=={"ranges","effect"} and
+                isinstance(section["effect"],dict) and section["effect"].keys()<=fields,
+                "Invalid logical zone effect.")
+        bulbs=bulbs_in(section["ranges"],layout[-1]["End"])
+        require(not bulbs & assigned,"Logical effects overlap. Remove the previous assignment first.")
+        assigned.update(bulbs)
+        if "Targets" in raw:
+            require(bulbs<=bulbs_in(raw["Targets"],layout[-1]["End"]),"Include each effect in the target zones.")
+        settings=base_effect(section["effect"])
+        for start,end in section["ranges"]:
+            effect.setdefault("overrides",[]).append(dict(start=start-1,count=end-start+1,effect=settings))
     return effect
-
 
 def samples():
     rows = [dict(Zone=i, Name=f"Section {i}", Start=end-count+1, End=end, Count=count)
@@ -229,10 +243,14 @@ def validate(document):
             and document["version"] in (1, 2), "Expected library version 1 or 2.")
     extended = document["version"] == 2
     fields = {"version","presets","zones","ids"}
+    if extended and "originalMap" in document:
+        fields.add("originalMap")
     require(set(document) == (fields | {"groups", "motions"} if extended else fields), "Invalid library fields.")
     layout = zones(document["zones"])
     if extended:
         validate_groups(document["groups"], layout[-1]["End"])
+        if "originalMap" in document:
+            validate_groups(document["originalMap"],layout[-1]["End"])
         motions = document["motions"]
         require(isinstance(motions, dict) and len(motions) <= 128, "Invalid motion library.")
         for name, motion in motions.items():
@@ -253,7 +271,7 @@ def validate(document):
         used.add(key)
         require(type(ids[name]) is int and 3 <= ids[name] <= 255, "Invalid preset ID.")
         compile_preset(definition, layout)
-        require(extended or not definition.keys() & {"Favorite","Category","Tags","Targets","PixelLen","Segments"},
+        require(extended or not definition.keys() & {"Favorite","Category","Tags","Targets","PixelLen","Segments","Sections"},
                 "Use version 2 for metadata, targets or built-in effects.")
     require(len(set(ids.values())) == len(ids), "Duplicate preset ID.")
     require(len(encode(document)) <= LIMIT, "Library exceeds 48 KiB.")
@@ -265,6 +283,8 @@ def change(current, operation, data):
     doc = deepcopy(current)
     defs, ids = doc["presets"], doc["ids"]
     if operation == "project":
+        if doc.get("groups") != data["groups"] and any(g["points"] for g in doc.get("groups",[])):
+            doc.setdefault("originalMap",doc["groups"])
         doc.update(version=2, groups=data["groups"], motions=data["motions"])
     elif operation == "merge":
         incoming = validate(data["document"])
@@ -279,6 +299,9 @@ def change(current, operation, data):
             if current["version"] == 1:
                 doc.update(version=2, groups=incoming["groups"], motions={})
             require(incoming["groups"] == doc["groups"], "Logical map conflict. Review both exports.")
+            if "originalMap" in incoming:
+                require(doc.setdefault("originalMap",incoming["originalMap"]) == incoming["originalMap"],
+                        "Original photo maps conflict. Keep both exports.")
             for key, value in incoming["motions"].items():
                 require(doc["motions"].get(key, value) == value, "Animation name conflict.")
                 doc["motions"][key] = value
@@ -310,7 +333,7 @@ def change(current, operation, data):
             ids[name] = next((i for i in range(3,256) if i not in ids.values()), None)
         defs[name] = deepcopy(defs[source]) if operation == "duplicate" else data["preset"]
     if operation in ("create","edit") and isinstance(data["preset"], dict) and (
-            data["preset"].keys() & {"Favorite","Category","Tags","Targets","PixelLen","Segments"}) and doc["version"] == 1:
+            data["preset"].keys() & {"Favorite","Category","Tags","Targets","PixelLen","Segments","Sections"}) and doc["version"] == 1:
         doc.update(version=2, groups=initial_groups(zones(doc["zones"])), motions={})
     return validate(doc)
 

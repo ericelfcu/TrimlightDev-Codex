@@ -1,5 +1,5 @@
 // One local collection per trusted browser origin. No network or controller access.
-window.houseViews = function({cc,layout,editable,flatten}){
+window.houseViews = function({cc,layout,original,editable,flatten}){
   const canvas=cc('canvas'), ctx=canvas.getContext('2d'), picker=cc('views');
   let album={version:1,revision:0,views:[]}, view, image, frame=[], history=[], changed=false, busy=false;
   const clone=structuredClone;
@@ -82,7 +82,7 @@ window.houseViews = function({cc,layout,editable,flatten}){
     history.push(clone(view.paths));if(history.length>60)history.shift();mark();
   }
   function total(){return layout().flatMap(flatten).length;}
-  function legacy(){return layout().filter(g=>g.points.length).map(g=>({bulbs:flatten(g),points:clone(g.points)}));}
+  function legacy(){return original().filter(g=>g.points.length).map(g=>({bulbs:flatten(g),points:clone(g.points)}));}
   function ready(){check(initialized,'Wait for browser storage.');check(editable(),'Save or reset the logical zone draft first.');}
   // Original points have no photograph identity. Archive them without binding
   // to an image. Keep an immutable bulb list even across zone splits/merges.

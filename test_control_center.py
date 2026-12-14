@@ -192,6 +192,55 @@ class CenterTests(unittest.TestCase):
             self.assertEqual(self.api.writes,writes)
         self.browser(scenario)
 
+    def test_independent_logical_motion(self):
+        doc=project()
+        raw=dict(Colors=["White"],Sections=[
+            dict(ranges=[[1,2],[8,9]],effect=dict(Colors=["Red","Green"],Mode=1,Speed=127)),
+            dict(ranges=[[4,7]],effect=dict(Colors=["Blue"],Mode=6,Speed=127))])
+        doc["presets"]["Glow"]=raw
+        sim=OfflineAdapter(lib.snapshot(doc))
+        sim.activate(3)
+        start=sim.pixels(0,catalog=True)
+        self.assertEqual(start[:4],[0xff0000,0x00ff00,0xffffff,255])
+        self.assertEqual(start[:2],start[7:9])
+        self.assertNotEqual(sim.pixels(1,catalog=True)[0],start[0])
+        self.assertEqual(sim.pixels(24,catalog=True)[3],0)
+        with self.assertRaises(EdgeError):
+            compile_live(raw,doc["zones"])
+        raw["Sections"][1]["ranges"]=[[2,3]]
+        with self.assertRaises(lib.LibraryError):
+            lib.validate(doc)
+
+    def test_legacy_detached_paths(self):
+        from playwright.sync_api import expect
+        original=self.store.read()
+        groups=lib.initial_groups(original["document"]["zones"])
+        groups[0]["points"]=[[0,0],[9000,5000]]
+        doc=lib.change(original["document"],"project",dict(groups=groups,motions={}))
+        self.store.commit(original,lib.snapshot(doc,original,"project"))
+        with patch.object(os,"environ",fixtures.ENV.copy()):
+            self.app=create_companion(store=self.store,plans=self.plans,api=self.api,pause=lambda _:None,center=True)
+        def scenario(page,go):
+            go("zones")
+            expect(page.locator("#cc-views option")).to_have_count(1)
+            expect(page.locator("#cc-coverage")).to_contain_text("Paths retained")
+            page.on("dialog",lambda d:d.accept(d.default_value) if d.type=="prompt" else d.accept())
+            page.locator("#cc-groups button").first.click()
+            page.click("#cc-save-map")
+            expect(page.locator("#cc-notice")).to_contain_text("Zone map saved")
+            self.assertEqual(self.store.read()["document"]["originalMap"],groups)
+            page.reload()
+            expect(page.locator("#cc-views option")).to_have_count(1)
+            expect(page.locator("#cc-canvas")).to_be_hidden()
+            page.check("#cc-replace-photo")
+            png=page.evaluate("document.createElement('canvas').toDataURL().split(',')[1]")
+            page.set_input_files("#cc-image",dict(name="house.png",mimeType="image/png",buffer=base64.b64decode(png)))
+            expect(page.locator("#cc-coverage")).to_contain_text("20 / 387")
+            page.click("#cc-save-photos")
+            expect(page.locator("#cc-photo-status")).to_contain_text("Views saved")
+            self.assertFalse(self.api.log)
+        self.browser(scenario)
+
     def test_photo_manager(self):
         from playwright.sync_api import expect
         def scenario(page,go):

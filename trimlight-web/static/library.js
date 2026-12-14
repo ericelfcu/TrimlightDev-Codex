@@ -133,6 +133,19 @@
     }
     return map;
   }
+  function section(ranges,settings){
+    const row=element('div','lib-zone'),fields=element('div','lib-grid');
+    const remove=element('button','','Remove zone effect');
+    const editor=effect(fields,settings);
+    row.append(element('strong','',ranges.map(([a,b])=>a+'–'+b).join(', ')),fields,remove);
+    row.definition=()=>({ranges,effect:editor.values()});
+    remove.onclick=()=>{
+      if(confirm('Remove this effect from the draft?')){
+        row.remove();ui('sections').dispatchEvent(new Event('input',{bubbles:true}));
+      }
+    };
+    ui('sections').append(row);
+  }
   function edit(name) {
     source = name;
     const raw = name ? doc.presets[name] : {Type:'Pattern', Colors:['White','Red']};
@@ -146,6 +159,15 @@
     for (const id of ['play','delete','copy']) ui(id).disabled = !source;
     base = effect(ui('base'), raw.Type==='Builtin'?{Mode:0,Speed:raw.Speed,Brightness:raw.Brightness}:raw);
     ui('overrides').replaceChildren();
+    const groups=doc.groups||doc.zones.map(z=>({name:z.Name,ranges:[[+z.Start,+z.End]]}));
+    ui('section').replaceChildren(...groups.map((g,i)=>new Option(g.name,i)));
+    ui('sections').replaceChildren();
+    for(const item of raw.Sections||[])section(item.ranges,item.effect);
+    ui('add-section').onclick=()=>{
+      const g=groups[ui('section').selectedIndex];
+      section(g.ranges,{Colors:['Red','Green']});
+      ui('sections').dispatchEvent(new Event('input',{bubbles:true}));
+    };
     const zoneColors = zoneMap(raw.Zones);
     const zoneEffects = zoneMap(raw.ZoneEffects);
     regions = doc.zones.map(zone => {
@@ -211,6 +233,8 @@
       }
       if (JSON.stringify(updated) !== JSON.stringify(zoneMap(preset.Zones))) preset.Zones = updated;
     }
+    const sections=Array.from(ui('sections').children,row=>row.definition());
+    if(sections.length)preset.Sections=sections;else delete preset.Sections;
     const overrides = {};
     for (const row of regions) {
       const value = row.override();
@@ -316,6 +340,7 @@
   });
   async function save(operation, data) {
     if(operation==='edit' && window.centerEditor){
+      if(!confirm('Update '+data.source+' and its linked schedules? Cancel to save a variation instead.'))return;
       const previous=doc.presets[data.source];
       const layout=p=>p.Type==='Builtin'?'Builtin':p.Zones?'Zones':'Pattern';
       if(layout(previous)!==layout(data.preset)&&

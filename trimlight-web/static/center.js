@@ -111,7 +111,7 @@
   }
   function changed(){
     if(page!=='studio') return;
-    editing=true;
+    editing=true;lib.msg('Unsaved edits · preview only');
     clearTimeout(previewTimer);
     previewTimer=setTimeout(run(async()=>{
       if(page!=='studio'||!editing||controls.disabled)return;
@@ -205,11 +205,11 @@
     }
     art.append(buttons);return art;
   }
-  const animated=p=>p.Type==='Builtin'||Number(p.Mode||0)>0||Object.values(p.ZoneEffects||{}).some(e=>Number(e.Mode||0)>0);
+  const animated=p=>p.Type==='Builtin'||Number(p.Mode||0)>0||Object.values(p.ZoneEffects||{}).some(e=>Number(e.Mode||0)>0)||(p.Sections||[]).some(s=>Number(s.effect.Mode||0)>0);
   function nativeCard(item,review){
     const art=node('article'), actions=row();
-    art.dataset.nativeId=item.id;
-    art.append(node('small','Controller · #'+item.id),node('strong',item.name));
+    if(!item.reference)art.dataset.nativeId=item.id;
+    art.append(node('small','Controller · '+(item.id===null?'no ID':'#'+item.id)),node('strong',item.name));
     if(item.playable){
       const activate=button('Activate',()=>{
         if(actual!==review)throw Error('Review this controller again.');
@@ -230,7 +230,7 @@
       }));
     }else art.append(node('p',item.playable?
       'Additional controller settings cannot be copied exactly. Activation only.':
-      'Incomplete or unsupported definition. Safe activation and local copying are unavailable.'));
+      'Incomplete or unsupported definition. '+(item.reason||'')+'. Safe activation and local copying are unavailable.'));
     art.append(actions);
     return art;
   }
@@ -238,15 +238,19 @@
     if(!doc)return;
     const term=cc('search').value.trim().toLowerCase(), filter=cc('filter').value;
     const names=Object.keys(doc.presets);
+    const source=cc('source').value,category=cc('category-filter').value;
     const matches=names.filter(name=>{
+      if(source==='Controller'||category&&doc.presets[name].Category!==category)return false;
       const p=doc.presets[name];
       return [name,p.Category,p.Description,...(p.Tags||[])].join(' ').toLowerCase().includes(term) &&
         (filter==='All'||(filter==='Favorites'?p.Favorite:animated(p)===(filter==='Animated')));
     });
-    const native=actual?.native||[];
-    const remote=native.filter(item=>(item.name+' #'+item.id).toLowerCase().includes(term)&&
+    const native=actual?[...actual.native,...actual.references]:[];
+    cc('review').hidden=!actual;
+    const remote=native.filter(item=>source!=="Local"&&!category&&(item.name+' #'+item.id).toLowerCase().includes(term)&&
       (filter==='All'||(item.local&&filter!=='Favorites'&&animated(item.local)===(filter==='Animated'))));
-    cc('sources').textContent=names.length+' local · '+(actual?native.length+' controller':
+    cc('sources').textContent=(matches.length+remote.length)+' shown · '+names.length+' local · '+(actual?
+      (actual.reported??'Unknown')+' controller reported · '+actual.native.length+' valid IDs · '+actual.references.length+' reference only':
       edge?'Connect and review to include controller presets.':'Offline preview');
     cc('cards').replaceChildren(...matches.map(card),...remote.map(item=>nativeCard(item,actual)));
     if(!matches.length&&!remote.length)cc('cards').append(node('p','No presets match this filter.'));
@@ -257,7 +261,8 @@
     cc('hint').textContent=(model.samples?'Sample library · check your installation before live use. ':'')+
       (favorites.length?'':names.length?'Mark favorites in the Studio to pin them here.':'Open the library to create your first preset.');
   }
-  cc('filter').onchange=cc('search').oninput=listing;
+  cc('review').onclick=()=>{go('home');$('edge-refresh').click();};
+  cc('source').onchange=cc('category-filter').onchange=cc('filter').onchange=cc('search').oninput=listing;
   // Logical coverage is a partition. Presets store the intervals, never indices.
   const total=()=>Number(doc.zones.at(-1).End);
   const flatten=g=>g.ranges.flatMap(([a,b])=>Array.from({length:b-a+1},(_,j)=>a+j)).sort((a,b)=>a-b);
@@ -410,7 +415,7 @@
     model=lib.result;doc=model.document;
     if(!dirty){groups=clone(savedGroups());selected.clear();renderMap();}
     if(!photos){
-      photos=houseViews({cc,layout:savedGroups,editable:()=>!dirty,flatten});
+      photos=houseViews({cc,layout:savedGroups,original:()=>doc.originalMap||savedGroups(),editable:()=>!dirty,flatten});
       run(photos.open)();
     }
     motions=clone(doc.motions||{});
@@ -420,6 +425,10 @@
     summary.querySelector('p').textContent=doc.zones.length+' physical runs in wiring order.';
     wiring.querySelector('summary').textContent='Wiring names and boundaries';
     wiring.querySelector('p').textContent='Review changes carefully. Physical order and total count must match the approved installation.';
+    const categories=new Set(Object.values(doc.presets).map(p=>p.Category).filter(Boolean));
+    const filter=cc('category-filter'), previous=filter.value;
+    filter.replaceChildren(new Option('All categories',''),...Array.from(categories).sort().map(c=>new Option(c,c)));
+    if(categories.has(previous))filter.value=previous;
     listing();
   }
   document.addEventListener('cc-library',refresh);
@@ -434,7 +443,7 @@
   document.addEventListener('cc-state',e=>{
     actual=e.detail;
     cc('connection').classList.toggle('live',!!actual);
-    cc('connection').textContent=actual?'Physical lights connected':'Review required';
+    cc('connection').textContent=actual?'Physical lights · '+(actual.armed?'Automation armed':'Automation paused'):'Review required';
     cc('current').textContent=actual?$('edge-actual').textContent:'Not verified';
     cc('match').textContent='';cc('next').textContent='No verified local plan';
     listing();

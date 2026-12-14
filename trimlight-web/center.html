@@ -26,7 +26,9 @@
     <section id="designs" hidden>
       <div class="cc-row"><input id="cc-search" type="search" aria-label="Search presets" placeholder="Search names, categories, tags…">
         <select id="cc-filter" aria-label="Filter presets"><option>All</option><option>Favorites</option><option>Static</option><option>Animated</option></select>
-        <button id="cc-new">New preset</button></div>
+        <select id="cc-source" aria-label="Preset source"><option>All sources</option><option>Local</option><option>Controller</option></select>
+        <select id="cc-category-filter" aria-label="Preset category"><option value="">All categories</option></select>
+        <button id="cc-review">Review controller</button><button id="cc-new">New preset</button></div>
       <p id="cc-sources"></p>
       <div id="cc-cards" class="cc-grid"></div>
 

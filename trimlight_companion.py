@@ -50,6 +50,13 @@ def native_entry(number, saved, layout):
     try:
         effect = clean_effect(saved)
     except (ValueError, EdgeError):
+        missing = [k for k in ("category","mode","speed","brightness") if k not in saved]
+        if saved.get("category")==0:
+            missing.extend(k for k in ("pixelLen","reverse") if k not in saved)
+        elif saved.get("category")==1 and not saved.get("pixels"):
+            missing.append("pixels")
+        entry["reason"] = ("Missing " + ", ".join(missing) if missing else
+                           "Unsupported mode, animation settings or incomplete color segments")
         return entry
     entry["playable"] = True
     # Unknown settings cannot be assumed to be metadata for an editable copy.
@@ -197,6 +204,19 @@ class Companion:
         plan = self.plans.read(self.edge.selected)
         actual = playback(data)
         native = native_effects(data)
+        rows = data.get("effects")
+        references = []
+        for i, effect in enumerate(rows if isinstance(rows,list) else []):
+            saved = effect if isinstance(effect,dict) else {}
+            uid = saved.get("id")
+            if type(uid) is int and uid in native:
+                continue
+            references.append(dict(name=saved.get("name") if isinstance(saved.get("name"),str)
+                                   else f"Unnamed entry {i+1}",
+                                   id=uid if type(uid) in (str,int) else None,
+                                   playable=False,local=None,reference=True,
+                                   reason="Missing ID or unsupported ID format or range"))
+
         matches = []
         if actual["mode"] == 1:
             for name, raw in sim.document["presets"].items():
@@ -210,6 +230,7 @@ class Companion:
                     session=self.session, key=self.edge.selected, name=row["name"], firmware=row["firmware"],
                     state=self.review_token(data), generation=self.generation, shared=self.shared, mode=actual["mode"], effect=actual["effect"],
                     native=[native_entry(i, e, sim.zones) for i,e in native.items()],
+                    references=references, reported=len(rows) if isinstance(rows,list) else None,
                     daily=active_native(data), plan=plan, planRevision=lib.revision(plan), note=self.note,
                     revision=sim.revision, armed=bool(self.armed), backup=self.backup is not None,
                     canResume=self.can_resume(data),

@@ -250,6 +250,16 @@ class CompanionTests(unittest.TestCase):
         self.send("native",409,id=13,actual=reviewed)
         self.assertFalse(self.api.writes)
 
+    def test_native_count_discrepancy(self):
+        self.api.data["effects"]=[dict(pattern([1]),id=i,name="Winter") for i in range(23)]
+        self.api.data["effects"].append(dict(id="23",name="Winter"))
+        result=self.connect()
+        self.assertEqual(result["reported"],24)
+        self.assertEqual(len(result["native"]),23)
+        self.assertEqual(result["references"][0]["id"],"23")
+        self.assertFalse(result["references"][0]["playable"])
+        self.assertFalse(self.api.writes)
+
     def test_native_changed_between_review_and_activation(self):
         reviewed = self.connect()
         self.api.data["effects"][0]["pixels"][0]["color"] = 99

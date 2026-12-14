@@ -58,10 +58,16 @@
       <label>Reverse direction<input type="checkbox" id="lib-reverse"></label>
       <span>Whole house only. Preview illustrates movement, not firmware colors.</span>
     </div>
+    <p>Chase moves your sequence in the named direction. Breath fades brightness, Stars twinkles individual lights, Strobe flashes and Solid Fade blends colors. Built-in animations use illustrative colors.</p>
     <div id="lib-base" class="lib-grid"></div>
     <details>
       <summary>Zone colors and independent effects</summary>
       <p>Set a base color per zone in the zone layout. Enable an override to run a separate effect inside that zone. Use two or more colors to see chase motion.</p>
+      <h3>Logical zone animations</h3>
+      <p>These settings follow fixed bulb numbers. Each range starts its sequence at the first bulb and takes priority over wiring overrides. Mixed motion is simulation only.</p>
+      <div class="lib-bar"><select id="lib-section" aria-label="Logical zone"></select><button id="lib-add-section">Add zone effect</button></div>
+      <div id="lib-sections"></div>
+      <h3>Wiring run overrides</h3>
       <div id="lib-overrides"></div>
     </details>
     <div class="lib-bar">
