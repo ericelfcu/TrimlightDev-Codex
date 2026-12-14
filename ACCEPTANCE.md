@@ -108,3 +108,13 @@ required real-world or remaining manual checks. Test names omit test_.
 8. Verify clean shutdown, closed LAN listener and paused restart. Record
    platform, build, observations and outstanding failures without secrets.
    Keep the prior version available until formal acceptance.
+
+### Unified controller library addition
+
+The native_library_browser fixture combines seven local and 24 controller
+entries. It covers duplicate names, canceled and confirmed ID activation,
+restoration, independent copying, animation editing, preview, local schedule
+assignment, collection refresh and disconnect. API tests exercise changed
+definitions, duplicate IDs, incomplete records, unknown fields and exact
+built-in and custom conversion. Owner acceptance still requires read-only
+comparison of the actual controller list and available copy actions.

@@ -177,7 +177,10 @@
   cc('new').onclick=run(()=>openEditor(''));
   function card(name){
     const p=doc.presets[name], art=node('article'), bar=node('div'), buttons=row();
-    const colors=p.Zones?Object.entries(p.Zones).sort(([a],[b])=>a-b).map(([,v])=>v):p.Colors||[];
+    let colors=p.Zones?Object.entries(p.Zones).sort(([a],[b])=>a-b).map(([,v])=>v):p.Colors||[];
+    if(p.Segments){
+      colors=colors.flatMap((color,i)=>Array(p.Segments[i][0]).fill(p.Segments[i][1]?'Off':color));
+    }
     bar.className='strand';
     for(let i=0;colors.length&&i<24;i++){
       const color=colors[Math.floor(i/(p.Zones?1:Number(p.BulbsPerColor||1)))%colors.length];
@@ -187,7 +190,7 @@
     }
     const id=model.identities[name], rev=model.revision;
     if(!colors.length)bar.textContent='Built-in animation · '+p.Mode;
-    art.append(bar,node('strong',(p.Favorite?'★ ':'')+name),
+    art.append(node('small','Local'),bar,node('strong',(p.Favorite?'★ ':'')+name),
       node('small',[p.Category,...(p.Tags||[]),animated(p)?'Animated':'Static'].filter(Boolean).join(' · ')));
     if(model.limits?.[name]) art.append(node('p',model.limits[name]));
     buttons.append(button('Edit',()=>openEditor(name)),button('Preview',()=>{
@@ -203,6 +206,34 @@
     art.append(buttons);return art;
   }
   const animated=p=>p.Type==='Builtin'||Number(p.Mode||0)>0||Object.values(p.ZoneEffects||{}).some(e=>Number(e.Mode||0)>0);
+  function nativeCard(item,review){
+    const art=node('article'), actions=row();
+    art.dataset.nativeId=item.id;
+    art.append(node('small','Controller · #'+item.id),node('strong',item.name));
+    if(item.playable){
+      const activate=button('Activate',()=>{
+        if(actual!==review)throw Error('Review this controller again.');
+        go('home');window.ccNative(item,review);
+      },'physical');
+      activate.disabled=!review.matched||review.armed||(review.backup&&!review.canRestore);
+      actions.append(activate);
+    }
+    if(item.local){
+      actions.append(button('Save as Local Preset',async()=>{
+        if(editing)throw Error('Save your Studio draft first.');
+        if(actual!==review||model.revision!==review.revision)throw Error('Review the current library first.');
+        const name=prompt('Name this independent local copy. The controller original stays unchanged.',
+          Object.hasOwn(doc.presets,item.name)?item.name+' copy':item.name)?.trim();
+        if(!name)return;
+        await lib.save('create',{name,preset:item.local});
+        go('studio');notice('Saved locally. Review current state before physical use.');
+      }));
+    }else art.append(node('p',item.playable?
+      'Additional controller settings cannot be copied exactly. Activation only.':
+      'Incomplete or unsupported definition. Safe activation and local copying are unavailable.'));
+    art.append(actions);
+    return art;
+  }
   function listing(){
     if(!doc)return;
     const term=cc('search').value.trim().toLowerCase(), filter=cc('filter').value;
@@ -212,8 +243,13 @@
       return [name,p.Category,p.Description,...(p.Tags||[])].join(' ').toLowerCase().includes(term) &&
         (filter==='All'||(filter==='Favorites'?p.Favorite:animated(p)===(filter==='Animated')));
     });
-    cc('cards').replaceChildren(...matches.map(card));
-    if(!matches.length)cc('cards').append(node('p','No presets match this filter.'));
+    const native=actual?.native||[];
+    const remote=native.filter(item=>(item.name+' #'+item.id).toLowerCase().includes(term)&&
+      (filter==='All'||(item.local&&filter!=='Favorites'&&animated(item.local)===(filter==='Animated'))));
+    cc('sources').textContent=names.length+' local · '+(actual?native.length+' controller':
+      edge?'Connect and review to include controller presets.':'Offline preview');
+    cc('cards').replaceChildren(...matches.map(card),...remote.map(item=>nativeCard(item,actual)));
+    if(!matches.length&&!remote.length)cc('cards').append(node('p','No presets match this filter.'));
     const favorites=names.filter(n=>doc.presets[n].Favorite);
     cc('favorites').replaceChildren(...favorites.map(card));
     cc('quick-title').textContent=favorites.length?'Favorites':'Try a preset';
@@ -426,7 +462,7 @@
     cc('connection').textContent=actual?'Physical lights connected':'Review required';
     cc('current').textContent=actual?$('edge-actual').textContent:'Not verified';
     cc('match').textContent='';cc('next').textContent='No verified local plan';
-    cc('native').replaceChildren(node('h2','Controller references'));
+    listing();
     if(!actual){
       cc('owner').textContent='Review the controller to see schedule ownership. Native schedules stay on the controller.';
       cc('diagnostic').textContent='Controller status unavailable. Connect or review again.';
@@ -441,12 +477,6 @@
     cc('next').textContent=upcoming?(actual.armed?'':'Paused · ')+(upcoming.identity?nextName||'Missing preset':'Off')+' · '+upcoming.time.replace('T',' '):'No local windows';
     cc('owner').textContent=actual.note+' · Native rules enabled: '+(actual.daily??'unknown')+'. Native times are managed on the controller.';
     activity(actual.history);
-    for(const item of actual.native){
-      cc('native').append(button(item.name+' · Review',()=>{
-        go('home');$('edge-native').value=item.id;
-        const box=$('edge-native').closest('details');box.open=true;box.scrollIntoView();
-      }));
-    }
   });
   cc('access').textContent=edge?(location.protocol==='https:'?'Private mobile session · 30 minute expiry':'Local desktop session'):'Offline preview · no controller access';
   files.querySelector('p').textContent='Merge adds missing designs and refuses name conflicts. Full replacement creates new identities. Export first. Never select a credentials file.';

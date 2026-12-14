@@ -13,7 +13,7 @@ import test_trimlight_companion as fixtures
 import trimlight_automation as plans
 import trimlight_library as lib
 from trimlight_companion import create_companion
-from trimlight_edge import compile_live, EdgeError, static_frame
+from trimlight_edge import clean_effect, compile_live, EdgeError, static_frame
 from trimlight_offline import OfflineAdapter
 from trimlight_simulator import expand
 
@@ -104,7 +104,98 @@ class CenterTests(unittest.TestCase):
             self.store.commit(original,lib.snapshot(after,original,"delete"))
         self.assertEqual(original,self.store.read())
 
+    def test_segment_validation(self):
+        for segments in ([], [[-1,False]], [[0,False]], [[2,True]], [[2,0]], [[61,False]],
+                         [[True,False]], [[2,False],[3,False]]):
+            with self.subTest(segments=segments),self.assertRaises(lib.LibraryError):
+                lib.compile_preset(dict(Colors=["White"],Segments=segments),project()["zones"])
+
+    def test_native_library_browser(self):
+        from playwright.sync_api import expect
+        before = self.store.read()
+        doc = lib.change(before["document"],"duplicate",dict(source="Everyday",name="Christmas Eric 1"))
+        local = lib.snapshot(doc,before,"duplicate")
+        self.store.commit(before,local)
+        with patch.object(os,"environ",fixtures.ENV.copy()):
+            self.app = create_companion(store=self.store, plans=self.plans, api=self.api,
+                                        pause=lambda _:None, center=True)
+        first = self.api.data["effects"][0]
+        first.update(name="Christmas Eric 1",brightness=87,speed=104)
+        first["pixels"].append(dict(index=1,color=255,count=5,disable=True))
+        effects = [first]+[dict(id=i,name="Christmas "+str(i)) for i in range(10,33)]
+        effects[1]["name"]="Christmas Eric 1"
+        self.api.data["effects"]=deepcopy(effects)
+
+        def scenario(page,go):
+            page.click("#edge-discover")
+            page.click("#edge-connect")
+            expect(page.locator("#edge-actual")).to_contain_text("Native timer")
+            go("designs")
+            cards=page.locator("#cc-cards article")
+            expect(cards).to_have_count(31)
+            page.fill("#cc-search","Christmas Eric 1")
+            expect(cards).to_have_count(3)
+            exact=page.locator('[data-native-id="7"]')
+            missing=page.locator('[data-native-id="10"]')
+            expect(missing.locator("button")).to_have_count(0)
+            expect(missing).to_contain_text("Incomplete")
+            page.once("dialog",lambda d:d.dismiss())
+            exact.get_by_text("Activate",exact=True).click()
+            self.assertFalse(self.api.writes)
+            go("designs")
+            page.on("dialog",lambda d:d.accept(d.default_value) if d.type=="prompt" else d.accept())
+            exact.get_by_text("Activate",exact=True).click()
+            expect(page.locator("#edge-restore")).to_be_enabled()
+            self.assertEqual(self.api.writes,[("mode",1),("view",7)])
+            page.click("#edge-restore")
+            expect(page.locator("#edge-actual")).to_contain_text("Native timer")
+            self.assertEqual(self.api.data["effects"],effects)
+            self.assertEqual(self.api.data["daily"],[dict(enable=True)])
+            writes = list(self.api.writes)
+            go("designs")
+            exact.get_by_text("Save as Local Preset").click()
+            expect(page.locator("#lib-name")).to_have_value("Christmas Eric 1 copy")
+            saved=self.store.read()["document"]
+            for name,preset in doc["presets"].items():
+                self.assertEqual(saved["presets"][name],preset)
+            self.assertEqual(saved["zones"],doc["zones"])
+            copy=saved["presets"]["Christmas Eric 1 copy"]
+            self.assertEqual(compile_live(copy,doc["zones"]),clean_effect(first))
+            page.select_option("#lib-base select","3")
+            page.click("#lib-preview")
+            expect(page.locator("#lib-message")).to_contain_text("Previewing draft",timeout=1700)
+            expect(page.locator("#sim-restore")).to_be_enabled()
+            page.click("#lib-save")
+            expect(page.locator("#lib-message")).to_contain_text("Saved locally")
+            self.assertEqual(self.store.read()["document"]["presets"]["Christmas Eric 1 copy"]["Mode"],3)
+            go("home")
+            page.click("#edge-refresh")
+            expect(page.locator("#edge-result")).to_contain_text("Current controller state reviewed")
+            go("designs")
+            page.locator("#cc-cards article").filter(has_text="Christmas Eric 1 copy").get_by_text("Schedule").click()
+            page.locator("#edge-rules input[type=checkbox]").first.check()
+            page.click("#edge-save")
+            expect(page.locator("#edge-result")).to_contain_text("Local plan saved")
+            self.assertEqual(self.plans.read(fixtures.KEY)["rules"][0]["identity"],
+                             self.store.read()["identities"]["Christmas Eric 1 copy"])
+            go("home")
+            self.api.data["effects"]=[dict(id=2,name="Christmas Twinkle")]
+            page.click("#edge-refresh")
+            go("designs")
+            page.fill("#cc-search","")
+            expect(cards).to_have_count(9)
+            expect(page.locator('[data-native-id="2"]')).to_contain_text("Christmas Twinkle")
+            go("home")
+            page.click("#edge-stop")
+            go("designs")
+            expect(cards).to_have_count(8)
+            self.assertEqual(self.api.writes,writes)
+        self.browser(scenario)
+
     def test_center_browser(self):
+        self.browser()
+
+    def browser(self,scenario=None):
         from playwright.sync_api import sync_playwright, expect
         errors = []
         client = self.app.test_client()
@@ -133,11 +224,16 @@ class CenterTests(unittest.TestCase):
                 page = context.new_page()
                 page.set_default_timeout(5500)
                 page.on("pageerror",lambda err:errors.append(str(err)))
-                page.on("dialog",lambda d:d.accept(d.default_value or "Running") if d.type=="prompt" else d.accept())
+
                 page.goto(fixtures.ORIGIN + "/")
                 def go(view):
                     page.click('nav a[href="#'+view+'"]')
                     expect(page.locator("#"+view)).to_be_visible()
+                if scenario:
+                    scenario(page,go)
+                    self.assertFalse(errors,errors)
+                    return
+                page.on("dialog",lambda d:d.accept(d.default_value or "Running") if d.type=="prompt" else d.accept())
                 expect(page.locator("#cc-cards article")).to_have_count(6)
                 expect(page.locator("#cc-hint")).to_contain_text("Sample library")
                 go("zones")
@@ -189,7 +285,7 @@ class CenterTests(unittest.TestCase):
                 self.assertEqual(int(self.store.read()["document"]["presets"]["Porch"].get("Mode",0)),0)
                 with page.expect_event("load"):
                     page.click("#cc-rollback")
-                page.wait_for_function("document.querySelector('#cc-cards').childElementCount===7")
+                expect(page.locator("#cc-cards article")).to_have_count(7)
                 self.assertEqual(self.store.read()["document"]["presets"]["Porch"]["Mode"],1)
                 go("home")
                 page.click("#edge-discover")

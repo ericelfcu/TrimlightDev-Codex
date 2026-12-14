@@ -42,6 +42,36 @@ def native_effects(data):
     return result
 
 
+def native_entry(number, saved, layout):
+    """Project a reviewed device/get entry, without exposing arbitrary API fields."""
+    name = saved.get("name")
+    entry = dict(id=number, name=name if isinstance(name,str) else str(number),
+                 playable=False, local=None)
+    try:
+        effect = clean_effect(saved)
+    except (ValueError, EdgeError):
+        return entry
+    entry["playable"] = True
+    # Unknown settings cannot be assumed to be metadata for an editable copy.
+    if saved.keys() - effect.keys() - {"id", "name"}:
+        return entry
+    local = dict(Mode=effect["mode"], Speed=effect["speed"], Brightness=effect["brightness"])
+    if effect["category"] == 0:
+        local.update(Type="Builtin", PixelLen=effect["pixelLen"], Reverse=effect["reverse"])
+    else:
+        if any(p.keys() - {"index","color","count","disable"} for p in saved["pixels"]):
+            return entry
+        pixels = effect["pixels"]
+        local.update(Type="Pattern", Colors=[f'#{p["color"]:06X}' for p in pixels])
+        if all(p["count"] == pixels[0]["count"] and not p["disable"] for p in pixels):
+            local["BulbsPerColor"] = pixels[0]["count"]
+        else:
+            local["Segments"] = [[p["count"],p["disable"]] for p in pixels]
+    if compile_live(local, layout) == effect:
+        entry["local"] = local
+    return entry
+
+
 FIELDS = {
     "info": (), "discover": (), "connect": ("key",), "disconnect": (), "status": (),
     "pause": (), "arm": (), "save": ("plan",), "restore": (), "forget": (), "resume": (),
@@ -179,7 +209,7 @@ class Companion:
         return dict(matches=matches, upcoming=upcoming, history=list(self.history),
                     session=self.session, key=self.edge.selected, name=row["name"], firmware=row["firmware"],
                     state=self.review_token(data), generation=self.generation, shared=self.shared, mode=actual["mode"], effect=actual["effect"],
-                    native=[dict(id=i, name=str(e.get("name", i))[:80]) for i,e in native.items()],
+                    native=[native_entry(i, e, sim.zones) for i,e in native.items()],
                     daily=active_native(data), plan=plan, planRevision=lib.revision(plan), note=self.note,
                     revision=sim.revision, armed=bool(self.armed), backup=self.backup is not None,
                     canResume=self.can_resume(data),
@@ -252,7 +282,10 @@ class Companion:
             native = bounded(body["id"], 255)
             saved = native_effects(data).get(native)
             check(saved is not None, "Native effect missing.")
-            target = manual(clean_effect(saved))
+            try:
+                target = manual(clean_effect(saved))
+            except (EdgeError, ValueError):
+                raise EdgeError("Controller preset definition incomplete or unsupported. No command sent.") from None
         elif op == "zones":
             target = manual(paint(actual, sim.zones, body["changes"]))
         elif op == "brightness":

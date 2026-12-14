@@ -147,9 +147,13 @@ Unattended boot, Raspberry Pi hardware and ARM Caddy are pending validation.
   coordinates. Reselect the same image each session and redraw after geometry
   changes. Only one photo is displayed at a time.
 * **Preset Library** searches name, description, category and tags. Star a
-  preset in Studio to pin it. Native references appear separately after
-  review. They are controller-owned and cannot be exported as editable
-  presets. Preview is local even in a connected session.
+  preset in Studio to pin it. Connect and review to include Controller cards alongside Local cards.
+  Search by name or #ID. Controller names may repeat. Use the ID and
+  source label before confirming activation. Disconnect removes the remote
+  cards. Save as Local Preset creates an independent, uniquely named design
+  in Studio. Preview, edit and schedule the copy like any other local preset.
+  Review again after saving before physical use. Controller originals are
+  never replaced. Only local copies are included in library backups. Preview is local even in a connected session.
 * **Animation Studio** opens saved static designs for further editing.
   Select a mode, spacing, colors, speed and brightness. Save animation
   stores a reusable custom mode and speed. Use animation copies those

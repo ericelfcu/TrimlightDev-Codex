@@ -80,6 +80,8 @@
     const input = field(parent, 'Colors · ' + Object.keys(palette).join(', ') + ' or #RRGGBB',
       (raw.Colors || ['White']).join(', '));
     input.parentElement.className = 'lib-colors';
+    const segments = raw.Segments && field(parent,'Bulbs per color in order · x marks disabled',
+      raw.Segments.map(([n,off])=>(off?'x':'')+n).join(', '));
     const dots = element('div');
     input.parentElement.append(dots);
     input.oninput = () => {
@@ -96,7 +98,8 @@
     return {
       layout(zoned) {
         input.parentElement.hidden = zoned;
-        controls.BulbsPerColor.parentElement.hidden = zoned;
+        controls.BulbsPerColor.parentElement.hidden = zoned || !!segments;
+        if(segments)segments.parentElement.hidden=zoned;
       },
       values(zoned=false) {
         const result = {...raw};
@@ -107,6 +110,14 @@
           if (value !== Number(raw[key] ?? defaults[key])) result[key] = value;
         }
         if (!zoned) result.Colors = colors(input.value);
+        if(segments){
+          if(zoned)delete result.Segments;
+          else result.Segments=segments.value.split(',').map(s=>{
+            const match=/^(x?)([0-9]{1,2})$/.exec(s.trim());
+            if(!match)throw Error('Enter counts in color order, e.g. 3, x2, 4.');
+            return [Number(match[2]),!!match[1]];
+          });
+        }
         return result;
       }
     };

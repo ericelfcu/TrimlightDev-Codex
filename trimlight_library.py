@@ -155,8 +155,8 @@ def compile_preset(raw, layout):
     require(isinstance(raw, dict), "Expected a preset.")
     if raw.get("Type") == "Builtin":
         fields = {"Brightness","Speed","Mode","PixelLen","Reverse"}
-        require(not raw.keys() & {"Zones","ZoneEffects","Targets"}, "Built-ins are whole-house effects.")
-    require(raw.keys() <= fields | {"Type","Description","Zones","ZoneEffects","Targets","Favorite","Category","Tags"},
+        require(not raw.keys() & {"Zones","ZoneEffects","Targets","Segments"}, "Built-ins are whole-house effects.")
+    require(raw.keys() <= fields | {"Segments","Type","Description","Zones","ZoneEffects","Targets","Favorite","Category","Tags"},
             "Unsupported preset fields. Import lighting settings only.")
     require(type(raw.get("Favorite", False)) is bool, "Invalid favorite.")
     if "Category" in raw:
@@ -183,6 +183,17 @@ def compile_preset(raw, layout):
         require(len(values) == len(layout), "Provide colors for all physical runs.")
         effect = base_effect(dict(raw, Colors=[values[str(i)] for i in range(1, len(layout)+1)]))
         effect["pixels"] = zone_pattern([p["color"] for p in effect["pixels"]], layout)["pixels"]
+    if "Segments" in raw:
+        segments = raw["Segments"]
+        require(kind == "Pattern" and "BulbsPerColor" not in raw and
+                isinstance(segments,list) and len(segments) == len(effect["pixels"]),
+                "Supply one segment per color instead of uniform spacing.")
+        for pixel, item in zip(effect["pixels"],segments):
+            require(isinstance(item,list) and len(item)==2 and type(item[0]) is int and
+                    0 <= item[0] <= 60 and type(item[1]) is bool, "Invalid segment length or disable flag.")
+            pixel.update(count=item[0],disable=item[1])
+        require(segments[-1][0] and any(n and not off for n,off in segments),
+                "Use an active segment and remove trailing empty segments.")
     if "Targets" in raw:
         bulbs_in(raw["Targets"], layout[-1]["End"])
         effect["targets"] = deepcopy(raw["Targets"])
@@ -242,7 +253,7 @@ def validate(document):
         used.add(key)
         require(type(ids[name]) is int and 3 <= ids[name] <= 255, "Invalid preset ID.")
         compile_preset(definition, layout)
-        require(extended or not definition.keys() & {"Favorite","Category","Tags","Targets","PixelLen"},
+        require(extended or not definition.keys() & {"Favorite","Category","Tags","Targets","PixelLen","Segments"},
                 "Use version 2 for metadata, targets or built-in effects.")
     require(len(set(ids.values())) == len(ids), "Duplicate preset ID.")
     require(len(encode(document)) <= LIMIT, "Library exceeds 48 KiB.")
@@ -299,7 +310,7 @@ def change(current, operation, data):
             ids[name] = next((i for i in range(3,256) if i not in ids.values()), None)
         defs[name] = deepcopy(defs[source]) if operation == "duplicate" else data["preset"]
     if operation in ("create","edit") and isinstance(data["preset"], dict) and (
-            data["preset"].keys() & {"Favorite","Category","Tags","Targets","PixelLen"}) and doc["version"] == 1:
+            data["preset"].keys() & {"Favorite","Category","Tags","Targets","PixelLen","Segments"}) and doc["version"] == 1:
         doc.update(version=2, groups=initial_groups(zones(doc["zones"])), motions={})
     return validate(doc)
 

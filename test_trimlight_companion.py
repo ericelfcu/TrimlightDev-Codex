@@ -225,6 +225,42 @@ class CompanionTests(unittest.TestCase):
                              json=dict(revision=lib.revision(self.store.read()),**body))
         self.assertEqual(res.status_code,200,res.data)
 
+    def test_native_collection_roundtrip_and_unsupported(self):
+        name = "Christmas " + "A"*85
+        custom = dict(pattern([255,0xff0000],brightness=22,mode=4,speed=10),id=0,name=name)
+        for pixel in custom["pixels"]:
+            pixel["count"] = 3
+        builtin = dict(category=0,mode=179,pixelLen=6,reverse=False,speed=0,brightness=41,id=255,name=name)
+        unknown = dict(custom,id=12,futureParameter="omit")
+        missing = dict(custom,id=13)
+        del missing["speed"]
+        self.api.data["effects"] = [custom,builtin,unknown,missing]
+        reviewed = self.connect()
+        entries = reviewed["native"]
+        self.assertEqual([entry["id"] for entry in entries],[0,255,12,13])
+        self.assertTrue(all(entry["name"] == name for entry in entries))
+        for entry,source in zip(entries,[custom,builtin]):
+            self.assertEqual(compile_live(entry["local"],lib.samples()["zones"]),clean_effect(source))
+        self.assertEqual(entries[0]["local"]["BulbsPerColor"],3)
+        self.assertTrue(entries[2]["playable"])
+        self.assertIsNone(entries[2]["local"])
+        self.assertNotIn("futureParameter",json.dumps(entries))
+        self.assertFalse(entries[3]["playable"])
+        self.assertIsNone(entries[3]["local"])
+        self.send("native",409,id=13,actual=reviewed)
+        self.assertFalse(self.api.writes)
+
+    def test_native_changed_between_review_and_activation(self):
+        reviewed = self.connect()
+        self.api.data["effects"][0]["pixels"][0]["color"] = 99
+        self.send("native",409,id=7,actual=reviewed)
+        self.assertFalse(self.api.writes)
+        updated = self.post("status")
+        self.assertEqual(updated["native"][0]["local"]["Colors"],["#000063"])
+        self.api.data["effects"] *= 2
+        self.post("status",409)
+        self.assertFalse(self.api.writes)
+
     def test_no_startup_access_session_and_security(self):
         self.service.tick()
         self.assertFalse(self.api.log)

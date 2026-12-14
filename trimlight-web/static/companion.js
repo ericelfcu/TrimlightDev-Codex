@@ -69,7 +69,7 @@
     el('restore').disabled = !state.canRestore;
     el('forget').disabled = !state.backup;
     el('resume').disabled = !state.canResume;
-    el('view').disabled = !state.native.length;
+    el('view').disabled = !state.native.some(item=>item.playable && String(item.id)===el('native').value);
     const name = el('preset').selectedOptions[0]?.text;
     el('send').disabled = !el('preset').value || !!library.limits?.[name];
     el('send').textContent = library.limits?.[name] ? 'Preview only' : 'Activate on lights';
@@ -154,7 +154,7 @@
     library = await response.json();
     if (library.recovery || result.revision !== library.revision) throw Error('Library changed. Reload to review.');
     presets(el('preset'));
-    el('native').replaceChildren(...result.native.map(e=>new Option(e.name,e.id)));
+    el('native').replaceChildren(...result.native.map(e=>new Option(e.name+' · #'+e.id,e.id)));
     const animations = await (await dashboardRequest('animations')).json();
     el('animation').replaceChildren(...animations.builtin.map(e=>new Option(e.name,e.mode)));
     buildZones();
@@ -224,8 +224,14 @@
   on('resume',()=>send('resume',{},'Take control from the reviewed '+modes[state.mode]+
     ' state? Confirm the lights are stable and no other app is making changes. This keeps original playback, sends no lighting command and requires other tabs to reload.'));
   on('forget',()=>send('forget',{},'Discard the original playback snapshot without changing lights?'));
-  el('preset').onchange=updateButtons;
+  el('preset').onchange=el('native').onchange=updateButtons;
   if (document.getElementById('cc')) {
+    window.ccNative = (item,review) => run(async()=>{
+      if(!state || state!==review || !state.native.includes(item) || !item.playable ||
+         !state.matched || state.armed || (state.backup && !state.canRestore))
+        throw Error('Review controller playback before activating this preset.');
+      await send('native',{id:item.id},'Activate controller preset #'+item.id+' · '+item.name+' on physical lights?');
+    });
     window.ccPhysical = (identity, revision, schedule=false) => run(async()=>{
       if (!state || !state.matched || state.armed || state.revision!==revision ||
           library.revision!==revision || !Object.values(library.identities).includes(identity))
