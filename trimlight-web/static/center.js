@@ -196,8 +196,11 @@
     buttons.append(button('Edit',()=>openEditor(name)),button('Preview',()=>{
       if(openEditor(name)){$('lib-play').click();go('preview');}
     },'go'));
+    if(!edge||!actual)buttons.append(button('Test schedule',()=>{
+      go('plans');testWindow(id);cc('test-week').scrollIntoView();
+    }));
     if(edge&&!model.limits?.[name]){
-      for(const schedule of [false,true]) buttons.append(button(schedule?'Schedule':'Activate',()=>{
+      for(const schedule of (actual?[false,true]:[false])) buttons.append(button(schedule?'Schedule':'Activate',()=>{
         go(schedule?'plans':'home');
         if(!actual||actual.revision!==rev)return notice('Connect and review the latest library first.');
         window.ccPhysical(id,rev,schedule);
@@ -411,7 +414,61 @@
     const data=await result.json();mutate(()=>groups=data.groups);
   });
   function drawPhoto(){photos?.draw();}
+  // Both editors use the pure weekly calculation. Only the live editor can save.
+  const windows=cc('windows'),agenda=cc('agenda');
+  let forecastVersion=0;
+  function invalidate(){
+    ++forecastVersion;agenda.replaceChildren();cc('week-result').textContent='';
+  }
+  document.addEventListener('cc-plan-edited',invalidate);
+  cc('test-week').oninput=invalidate;
+  cc('date').valueAsDate=new Date();
+  function testWindow(identity){
+    if(windows.children.length>=32)throw Error('Use up to 32 windows.');
+    const line=row(),selection=node('select');
+    selection.setAttribute('aria-label','Test preset');
+    for(const [name,id] of Object.entries(model.identities))selection.add(new Option(name,id));
+    if(identity)selection.value=identity;
+    function field(text,type,value){
+      const label=node('label',text),input=node('input');input.type=type;
+      if(type==='checkbox')input.checked=true;else input.value=value;
+      label.append(input);line.append(label);return input;
+    }
+    line.append(selection);
+    const start=field('Start','time','18:00'),end=field('End','time','22:00');
+    const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=>field(d,'checkbox'));
+    line.rule=()=>({days:days.flatMap((d,i)=>d.checked?[i]:[]),identity:selection.value,
+      enabled:true,start:start.value,end:end.value});
+    line.append(button('Remove',()=>{line.remove();invalidate();}));
+    windows.append(line);invalidate();
+  }
+  cc('add-window').onclick=run(()=>testWindow());
+  cc('forecast').onclick=run(()=>window.ccForecast({owner:'native',zone:cc('timezone').value,
+    rules:[...windows.children].map(line=>line.rule())}));
+  window.ccForecast=run(async plan=>{
+    invalidate();
+    const version=forecastVersion,revision=model.revision;
+    cc('test-week').scrollIntoView({block:'start'});
+    const out=cc('week-result');
+    out.textContent='Checking windows…';
+    try{
+      const reply=await dashboardRequest('week/forecast',{method:'POST',body:JSON.stringify({revision,plan,date:cc('date').value})});
+      const {events}=await reply.json();
+      if(version!==forecastVersion)return;
+      out.textContent=events.length?'Simulation · '+plan.zone+' · initial state and changes. No lights controlled.':'No enabled windows.';
+      for(const event of events){
+        const name=Object.keys(model.identities).find(k=>model.identities[k]===event.identity);
+        const li=node('li',event.time.replace('T',' ')+' · '+(name||'Outside window')+' ');
+        if(name)li.append(button('Preview',async()=>{
+          if(model.revision!==revision)throw Error('Library changed. Simulate again.');
+          await lib.write('preview',{preset:doc.presets[name]});go('preview');
+        }));
+        agenda.append(li);
+      }
+    }catch(e){if(version===forecastVersion)out.textContent=e.message;}
+  });
   function refresh(){
+    invalidate();
     model=lib.result;doc=model.document;
     if(!dirty){groups=clone(savedGroups());selected.clear();renderMap();}
     if(!photos){

@@ -56,6 +56,16 @@
       <article><h2>Weekly lighting</h2><p id="cc-owner">Connect to review your local plan. Native timers are read-only. Test times below with the simulator clock.</p>
         <p>Target zones by selecting a saved preset with fixed bulb ranges. The rest of the house turns off. Resolve conflicts by disabling or moving overlapping windows.</p></article>
       <div id="cc-weekly"></div>
+      <article id="cc-test-week">
+        <h2>Simulate eight days</h2>
+        <p>Test local windows without connecting, saving or arming. Choose a starting date. Earlier end times cross midnight. Days refer to the start of each window.</p>
+        <div class="cc-row"><label>First day<input type="date" id="cc-date"></label>
+        <label>Time zone<input id="cc-timezone" value="America/Chicago"></label></div>
+        <div id="cc-windows"></div>
+        <div class="cc-row"><button id="cc-add-window">Add test window</button>
+        <button id="cc-forecast" class="go">Simulate windows</button></div>
+        <output id="cc-week-result"></output><ol id="cc-agenda"></ol>
+      </article>
       <details id="cc-timers" open><summary>Simulator only · test daily timers</summary></details>
     </section>
     <section id="preview" hidden><div id="cc-simulator"></div><details id="cc-sim-status"><summary>Simulator details</summary></details></section>

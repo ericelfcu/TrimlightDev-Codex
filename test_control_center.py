@@ -295,6 +295,40 @@ class CenterTests(unittest.TestCase):
             self.assertFalse(self.api.log)
         self.browser(scenario)
 
+    def test_weekly_projection_and_overlaps(self):
+        from trimlight_week import forecast
+        ids=self.store.read()["identities"]
+        overnight=dict(enabled=True,identity=ids["Nebraska"],start="22:00",end="02:00",days=[0])
+        second=dict(overnight,identity=ids["Christmas"],start="02:00",end="04:00",days=[1])
+        plan=dict(owner="native",zone="America/Chicago",rules=[overnight,second])
+        events=forecast(plan,"2026-01-05",set(ids.values()))
+        self.assertEqual([e["identity"] for e in events[:4]],[None,ids["Nebraska"],ids["Christmas"],None])
+        self.assertEqual(events[2]["time"],"2026-01-06T02:00-06:00")
+        with self.assertRaises(lib.LibraryError):
+            forecast(plan,"2026-01-05",set())
+        second["start"]="01:59"
+        with self.assertRaisesRegex(lib.LibraryError,"overlap"):
+            forecast(plan,"2026-01-05",set(ids.values()))
+        self.assertFalse(self.api.log)
+
+    def test_offline_forecast_browser(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            go("designs")
+            page.fill("#cc-search","Nebraska")
+            page.locator("#cc-cards button",has_text="Test schedule").click()
+            page.fill("#cc-date","2026-01-05")
+            times=page.locator("#cc-windows input[type=time]")
+            times.first.fill("22:00")
+            times.last.fill("02:00")
+            page.click("#cc-forecast")
+            expect(page.locator("#cc-agenda")).to_contain_text("2026-01-05 22:00-06:00 · Nebraska")
+            page.locator("#cc-agenda button").first.click()
+            expect(page.locator("#sim-restore")).to_be_enabled()
+            self.assertFalse(self.api.log)
+            self.assertFalse(self.plans.path.exists())
+        self.browser(scenario)
+
     def test_center_browser(self):
         self.browser()
 
@@ -404,6 +438,11 @@ class CenterTests(unittest.TestCase):
                 page.locator("#cc-favorites button",has_text="Schedule").click()
                 expect(page.locator("#edge-rules select")).to_have_count(1)
                 page.locator("#edge-rules input[type=checkbox]").first.check()
+                writes = deepcopy(self.api.writes)
+                page.click("#edge-simulate")
+                expect(page.locator("#cc-agenda")).to_contain_text("Porch")
+                self.assertEqual(self.api.writes,writes)
+                self.assertFalse(self.plans.path.exists())
                 page.click("#edge-save")
                 expect(page.locator("#edge-result")).to_contain_text("Local plan saved")
                 self.assertEqual(self.plans.read(fixtures.KEY)["rules"][0]["identity"],

@@ -100,12 +100,20 @@
     el(parent).append(node);
     return node;
   }
-  function edited() { dirty=true; updateButtons(); }
+  function edited() {
+    dirty=true; updateButtons();show('Unsaved schedule edits · automation unchanged');
+    document.dispatchEvent(new Event('cc-plan-edited'));
+  }
+  window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true;}});
   function addRule(rule={days:[0,1,2,3,4,5,6],enabled:false,start:'18:00',end:'22:00'}) {
     const node = row('rules');
     const enabled = field(node,'Enabled','checkbox',rule.enabled);
     const select = field(node,'Preset','select');
     presets(select,rule.identity);
+    for(const item of select.options){
+      if(library.limits?.[item.text]){item.disabled=true;item.text+=' · preview only';}
+    }
+    if(!rule.identity)select.selectedIndex=Array.from(select.options).findIndex(o=>!o.disabled);
     const start=field(node,'Start','time',rule.start), end=field(node,'End','time',rule.end);
     const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((d,i) =>
       field(node,d,'checkbox',rule.days.includes(i)));
@@ -163,6 +171,7 @@
     el('rules').replaceChildren();
     result.plan.rules.forEach(addRule);
     dirty=false;
+    document.dispatchEvent(new Event('cc-plan-edited'));
     render(result);
   }
   function selection() {
@@ -264,10 +273,17 @@
       brightness:id==='dark'?0:z.level.valueAsNumber}));
     return send('zones',{changes},'Change '+changes.length+' physical zones?');
   });
+  const draftPlan=()=>({owner:el('owner').value,zone:el('tz').value,
+    rules:[...el('rules').children].map(node=>node.readRule())});
+  if(document.getElementById('cc')){
+    const simulate=document.createElement('button');
+    simulate.textContent='Simulate weekly draft';simulate.id='edge-simulate';
+    simulate.onclick=()=>window.ccForecast(draftPlan());
+    el('save').before(simulate);
+  }
   el('schedule').oninput=edited;
   on('add',()=>{addRule();edited();});
-  on('save',()=>send('save',{plan:{owner:el('owner').value,zone:el('tz').value,
-    rules:[...el('rules').children].map(node=>node.readRule())}},'Replace this controller’s local schedule?'));
+  on('save',()=>send('save',{plan:draftPlan()},'Replace this controller’s local schedule?'));
   on('arm',()=>send('arm',{},'Authorize physical writes for saved weekly windows, including any active now? Lights turn off at the end. Closing this tab will not pause automation.'));
   run(async()=>{
     const info=await request('info');

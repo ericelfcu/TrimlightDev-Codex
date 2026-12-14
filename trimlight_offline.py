@@ -238,6 +238,7 @@ class OfflineAdapter:
 FIELDS = {
     "library/merge": ("revision", "document"),
     "library/rollback": ("revision",),
+    "week/forecast": ("revision","plan","date"),
     "map/validate": ("version","bulbs","groups"),
     "library/project": ("revision", "groups", "motions"),
     "library/create": ("revision", "name", "preset"),
@@ -484,6 +485,10 @@ def _dashboard(store, companion, mobile=None, center=False):
             if "revision" in data:
                 library.require(data["revision"] == adapter.revision,
                                 "Library changed. Reload and review before saving.")
+            if path == "week/forecast":
+                from trimlight_week import forecast
+                events=forecast(data["plan"],data["date"],set(adapter.identities.values()))
+                return jsonify(events=events)
             if path == "map/validate":
                 total = adapter.zones[-1]["End"]
                 library.require(type(data["version"]) is int and data["version"] == 1 and
