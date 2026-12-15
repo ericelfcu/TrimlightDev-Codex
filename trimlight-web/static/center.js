@@ -138,6 +138,7 @@
     }),350);
   }
   window.centerEditor={
+    get unsaved(){return editing;},
     canLeave:()=>!editing||confirm('Leave the unsaved Studio draft?'),
     open(raw){
       clearTimeout(previewTimer);editing=false;
@@ -170,7 +171,7 @@
   };
   cc('whole').onclick=()=>{if(!pinned||confirm('Remove fixed ranges and light the whole house?')){targets();changed();}};
   controls.addEventListener('input',e=>{
-    if(e.target!==$('lib-list') && !files.contains(e.target) && !wiring.contains(e.target) && e.target!==cc('motion')) changed();
+    if(e.target!==$('lib-list') && !files.contains(e.target) && !wiring.contains(e.target) && e.target!==cc('motion') && e.target!==$('lib-section') && !$('lib-targets').contains(e.target)) changed();
   });
   const baseFields=()=>$('lib-base').querySelectorAll('select,input');
   cc('apply-motion').onclick=()=>{
@@ -218,12 +219,16 @@
     if(!edge||!actual)buttons.append(button('Test schedule',()=>{
       go('plans');testWindow(id);cc('test-week').scrollIntoView();
     }));
-    if(edge&&!model.limits?.[name]){
-      for(const schedule of (actual?[false,true]:[false])) buttons.append(button(schedule?'Schedule':'Activate',()=>{
+    if(edge&&actual&&!model.limits?.[name]){
+      for(const schedule of [false,true]){
+        const action=button(schedule?'Schedule':'Activate',()=>{
         go(schedule?'plans':'home');
         if(!actual||actual.revision!==rev)return notice('Connect and review the latest library first.');
         window.ccPhysical(id,rev,schedule);
-      },schedule?'':'physical'));
+        },schedule?'':'physical');
+        action.disabled=!actual.matched||actual.armed||actual.revision!==rev||(!schedule&&actual.backup&&!actual.canRestore);
+        buttons.append(action);
+      }
     }
     art.append(buttons);return art;
   }
@@ -274,7 +279,12 @@
     cc('sources').textContent=(matches.length+remote.length)+' shown · '+names.length+' local · '+(actual?
       (actual.reported??'Unknown')+' controller reported · '+actual.native.length+' valid IDs · '+actual.references.length+' reference only':
       edge?'Connect and review to include controller presets.':'Offline preview');
-    cc('cards').replaceChildren(...matches.map(card),...remote.map(item=>nativeCard(item,actual)));
+    const entries=[...matches.map(name=>({name,element:card(name)})),
+      ...remote.map(item=>({name:item.name,element:nativeCard(item,actual)}))];
+    const order=cc('sort').value;
+    if(order!=='source')entries.sort((a,b)=>(order==='asc'?1:-1)*a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}));
+    cc('cards').replaceChildren(...entries.map(entry=>entry.element));
+    if(actual&&actual.revision!==model.revision)cc('sources').textContent+=' · Review controller to use the latest library.';
     if(!matches.length&&!remote.length)cc('cards').append(node('p','No presets match this filter.'));
     const favorites=names.filter(n=>doc.presets[n].Favorite);
     cc('favorites').replaceChildren(...favorites.map(card));
@@ -284,7 +294,7 @@
       (favorites.length?'':names.length?'Mark favorites in the Studio to pin them here.':'Open the library to create your first preset.');
   }
   cc('review').onclick=()=>{$('edge-refresh').click();};
-  cc('source').onchange=cc('category-filter').onchange=cc('filter').onchange=cc('search').oninput=listing;
+  cc('sort').onchange=cc('source').onchange=cc('category-filter').onchange=cc('filter').onchange=cc('search').oninput=listing;
   // Logical coverage is a partition. Presets store the intervals, never indices.
   const total=()=>Number(doc.zones.at(-1).End);
   const flatten=g=>g.ranges.flatMap(([a,b])=>Array.from({length:b-a+1},(_,j)=>a+j)).sort((a,b)=>a-b);
@@ -332,6 +342,11 @@
       if(cc('groups').querySelector('[aria-invalid=true]'))throw Error('Correct the highlighted ranges.');
       cc('impact').textContent=coverage();cc('save-map').disabled=false;
     }catch(e){cc('impact').textContent=e.message;cc('save-map').disabled=true;}
+    cc('map-export').disabled=cc('save-map').disabled;
+    cc('undo').disabled=!undo.length;
+    cc('merge').disabled=selected.size<2;
+    cc('use').disabled=!selected.size||dirty||cc('save-map').disabled;
+    cc('revert').disabled=!dirty;
   }
   function remember(){
     undo.push(clone(groups));if(undo.length>40)undo.shift();dirty=true;
@@ -351,7 +366,7 @@
       band.title=g.name;cc('bands').append(band);
       const r=node('div'), choose=node('input');choose.type='checkbox';
       choose.setAttribute('aria-label','Select '+g.name);choose.checked=selected.has(i);
-      choose.onchange=()=>choose.checked?selected.add(i):selected.delete(i);r.append(choose);
+      choose.onchange=()=>{if(choose.checked)selected.add(i);else selected.delete(i);checkMap();};r.append(choose);
       for(const [name,key] of [['Zone','name'],['Description','description'],['Bulb ranges','ranges']]){
         const label=node('label',name), input=node('input');
         input.value=key==='ranges'?rangesText(g.ranges):g[key];
@@ -389,6 +404,9 @@
       }),button('↑',()=>i>0&&mutate(()=>groups.splice(i-1,0,...groups.splice(i,1)))),
       button('↓',()=>i<groups.length-1&&mutate(()=>groups.splice(i+1,0,...groups.splice(i,1)))),
       button('Delete',()=>confirm('Remove '+g.name+'? Reassign its bulbs before saving.')&&mutate(()=>groups.splice(i,1))));
+      const [split,up,down]=actions.querySelectorAll('button');
+      up.setAttribute('aria-label','Move '+g.name+' up');down.setAttribute('aria-label','Move '+g.name+' down');
+      up.disabled=i===0;down.disabled=i===groups.length-1;
       r.append(actions);cc('groups').append(r);
     });
     checkMap();drawPhoto();
@@ -403,7 +421,7 @@
       groups=groups.filter(g=>!picks.slice(1).includes(g));
     });
   });
-  cc('undo').onclick=()=>{if(undo.length){groups=undo.pop();selected.clear();renderMap();}};
+  cc('undo').onclick=()=>{if(undo.length){groups=undo.pop();dirty=JSON.stringify(groups)!==JSON.stringify(savedGroups());selected.clear();renderMap();}};
   cc('revert').onclick=()=>{if(confirm('Reset map to saved version?')){dirty=false;undo=[];selected.clear();groups=clone(savedGroups());renderMap();}};
   cc('use').onclick=run(()=>{
     coverage();
@@ -467,6 +485,10 @@
   cc('add-window').onclick=run(()=>testWindow());
   cc('forecast').onclick=run(()=>window.ccForecast({owner:'native',zone:cc('timezone').value,
     rules:[...windows.children].map(line=>line.rule())}));
+  function localTime(event){
+    const [date,time]=event.time.split('T'),hour=Number(time.slice(0,2));
+    return date+' '+(hour%12||12)+time.slice(2,5)+(hour<12?' AM ':' PM ')+event.abbreviation+' (UTC'+time.slice(5)+')';
+  }
   window.ccForecast=run(async plan=>{
     invalidate();
     const version=forecastVersion,revision=model.revision;
@@ -477,10 +499,11 @@
       const reply=await dashboardRequest('week/forecast',{method:'POST',body:JSON.stringify({revision,plan,date:cc('date').value})});
       const {events}=await reply.json();
       if(version!==forecastVersion)return;
-      out.textContent=events.length?'Simulation · '+plan.zone+' · initial state and changes. No lights controlled.':'No enabled windows.';
+      const minutes=events.reduce((sum,event)=>sum+(event.identity?event.minutes:0),0);
+      out.textContent=events.length?'Simulation · '+plan.zone+' · '+Math.floor(minutes/60)+' h '+minutes%60+' min scheduled over eight days. Initial state and changes only. No lights controlled.':'No enabled windows.';
       for(const event of events){
         const name=Object.keys(model.identities).find(k=>model.identities[k]===event.identity);
-        const li=node('li',event.time.replace('T',' ')+' · '+(name||'Outside window')+' ');
+        const li=node('li',localTime(event)+' · '+(name||'Outside window')+' ');
         if(name)li.append(button('Preview',async()=>{
           if(model.revision!==revision)throw Error('Library changed. Simulate again.');
           await lib.write('preview',{preset:doc.presets[name]});go('preview');
@@ -498,7 +521,10 @@
       run(photos.open)();
     }
     motions=clone(doc.motions||{});
+    cc('apply-motion').disabled=!Object.keys(motions).length;
     cc('motion').replaceChildren(...Object.keys(motions).map(n=>new Option(n,n)));
+    cc('bulb').max=total();
+    checkBulb();
     cc('total').textContent=savedGroups().length+' zones · '+total()+' bulbs';
     $('sim').querySelector('h2').textContent=doc.zones.length+' wiring runs · '+total()+' bulbs';
     summary.querySelector('p').textContent=doc.zones.length+' physical runs in wiring order.';
@@ -510,6 +536,17 @@
     if(categories.has(previous))filter.value=previous;
     listing();
   }
+  function checkBulb(){
+    const input=cc('bulb');
+    cc('isolate').disabled=!model||!input.checkValidity();
+    const zone=doc?.zones.find(z=>z.Start<=input.valueAsNumber && z.End>=input.valueAsNumber);
+    cc('run-name').textContent=cc('isolate').disabled?'Choose a whole bulb number from 1 to '+input.max:zone?.Name||'';
+  }
+  cc('bulb').oninput=checkBulb;
+  cc('isolate').onclick=run(async()=>{
+    const n=cc('bulb').valueAsNumber;
+    await lib.write('preview',{preset:{Colors:[cc('lamp').value],Targets:[[n,n]]}});
+  });
   document.addEventListener('cc-library',refresh);
   if(lib.result){refresh();lib.edit(lib.name);}
   function activity(items){
@@ -533,13 +570,13 @@
       return;
     }
     const effect=actual.effect;
-    cc('current').textContent=['Off','Manual','Native Timer'][actual.mode]+(effect?' · '+effect.brightness+'/255':'');
+    cc('current').textContent='Last review · '+['Off','Manual','Native Timer'][actual.mode]+(effect?' · '+effect.brightness+'/255':'');
     cc('match').textContent=actual.matches.length===1?'Matches '+actual.matches[0]:effect?'Effect mode '+effect.mode+' · no unique match':'';
     cc('diagnostic').textContent=actual.name+' · '+actual.firmware+' · '+(actual.matched?'Wiring approved':'Approval required');
     const upcoming=actual.upcoming;
     const nextName=upcoming&&Object.keys(model?.identities||{}).find(k=>model.identities[k]===upcoming.identity);
-    cc('next').textContent=upcoming?(actual.armed?'':'Paused · ')+(upcoming.identity?nextName||'Missing preset':'Off')+' · '+upcoming.time.replace('T',' '):'No local windows';
-    cc('owner').textContent=actual.note+' · Native rules enabled: '+(actual.daily??'unknown')+'. Native times are managed on the controller.';
+    cc('next').textContent=upcoming?(actual.armed?'':'Paused · ')+(upcoming.identity?nextName||'Missing preset':'Off')+' · '+localTime(upcoming):'No local windows';
+    cc('owner').textContent=(actual.plan.owner==='dashboard'?'Companion':'Native Timer')+' selected · '+actual.note+' · Native rules enabled: '+(actual.daily??'unknown')+'. Native times are managed on the controller.';
     activity(actual.history);
   });
   cc('access').textContent=edge?(location.protocol==='https:'?'Private mobile session · 30 minute expiry':'Local desktop session'):'Offline preview · no controller access';

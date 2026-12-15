@@ -44,13 +44,15 @@
     document.dispatchEvent(new CustomEvent('cc-state',{detail:null}));
     state = null; // Pause polling until review so the diagnostic stays visible.
     controls(false);
+    el('pause').disabled=!linked; // Allow a local safety stop even after a failed read.
+    el('actual').textContent='Playback unverified';el('note').textContent='Review the current state to continue.';
     el('status').textContent = 'Controls locked. Review current state before sending.';
     show(error.message, true);
     document.dispatchEvent(new CustomEvent('cc-error',{detail:error.message}));
     el('result').scrollIntoView({block:'nearest'});
   }
   async function run(fn) {
-    if (busy) return;
+    if (busy) {show('Controller request pending. Wait for review before another action.');return;}
     busy = true;
     const buttons = [...document.querySelectorAll('#edge button:not(:disabled)')];
     buttons.forEach(button => button.disabled=true);
@@ -62,6 +64,7 @@
       buttons.forEach(button => button.disabled=false);
       el('status').removeAttribute('aria-busy');
       if (state) updateButtons();
+      else if(devices&&!el('picker').hidden)selection();
     }
   }
   const on = (id,fn) => el(id).onclick = () => run(fn);
@@ -73,7 +76,22 @@
     const name = el('preset').selectedOptions[0]?.text;
     el('send').disabled = !el('preset').value || !!library.limits?.[name];
     el('send').textContent = library.limits?.[name] ? 'Preview only' : 'Activate on lights';
-    el('arm').disabled = dirty || state.plan.owner !== 'dashboard' || state.backup;
+    const blockers=[];
+    if(dirty)blockers.push('Save changes first');
+    if(state.plan.owner!=='dashboard')blockers.push('Native ownership selected');
+    if(!state.plan.rules.some(r=>r.enabled))blockers.push('No enabled windows');
+    if(state.daily!==0||state.mode===2)blockers.push('Native Timer active or rules not verified disabled');
+    if(state.backup)blockers.push('Resolve playback snapshot');
+    el('arm').disabled=!!blockers.length;
+    el('arm-help').textContent=state.armed?'Automation armed. Pause before editing.':blockers.join(' · ');
+    el('dim').disabled=state.mode!==1||!state.effect;
+    const count=zones.filter(z=>z.check.checked).length;
+    const blocked=count>0&&count<zones.length&&state.mode!==0&&
+      !(state.mode===1&&state.effect?.category===1&&state.effect.mode===0);
+    el('fill').disabled=!count;
+    el('apply').disabled=el('dark').disabled=!count||blocked;
+    el('zone-help').textContent=blocked?'Select every zone or review static Manual lighting or Off before changing part of the house.':
+      count+' of '+zones.length+' selected · Fill only edits the color fields.';
     el('pause').disabled = !state.armed;
   }
   function presets(select, value) {
@@ -129,6 +147,7 @@
     zones = [...library.document.zones].sort((a,b)=>a.Zone-b.Zone).map(zone => {
       const node = row('zones');
       const check = field(node,zone.Name+' · '+zone.Start+'–'+zone.End,'checkbox',false);
+      check.onchange=()=>updateButtons();
       const color = field(node,'','color','#007aff');
       const level = field(node,'','number',255);
       level.min=0; level.max=255;
@@ -204,8 +223,15 @@
     location.replace('/');
   });
   on('stop',async()=>{
-    if (!confirm('Disconnect and pause automation? Current lights will stay as they are. The restoration snapshot will be discarded.')) return;
-    session=(await request('disconnect',state?.shared?{generation:state.generation}:{})).session;
+    // A failed read clears state. Request only local session information to
+    // allow disconnect without another physical read or a stale generation.
+    const reviewed=state||await request('info');
+    if(reviewed.session!==session)throw Error('Connection changed. Reload this page.');
+    if (!confirm('Disconnect and pause automation? Current lights stay unchanged.'+
+        (reviewed.backup?' The restoration snapshot will be discarded.':'')+
+        (dirty?' Unsaved weekly edits will be lost.':''))) return;
+    session=(await request('disconnect',reviewed.shared?{generation:reviewed.generation}:{})).session;
+    dirty=false;
     mode(false);show('Disconnected.');
   });
   on('refresh',async()=>{

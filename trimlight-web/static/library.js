@@ -406,6 +406,7 @@
         const saved=await write('project',{groups,motions});
         revision=saved.revision;
         this.result.revision=revision;
+        document.querySelectorAll('[data-preset]').forEach(button=>button.dataset.revision=revision);
         Object.assign(doc,{version:2,groups,motions});
         document.getElementById('library').dataset.revision=revision;
         document.dispatchEvent(new Event('cc-library'));

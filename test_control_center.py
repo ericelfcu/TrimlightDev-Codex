@@ -451,7 +451,7 @@ class CenterTests(unittest.TestCase):
             times.first.fill("22:00")
             times.last.fill("02:00")
             page.click("#cc-forecast")
-            expect(page.locator("#cc-agenda")).to_contain_text("2026-01-05 22:00-06:00 · Nebraska")
+            expect(page.locator("#cc-agenda")).to_contain_text("2026-01-05 10:00 PM CST (UTC-06:00) · Nebraska")
             page.locator("#cc-agenda button").first.click()
             expect(page.locator("#sim-restore")).to_be_enabled()
             self.assertFalse(self.api.log)
@@ -483,10 +483,388 @@ class CenterTests(unittest.TestCase):
             self.assertFalse(self.api.log)
         self.browser(scenario)
 
+    def test_collection_counts_sort_reconnect(self):
+        from playwright.sync_api import expect
+        before=self.store.read()
+        doc=before["document"]
+        for name in ("Design 2","Design 10","Winter","Winter 2"):
+            doc=lib.change(doc,"duplicate",dict(source="Everyday",name=name))
+        self.store.commit(before,lib.snapshot(doc,before,"duplicate"))
+        with patch.object(os,"environ",fixtures.ENV.copy()):
+            self.app=create_companion(store=self.store,plans=self.plans,api=self.api,
+                                      pause=lambda _:None,center=True)
+        self.api.data["effects"]=[dict(fixtures.pattern([n+1]),id=n,name="Design "+str(n)) for n in range(23)]
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept())
+            cards=page.locator("#cc-cards article")
+            for _ in range(2):
+                page.click("#edge-discover")
+                page.click("#edge-connect")
+                expect(page.locator("#edge-actual")).to_contain_text("Native timer")
+                go("designs")
+                expect(page.locator("#cc-sources")).to_contain_text("33 shown · 10 local · 23 controller reported · 23 valid IDs · 0 reference only")
+                expect(cards).to_have_count(33)
+                page.fill("#cc-search","Design ")
+                expect(cards).to_have_count(25)
+                page.select_option("#cc-sort","asc")
+                expect(cards.first).to_have_attribute("data-native-id","0")
+                page.select_option("#cc-sort","desc")
+                expect(cards.first).to_have_attribute("data-native-id","22")
+                page.fill("#cc-search","")
+                go("home")
+                page.click("#edge-stop")
+                expect(cards).to_have_count(10)
+            self.assertFalse(self.api.writes)
+        self.browser(scenario)
+
+    def test_review_failure_disconnect(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept())
+            page.click("#edge-discover")
+            page.click("#edge-connect")
+            expect(page.locator("#edge-actual")).to_contain_text("Native timer")
+            self.api.online=False
+            page.click("#edge-refresh")
+            expect(page.locator("#edge-actual")).to_have_text("Playback unverified")
+            expect(page.locator("#edge-on")).to_be_disabled()
+            expect(page.locator("#edge-pause")).to_be_enabled()
+            count=len(self.api.log)
+            page.click("#edge-stop")
+            expect(page.locator("#edge-discover")).to_be_visible()
+            self.assertEqual(len(self.api.log),count)
+            self.assertFalse(self.api.writes)
+        self.browser(scenario,expected_failure="/edge/api/status")
+
+    def test_bulb_and_december(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            go("plans")
+            page.fill("#cc-timezone","America/Chicago")
+            page.fill("#cc-date","2026-12-15")
+            page.click("#cc-add-window")
+            page.click("#cc-forecast")
+            expect(page.locator("#cc-week-result")).to_contain_text("32 h 0 min")
+            expect(page.locator("#cc-agenda button")).to_have_count(8)
+            expect(page.locator("#cc-agenda")).to_contain_text("2026-12-22 6:00 PM CST (UTC-06:00)")
+            go("preview")
+            page.get_by_text("Test one simulated bulb",exact=True).click()
+            page.fill("#cc-lamp","#0000ff")
+            page.fill("#cc-lamp","#ff0000")
+            page.fill("#cc-bulb","388")
+            expect(page.locator("#cc-isolate")).to_be_disabled()
+            for number in (1,387):
+                page.fill("#cc-bulb",str(number))
+                page.click("#cc-isolate")
+                page.wait_for_function("n=>document.querySelectorAll('#sim-map i')[n-1]?.rgb===16711680",arg=number)
+                self.assertEqual(page.locator("#sim-map i").evaluate_all("a=>a.filter(i=>i.rgb).length"),1)
+            page.click("#sim-restore")
+            expect(page.locator("#sim-restore")).to_be_disabled()
+            self.assertFalse(self.api.log)
+        self.browser(scenario)
+
+    def test_controller_controls(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept())
+            page.click("#edge-discover")
+            page.click("#edge-connect")
+            expect(page.locator("#edge-actual")).to_contain_text("Native timer")
+            expect(page.locator("#edge-dim")).to_be_disabled()
+            page.get_by_text("Controller effects & animations",exact=True).click()
+            page.click("#edge-view")
+            expect(page.locator("#edge-actual")).to_contain_text("Manual")
+            self.assertIn(("view",7),self.api.writes)
+            page.fill("#edge-brightness","87")
+            page.click("#edge-dim")
+            expect(page.locator("#edge-actual")).to_contain_text("brightness 87")
+            page.select_option("#edge-animation",index=3)
+            page.fill("#edge-speed","122")
+            page.fill("#edge-length","9")
+            page.check("#edge-reverse")
+            page.click("#edge-animate")
+            expect(page.locator("#edge-actual")).to_contain_text("Built-in")
+            self.assertEqual(self.api.data["currentEffect"]["speed"],122)
+            page.click("#edge-off")
+            expect(page.locator("#edge-actual")).to_contain_text("Last read: Off")
+            page.click("#edge-on")
+            expect(page.locator("#edge-actual")).to_contain_text("Manual")
+            page.click("#edge-restore")
+            expect(page.locator("#edge-actual")).to_contain_text("Native timer")
+            go("zones")
+            expect(page.locator("#edge-apply")).to_be_disabled()
+            page.locator("#edge-zones input[type=checkbox]").first.check()
+            expect(page.locator("#edge-apply")).to_be_disabled()
+            page.click("#edge-all")
+            page.fill("#edge-color","#ff0000")
+            page.click("#edge-fill")
+            expect(page.locator("#edge-zones input:checked")).to_have_count(18)
+            page.click("#edge-apply")
+            expect(page.locator("#edge-actual")).to_contain_text("Manual")
+            self.assertEqual(fixtures.static_frame(self.api.data["currentEffect"]),[0xff0000]*387)
+            page.click("#edge-none")
+            expect(page.locator("#edge-dark")).to_be_disabled()
+            page.locator("#edge-zones input[type=checkbox]").last.check()
+            page.click("#edge-dark")
+            expect(page.locator("#edge-dark")).to_be_enabled()
+            self.assertEqual(fixtures.static_frame(self.api.data["currentEffect"]),[0xff0000]*377+[0]*10)
+            go("home")
+            page.click("#edge-forget")
+            expect(page.locator("#edge-restore")).to_be_disabled()
+            page.click("#edge-timer")
+            expect(page.locator("#edge-actual")).to_contain_text("Native timer")
+            self.assertEqual(self.api.data["daily"],[dict(enable=True)])
+        self.browser(scenario)
+
+    def test_map_controls_portable(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept())
+            go("zones")
+            first=page.locator("#cc-groups>div").first
+            name=first.locator("input").nth(1).input_value()
+            with page.expect_download() as event:
+                page.click("#cc-map-export")
+            archive=event.value.path().read_bytes()
+            first.locator("input").nth(3).fill("bad")
+            expect(page.locator("#cc-map-export")).to_be_disabled()
+            page.click("#cc-undo")
+            expect(page.locator("#cc-revert")).to_be_disabled()
+            first.locator("button").nth(2).click()
+            expect(first.locator("input").nth(1)).not_to_have_value(name)
+            page.locator("#cc-groups>div").nth(1).locator("button").nth(1).click()
+            expect(first.locator("input").nth(1)).to_have_value(name)
+            first.locator("button").last.click()
+            expect(page.locator("#cc-save-map")).to_be_disabled()
+            page.set_input_files("#cc-map-import",dict(name="zones.json",mimeType="application/json",buffer=archive))
+            expect(page.locator("#cc-save-map")).to_be_enabled()
+            page.click("#cc-revert")
+            first.locator("input").first.check()
+            page.click("#cc-use")
+            expect(page.locator("#cc-fixed")).to_contain_text("Fixed bulbs")
+            page.click("#cc-whole")
+            expect(page.locator("#cc-fixed")).to_have_text("Whole house")
+            self.assertFalse(self.api.log)
+        self.browser(scenario)
+
+    def test_motion_reuse_filters(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            prompts=iter(["Motion A","Summer variation"])
+            page.on("dialog",lambda d:d.accept(next(prompts)) if d.type=="prompt" else d.accept())
+            go("designs")
+            page.click("#cc-new")
+            page.fill("#cc-category","Holiday")
+            page.fill("#cc-tags","porch, summer")
+            page.check("#cc-star")
+            mode=page.locator("#lib-base select").first
+            mode.select_option("2")
+            speed=page.locator("#lib-base input[type=number]").first
+            speed.fill("74")
+            page.click("#cc-save-motion")
+            expect(page.locator("#cc-notice")).to_contain_text("Animation saved")
+            mode.select_option("0")
+            speed.fill("36")
+            page.click("#cc-apply-motion")
+            expect(mode).to_have_value("2")
+            expect(speed).to_have_value("74")
+            page.get_by_text("Save variation",exact=True).click()
+            expect(page.locator("#lib-message")).to_contain_text("Saved locally")
+            go("designs")
+            page.select_option("#cc-filter","Favorites")
+            page.select_option("#cc-category-filter","Holiday")
+            page.fill("#cc-search","porch")
+            expect(page.locator("#cc-cards article")).to_have_count(1)
+            page.select_option("#cc-filter","Static")
+            expect(page.locator("#cc-cards article")).to_have_count(0)
+            page.select_option("#cc-filter","Animated")
+            expect(page.locator("#cc-cards article")).to_contain_text("Summer variation")
+            self.assertFalse(self.api.log)
+        self.browser(scenario)
+
+    def test_dst_elapsed_hours(self):
+        from trimlight_week import forecast
+        plan=dict(owner="native",zone="America/Chicago",rules=[
+            dict(enabled=True,identity=self.store.read()["identities"]["Nebraska"],
+                 start="00:00",end="04:00",days=[6])])
+        for date,hours in (("2026-03-07",3),("2026-10-31",5)):
+            events=forecast(plan,date,set(self.store.read()["identities"].values()))
+            self.assertEqual([e["minutes"] for e in events if e["identity"]],[hours*60])
+            self.assertEqual({e["abbreviation"] for e in events},{"CST","CDT"})
+
+    def test_simulator_tools_and_daily_editor(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept())
+            go("preview")
+            page.click("#sim-play")
+            expect(page.locator("#sim-play")).to_have_text("Pause animation")
+            page.select_option("#sim select[aria-label='Preview speed']","2")
+            page.locator("#sim").get_by_text("Restart",exact=True).click()
+            page.click("#sim-play")
+            page.fill("#sim-time","2026-12-15T17:00")
+            page.click("#sim-set")
+            expect(page.locator("#sim-status")).to_contain_text("2026-12-15 17:00")
+            page.click('[data-min="60"]')
+            expect(page.locator("#sim-status")).to_contain_text("18:00")
+            page.select_option("#sim-target","1")
+            page.fill("#sim-color","#ffffff")
+            page.click("#sim-apply")
+            bulb=page.locator("#sim-map i").first
+            expect(bulb).to_have_css("color","rgb(255, 255, 255)")
+            page.locator("#sim-level").press("Home")
+            expect(bulb).to_have_css("color","rgb(0, 0, 0)")
+            page.locator("#sim-level").press("End")
+            expect(bulb).to_have_css("color","rgb(255, 255, 255)")
+            page.click("#sim-dark")
+            expect(bulb).to_have_css("color","rgb(0, 0, 0)")
+            go("plans")
+            page.locator("#schedule-list button").first.click()
+            page.select_option("#edit-effect",index=1)
+            page.fill("#edit-start","17:00")
+            page.fill("#edit-end","20:30")
+            page.select_option("#edit-repeat","2")
+            page.check("#edit-enabled")
+            page.get_by_text("Review Changes",exact=True).click()
+            page.click("#schedule-confirm-button")
+            expect(page.locator("#schedule-editor")).to_be_hidden()
+            go("preview")
+            page.click("#sim-reset")
+            expect(page.locator("#sim-status")).not_to_contain_text("2026-12-15 18:00")
+            self.assertFalse(self.api.log)
+        self.browser(scenario)
+
+    def test_legacy_edit_and_catalog(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept())
+            go("designs")
+            page.click("#cc-shortcuts summary")
+            page.click("#edit-christmas-animation")
+            page.select_option("#christmas-animation-mode",index=2)
+            page.locator("#christmas-animation-speed").press("Home")
+            page.locator("#christmas-animation-brightness").press("ArrowLeft")
+            page.click('[data-action="saveChristmasAnimation"]')
+            expect(page.locator("#christmas-animation-message")).to_contain_text("Saved.")
+            self.assertEqual(page.locator("#library").get_attribute("data-revision"),lib.revision(self.store.read()))
+            go("settings")
+            with page.expect_download() as event:
+                page.click("#lib-backup")
+            self.assertIn("Christmas",event.value.path().read_text(encoding="utf-8"))
+            go("studio")
+            page.click("#cc-catalog summary")
+            page.select_option("#animation-family","fade")
+            page.locator("#animation-speed").press("End")
+            page.locator("#animation-brightness").press("ArrowLeft")
+            page.click("#animation-preview-button")
+            expect(page.locator("#animation-restore-button")).to_be_enabled()
+            page.click("#animation-restore-button")
+            expect(page.locator("#sim-restore")).to_be_disabled()
+            page.click("#animation-preview-button")
+            expect(page.locator("#sim-discard")).to_be_enabled()
+            page.click("#sim-discard")
+            expect(page.locator("#sim-discard")).to_be_disabled()
+            page.click("#animation-timer-button")
+            self.assertFalse(self.api.log)
+        self.browser(scenario)
+
+    def test_plan_arm_pause_browser(self):
+        from playwright.sync_api import expect
+        self.api.data.update(switchState=0,daily=[])
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept())
+            page.click("#edge-discover")
+            page.click("#edge-connect")
+            expect(page.locator("#edge-actual")).to_contain_text("Last read: Off")
+            go("plans")
+            page.select_option("#edge-owner","dashboard")
+            page.fill("#edge-tz","America/Chicago")
+            page.click("#edge-add")
+            page.locator("#edge-rules input").first.check()
+            expect(page.locator("#edge-arm")).to_be_disabled()
+            page.click("#edge-save")
+            expect(page.locator("#edge-arm")).to_be_enabled()
+            page.click("#edge-arm")
+            expect(page.locator("#edge-pause")).to_be_enabled()
+            page.click("#edge-pause")
+            expect(page.locator("#edge-arm")).to_be_enabled()
+            page.locator("#edge-rules button").first.click()
+            page.click("#edge-save")
+            expect(page.locator("#edge-result")).to_contain_text("Local plan saved")
+            expect(page.locator("#edge-arm")).to_be_disabled()
+            self.assertFalse(self.api.writes)
+        self.browser(scenario)
+
+    def test_merge_and_wiring(self):
+        from playwright.sync_api import expect
+        before=self.store.read()
+        incoming=lib.change(before["document"],"duplicate",dict(source="Everyday",name="Imported"))
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept())
+            go("settings")
+            page.set_input_files("#lib-file",dict(name="new.json",mimeType="application/json",buffer=lib.encode(incoming)))
+            with page.expect_event("load"):
+                page.get_by_text("Merge library file",exact=True).click()
+            expect(page.locator("#cc-cards article")).to_have_count(7)
+            after=self.store.read()
+            for name,uid in before["identities"].items():
+                self.assertEqual(after["identities"][name],uid)
+            self.assertIn("Imported",after["identities"])
+            go("zones")
+            page.get_by_text("Wiring names and boundaries",exact=True).click()
+            count=page.locator("#lib-house input[type=number]").first
+            count.fill("0")
+            expect(page.locator("#lib-layout")).to_be_disabled()
+            count.fill("20")
+            page.locator("#lib-house input").first.fill("North")
+            with page.expect_event("load"):
+                page.click("#lib-layout")
+            self.assertEqual(self.store.read()["document"]["zones"][0]["Name"],"North")
+            self.assertEqual(self.store.read()["identities"],after["identities"])
+            self.assertFalse(self.api.log)
+        self.browser(scenario)
+
+    def test_preview_shortcuts(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept())
+            go("designs")
+            page.click("#cc-shortcuts summary")
+            for name in ("Everyday","Christmas","Nebraska","Halloween","ChristmasMagic","CandyCane"):
+                with page.expect_response("**/offline/api/action") as res:
+                    page.click('[data-preset="'+name+'"]')
+                self.assertEqual(res.value.status,200)
+            page.click("#edit-christmas-animation")
+            page.click('[data-action="closeChristmasAnimationEditor"]')
+            page.click("#cc-shortcuts [data-action=returnToTimer]")
+            go("zones")
+            page.click("#cc-to-map")
+            page.click("#cc-zone-tools summary")
+            page.click("#toggle-zones")
+            page.select_option("#zone-start-mode","off")
+            page.click("#initialize-zones")
+            expect(page.locator(".zone-card")).to_have_count(18)
+            go("preview")
+            page.click("#cc-sim-status summary")
+            page.click("#sim [data-mode='0']")
+            page.click("#sim [data-mode='2']")
+            page.click("#sim [data-min='1440']")
+            page.click('#sim-tag a[href="#library"]')
+            expect(page.locator("#designs")).to_be_visible()
+            go("studio")
+            page.select_option("#lib-type","Builtin")
+            page.fill("#lib-length","75")
+            page.check("#lib-reverse")
+            page.click("#lib-preview")
+            expect(page.locator("#sim-restore")).to_be_enabled()
+            self.assertFalse(self.api.log)
+        self.browser(scenario)
+
     def test_center_browser(self):
         self.browser()
 
-    def browser(self,scenario=None):
+    def browser(self,scenario=None,expected_failure=None):
+        failures=[]
         from playwright.sync_api import sync_playwright, expect
         errors = []
         client = self.app.test_client()
@@ -509,7 +887,9 @@ class CenterTests(unittest.TestCase):
             with patch.object(os, "environ", fixtures.ENV.copy()):
                 reply = client.open(request.url[len(fixtures.ORIGIN):], base_url=fixtures.ORIGIN,
                                     headers=headers, method=request.method, data=request.post_data)
-            if reply.status_code >= 400:
+            if reply.status_code >= 400 and request.url==fixtures.ORIGIN+str(expected_failure):
+                failures.append(reply.status_code)
+            elif reply.status_code >= 400:
                 errors.append((request.url, reply.status_code, reply.text[:160]))
             route.fulfill(status=reply.status_code, headers=dict(reply.headers), body=reply.data)
         with sync_playwright() as pw:
@@ -528,6 +908,7 @@ class CenterTests(unittest.TestCase):
                     expect(page.locator("#"+view)).to_be_visible()
                 if scenario:
                     scenario(page,go)
+                    if expected_failure:self.assertEqual(len(failures),1)
                     self.assertFalse(errors,errors)
                     return
                 page.on("dialog",lambda d:d.accept(d.default_value or "Running") if d.type=="prompt" else d.accept())

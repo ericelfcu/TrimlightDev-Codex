@@ -18,7 +18,7 @@
   <div id="edge-connected" hidden>
     <div class="row"><strong id="edge-actual"></strong><button id="edge-pause">Pause automation</button></div>
     <p id="edge-note"></p>
-    <p class="live-warning">These controls change real lights. The teal Offline Simulation section below is separate.</p>
+    <p class="live-warning">Physical controls affect real lights. Simulation and preview actions are separate.</p>
     <fieldset id="edge-playback" hidden disabled>
       <legend>Playback recovery</legend>
       <p id="edge-recovery"></p>
@@ -55,7 +55,7 @@
         <p>Choose one or more zones. Set colors individually or fill the selection. Partial changes require static Manual lighting or Off.</p>
         <div class="row"><button id="edge-all">Select all</button><button id="edge-none">Clear selection</button>
           <input id="edge-color" type="color" value="#007aff" aria-label="Fill color"><button id="edge-fill">Fill selected</button></div>
-        <div id="edge-zones"></div>
+        <output id="edge-zone-help"></output><div id="edge-zones"></div>
         <div class="row"><button id="edge-apply">Apply selected zones</button><button id="edge-dark">Turn selection off</button></div>
       </details>
     </fieldset>
@@ -68,6 +68,7 @@
         <div class="row"><button id="edge-add">Add window</button><button id="edge-save">Save local plan</button>
           <button id="edge-arm" class="primary">Arm saved plan</button></div>
       </fieldset>
+      <p id="edge-arm-help" role="status"></p>
       <p>Keep Companion running. Closing this tab does not stop armed schedules. Restart pauses automation until you review and arm again.</p>
     </details>
   </div>

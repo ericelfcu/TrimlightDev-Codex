@@ -28,6 +28,7 @@
         <select id="cc-filter" aria-label="Filter presets"><option>All</option><option>Favorites</option><option>Static</option><option>Animated</option></select>
         <select id="cc-source" aria-label="Preset source"><option>All sources</option><option>Local</option><option>Controller</option></select>
         <select id="cc-category-filter" aria-label="Preset category"><option value="">All categories</option></select>
+        <select id="cc-sort" aria-label="Sort presets"><option value="source">Local first</option><option value="asc">Name A–Z</option><option value="desc">Name Z–A</option></select>
         <button id="cc-review">Review controller</button><button id="cc-new">New preset</button></div>
       <p id="cc-sources"></p>
       <div id="cc-cards" class="cc-grid"></div>
@@ -64,11 +65,16 @@
         <div id="cc-windows"></div>
         <div class="cc-row"><button id="cc-add-window">Add test window</button>
         <button id="cc-forecast" class="go">Simulate windows</button></div>
-        <output id="cc-week-result"></output><ol id="cc-agenda"></ol>
+        <output role="status" id="cc-week-result"></output><ol id="cc-agenda"></ol>
       </article>
       <details id="cc-timers" open><summary>Simulator only · test daily timers</summary></details>
     </section>
-    <section id="preview" hidden><div id="cc-simulator"></div><details id="cc-sim-status"><summary>Simulator details</summary></details></section>
+    <section id="preview" hidden><details><summary>Test one simulated bulb</summary>
+      <p>All other simulated bulbs go dark. Restore original returns to the first saved simulation.</p>
+      <div class="cc-row"><label>Bulb number <input id="cc-bulb" type="number" min="1" value="1" required></label>
+      <output id="cc-run-name"></output><label>Color <input id="cc-lamp" type="color" value="#ff0000"></label>
+      <button id="cc-isolate" disabled>Preview one bulb</button></div></details>
+      <div id="cc-simulator"></div><details id="cc-sim-status"><summary>Simulator details</summary></details></section>
     <section id="settings" hidden>
       <article><h2>Access &amp; approval</h2><p id="cc-access"></p><p>Controller enrollment, login secrets and physical layout approval are restricted to the host computer. Use Control Center setup there. Never paste credentials into an import.</p>
       <p id="cc-diagnostic"></p><button id="cc-rollback">Review previous library version</button></article>

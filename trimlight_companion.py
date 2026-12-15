@@ -145,6 +145,7 @@ class Companion:
                 sim = adapter()
                 if operation == "info":
                     return jsonify(session=self.session, key=self.edge.selected, armed=bool(self.armed),
+                                   shared=self.shared, generation=self.generation, backup=self.backup is not None,
                                    recovery=sim is None, note=self.note)
                 check(sim is not None, "Recover the local library first.")
                 if operation == "discover":

@@ -83,7 +83,7 @@ def changes(plan, now, steps):
         local = cursor.astimezone(zone)
         index = slots[local.weekday()*1440 + local.hour*60 + local.minute]
         if not step or index != previous:
-            yield dict(time=local.isoformat(timespec="minutes"),
+            yield dict(time=local.isoformat(timespec="minutes"), abbreviation=local.tzname(),
                         identity=plan["rules"][index]["identity"] if index is not None else None)
         previous = index
         cursor += timedelta(minutes=1)
@@ -106,4 +106,10 @@ def forecast(plan, date, identities):
     stop=start+timedelta(days=8)
     utc=start.astimezone(utc_zone.utc)
     steps=int((stop.astimezone(utc_zone.utc)-utc).total_seconds()/60)
-    return list(changes(plan,utc,steps))
+    events=list(changes(plan,utc,steps))
+    boundary=stop.astimezone(utc_zone.utc)
+    for event in reversed(events):
+        instant=datetime.fromisoformat(event["time"])
+        event["minutes"]=int((boundary-instant).total_seconds()/60)
+        boundary=instant
+    return events

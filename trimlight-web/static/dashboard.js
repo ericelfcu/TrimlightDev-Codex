@@ -704,6 +704,10 @@ async function saveChristmasAnimation() {
         "christmas-animation-message"
     );
 
+    if (window.centerEditor?.unsaved) {
+        message.textContent = "Save your Studio draft before changing Christmas settings.";
+        return;
+    }
     const mode = Number(document.getElementById(
         "christmas-animation-mode"
     ).value);
@@ -747,6 +751,10 @@ async function saveChristmasAnimation() {
 
         if (isSimulation) {
             document.getElementById("christmas-animation-editor").dataset.revision = data.revision;
+            if (window.ccLibrary && !window.centerEditor?.unsaved) {
+                await window.ccLibrary.load(window.ccLibrary.name);
+                await Promise.all([refreshSchedules(), loadAnimationLibrary()]);
+            }
         }
         message.textContent =
             "Saved. Activate Christmas when ready.";
