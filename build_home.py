@@ -6,13 +6,13 @@ from zipfile import ZipFile, ZIP_DEFLATED
 RELEASE = "Trimlight-Home-1.0.0-rc.1"
 FILES = """
 FAMILY.md CONTROL_CENTER.md MOBILE.md OFFLINE.md COMPANION.md
-InstallHome.cmd TrimlightHome.cmd HomeAdmin.cmd trimlight-home.service
-portable_home.py family_host.py center_backup.py companion_app.py companion_config.py
+InstallHome.cmd PairPhone.cmd TrimlightHome.cmd HomeAdmin.cmd trimlight-home.service
+portable_home.py home_network.py family_host.py center_backup.py companion_app.py companion_config.py
 control_center.py mobile_app.py trimlight_automation.py trimlight_companion.py
 trimlight_edge.py trimlight_home.py trimlight_library.py trimlight_mobile.py
 trimlight_offline.py trimlight_safety.py trimlight_simulator.py trimlight_storage.py
 trimlight_week.py requirements-companion.txt
-family/home.css family/home.js family/index.html
+family/home.css family/home.js family/index.html family/light.svg
 trimlight-web/center.html trimlight-web/companion.html trimlight-web/dashboard.html
 trimlight-web/mobile-login.html trimlight-web/simulator.html trimlight-web/data/animations.json
 trimlight-web/static/center.css trimlight-web/static/center.js

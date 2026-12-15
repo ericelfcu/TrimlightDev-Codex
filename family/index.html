@@ -1,6 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#092321"><title>Trimlight Home</title>
+<link rel="icon" href="/light.svg" type="image/svg+xml">
+<meta name="apple-mobile-web-app-title" content="Trimlight Home">
 <link rel="stylesheet" href="/home.css"><script defer src="/home.js"></script></head>
 <body><header><strong>✳ Trimlight Home</strong><button id="leave" hidden>Sign out</button></header>
 <main>
@@ -8,6 +10,13 @@
 <p>Only join on your trusted home Wi-Fi. This local connection is unencrypted. Never enter an administrator password here.</p>
 <form id="join"><label>Family PIN if set<input id="pin" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></label>
 <button class="primary">Open my lights</button></form></section>
+<details id="shortcut"><summary>Add to Home Screen</summary>
+<p>Save this page for next time. Open it on your home Wi-Fi with Trimlight Home running.</p>
+<h2>Android · Chrome</h2>
+<p>Tap ⋮, then <strong>Add to Home screen</strong>. Choose <strong>Create shortcut</strong> if asked, then Add.</p>
+<h2>iPhone · Safari</h2>
+<p>Tap Share, choose <strong>Add to Home Screen</strong>, then Add. If you opened a camera preview, open the page in Safari first.</p>
+<p>This is a browser shortcut. If your browser does not offer it, save a bookmark instead.</p></details>
 <output id="notice" role="status"></output>
 <div id="app" hidden>
 <section class="hero"><div class="row"><b id="status">Connecting</b><button id="refresh">Refresh</button></div>

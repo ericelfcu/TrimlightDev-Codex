@@ -26,6 +26,18 @@ def main(args):
         raise SystemExit("Use a private interactive terminal.")
     root = location()
     folder = Path.home()/".config"/"trimlight-control-center"
+    if args == ["pair"]:
+        import home_network as lan
+        config = family_host.configuration(folder)
+        if not lan.matches(config):
+            raise SystemExit("Reconnect to the approved network or use setup option 6.")
+        card = lan.show_pairing(config)
+        if card:
+            try:
+                input("Press Enter when your phone has connected.")
+            finally:
+                card.unlink(missing_ok=True)
+        return
     if args == ["admin"]:
         return control_center.main()
     if args in (["backup"],["restore"]):
@@ -43,7 +55,7 @@ def main(args):
             print("Verified restore into",target,". Follow FAMILY.md before switching.")
         return
     if args:
-        raise SystemExit("Use admin, backup, restore or no arguments.")
+        raise SystemExit("Use admin, pair, backup, restore or no arguments.")
     settings = control_center.load(folder)
     if not (folder/family_host.CONFIG).exists():
         family_host.wizard(folder,settings)

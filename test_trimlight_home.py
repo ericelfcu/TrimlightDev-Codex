@@ -1,4 +1,5 @@
 """Isolated virtual LAN, fake account and private synthetic household."""
+from contextlib import nullcontext
 from copy import deepcopy
 import json
 import os
@@ -42,6 +43,7 @@ class HomeTests(unittest.TestCase):
         old = self.store.read()
         self.store.commit(old,lib.snapshot(doc, old,"import"))
         os.environ["TRIMLIGHT_EDGE_PINS"] = fixtures.KEY+":"+lib.revision(doc["zones"])
+        self.trusted=Mock(return_value=True)
         self.clock = 0
         self.start()
 
@@ -49,7 +51,7 @@ class HomeTests(unittest.TestCase):
         self.admin=create_companion(api=self.api,pause=lambda _:None,center=True)
         self.service=self.admin.extensions["companion"]
         self.home=Household(self.service)
-        self.app=family_app(self.home,config,now=lambda:self.clock)
+        self.app=family_app(self.home,config,now=lambda:self.clock,trusted=self.trusted)
         self.client=self.app.test_client()
 
     def post(self,path,body=None,status=200,*,headers=HEADERS,peer=PEER,client=None):
@@ -85,6 +87,15 @@ class HomeTests(unittest.TestCase):
         self.post("leave")
         self.post("review",status=401)
         self.assertFalse(self.api.writes)
+
+    def test_network_changed_after_open(self):
+        state=self.join()
+        self.trusted.side_effect=lambda force=False: not force
+        self.post("do",dict(ticket=state["ticket"],action="on",confirm=True),403)
+        self.assertFalse(self.api.writes)
+        self.trusted.side_effect=None
+        self.trusted.return_value=False
+        self.post("review",status=403)
 
     def test_code_and_expiration(self):
         self.start(dict(CONFIG,digest=pin_digest("456789",CONFIG["salt"])))
@@ -170,11 +181,16 @@ class HomeTests(unittest.TestCase):
 
     def test_wizard_migration_and_restart(self):
         folder=self.root/"config"
+        for guard in (patch.object(host.lan,"profiles",return_value=[
+                dict(host=IP,range=CONFIG["range"],profile="c"*64,label="My home",adapter="Wi-Fi")]),
+                      patch.object(host.lan,"firewall")):
+            guard.start()
+            self.addCleanup(guard.stop)
         other=self.root/"fresh"
         other.mkdir(mode=0o700)
         os.environ["TRIMLIGHT_HOME_DATA"]=str(other)
         answers=["","Atrium","16","Hall","4","Garden","12","","Sky","Blue","SAVE",
-                 "y","n","DISCOVER","1","APPROVE","FAMILY",IP,CONFIG["range"],"","ENABLE"]
+                 "y","n","DISCOVER","1","APPROVE","y","1","y"]
         with patch("builtins.input",side_effect=answers),patch.object(host,"getpass",return_value=""), \
                 patch("builtins.print"),patch.object(host,"EdgeAPI",return_value=self.api):
             host.wizard(folder,host.center.DEFAULT)
@@ -200,7 +216,9 @@ class HomeTests(unittest.TestCase):
 
     def test_only_explicit_interfaces(self):
         server=Mock()
-        with patch.dict(sys.modules,{"waitress": server}),patch("threading.Thread"),patch("builtins.print"):
+        with patch.dict(sys.modules,{"waitress": server}),patch("threading.Thread"),patch("builtins.print"), \
+                patch.object(host.lan,"matches",return_value=True),patch.object(host.lan,"show_pairing",return_value=None), \
+                patch.object(host.lan,"advertise",return_value=nullcontext()):
             host.serve(self.admin,CONFIG)
         self.assertEqual([(c.kwargs["host"],c.kwargs["port"]) for c in server.create_server.call_args_list],
                          [("127.0.0.1",5003),(IP,5088)])
@@ -329,6 +347,14 @@ class HomeTests(unittest.TestCase):
                 p.set_default_timeout(5000)
                 p.on("pageerror",lambda e:failures.append(str(e)))
                 p.goto(ORIGIN+"/")
+                for width,height in [(360,800),(390,844),(430,932)]:
+                    p.set_viewport_size(dict(width=width,height=height))
+                    p.tap("#shortcut summary")
+                    expect(p.locator("#shortcut")).to_contain_text("Android · Chrome")
+                    expect(p.locator("#shortcut")).to_contain_text("iPhone · Safari")
+                    expect(p.locator("#shortcut h2").last).to_be_visible()
+                    self.assertEqual(p.evaluate("document.documentElement.scrollWidth"),width)
+                    p.tap("#shortcut summary")
                 p.tap("#join button")
                 expect(p.locator("#status")).to_have_text("Connected")
                 for width in (320,390,768,1200):

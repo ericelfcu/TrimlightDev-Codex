@@ -224,7 +224,7 @@ def saved_entry(review, data):
     return matches[0]
 
 
-def family_app(home, config, now=time.monotonic):
+def family_app(home, config, now=time.monotonic, *, trusted):
     """Separate listener. No administrative routes, proxy trust or shared browser sessions."""
     host = config["host"]
     lan = network(host, config["range"])
@@ -250,6 +250,9 @@ def family_app(home, config, now=time.monotonic):
                 or request.content_type != "application/json" or request.headers.get("X-Home") != "1"):
             abort(403)
 
+        if not trusted():
+            abort(403)
+
     @app.after_request
     def protect(response):
         response.headers.update({"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
@@ -260,7 +263,7 @@ def family_app(home, config, now=time.monotonic):
     @app.get("/")
     @app.get("/<name>")
     def page(name="index.html"):
-        if name not in ("index.html","home.css","home.js"):
+        if name not in ("index.html","home.css","home.js","light.svg"):
             abort(404)
         return send_from_directory(root, name)
 
@@ -310,6 +313,8 @@ def family_app(home, config, now=time.monotonic):
                 abort(404)
             try:
                 with home.service.lock:
+                    if action == "do" and not trusted(force=True):
+                        abort(403)
                     if now() >= session["until"]:
                         abort(401)
                     if action == "review" and (not data or data == {"refresh":True}):

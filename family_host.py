@@ -9,6 +9,7 @@ import threading
 import warnings
 
 import control_center as center
+import home_network as lan
 import trimlight_library as lib
 from trimlight_companion import create_companion
 from trimlight_edge import EdgeAPI, fingerprint
@@ -77,11 +78,53 @@ def approve(settings, layout, api):
     return center.validate(dict(settings, pins=others+[key+":"+lib.revision(layout)]))
 
 
+def disable(folder):
+    center.save_private(folder, CONFIG, {"enabled":False})
+    print("Family disabled for future starts. Stop any running Family process now.")
+    lan.firewall()
+
+
+def pair(folder):
+    print("Step 2 · Connect family phones")
+    print("Use only your trusted home Wi-Fi. Other people on this network could see or change")
+    print("what you send, even a PIN. A PIN helps keep out casual visitors, not eavesdroppers.")
+    print("For stronger protection choose Home Wi-Fi HTTPS from the administrator menu.")
+    if input("Allow everyday lighting controls over home Wi-Fi? [y/N] ").strip().lower() != "y":
+        raise SystemExit("No changes made to phone access. Choose OFF to disable existing access.")
+    selected = lan.choose()
+    print("Step 3 · Choose who can control the lights")
+    salt = secrets.token_hex(16)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        while True:
+            pin = getpass("New family PIN, 6–12 digits (Enter for everyone on this network): ")
+            if not pin:
+                digest = ""
+                break
+            if not (pin.isascii() and pin.isdecimal() and 6 <= len(pin) <= 12):
+                print("Use 6 to 12 digits. Never use an administrator password.")
+                continue
+            if pin == getpass("Enter the same PIN again: "):
+                digest = pin_digest(pin,salt)
+                break
+            print("Those entries did not match. Try again.")
+    config = dict(enabled=True, host=selected["host"], range=selected["range"],
+                  profile=selected["profile"], salt=salt, digest=digest,
+                  alias="lights-"+secrets.token_hex(2)+".local")
+    print("Network:", selected["label"], "· PIN required" if digest else "· Anyone on this network")
+    if input("Enable Family on this network? [y/N] ").strip().lower() != "y":
+        raise SystemExit("Canceled. Previous settings unchanged.")
+    if not lan.matches(config):
+        raise SystemExit("The network changed. Start setup again.")
+    lan.firewall(selected)
+    center.save_private(folder, CONFIG, config)
+    print("Family ready. Start Trimlight Home to see the phone QR code.")
+
+
 def wizard(folder, settings):
-    print("Use a private host. Stop any other copy before setup.")
-    if input("Type OFF to disable Family, or Enter to set up: ") == "OFF":
-        center.save_private(folder, CONFIG, {"enabled":False})
-        print("Family disabled. Stop any running Family process now.")
+    print("Step 1 · Your home. Stop any running copy before setup.")
+    if input("Type OFF to disable Family, or Enter to set up: ").strip().upper() == "OFF":
+        disable(folder)
         return
     record = configure_layout(lib.LibraryStore())
     layout = lib.zones(record["document"]["zones"])
@@ -98,28 +141,7 @@ def wizard(folder, settings):
     if not any(pair.endswith(":"+lib.revision(layout)) for pair in settings["pins"]):
         print("Preview is ready. Run setup again to approve a matching controller before Family use.")
         return
-    print("Use Desktop for private administration. Use Home Wi-Fi for authenticated HTTPS.")
-    print("Family HTTP grants lighting and new-design access to the selected network.")
-    print("A PIN deters casual use only. Others on Wi-Fi can intercept or alter commands, PINs and sessions.")
-    print("Use a trusted isolated LAN with a private firewall rule. Never forward ports.")
-    if input("Type FAMILY to enable local HTTP, or Enter to disable: ") != "FAMILY":
-        center.save_private(folder,CONFIG,{"enabled":False})
-        return
-    host = input("This computer's reserved home IPv4 address: ").strip()
-    allowed = input("Trusted IPv4 network including prefix, e.g. 192.168.1.0/24: ").strip()
-    network(host,allowed)
-    alias = input("Existing host name ending in .local (optional, Enter for IP only): ").strip().lower()
-    hostnames(dict(host=host,alias=alias))
-    salt = secrets.token_hex(16)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        pin = getpass("Separate 6–12 digit family PIN (blank for all trusted devices): ")
-    digest = pin_digest(pin,salt) if pin else ""
-    print("Use http://"+host+":5088 on",allowed,"with PIN" if digest else "WITHOUT a PIN")
-    if input("Type ENABLE to permit this listener when Family starts: ") == "ENABLE":
-        center.save_private(folder,CONFIG,dict(enabled=True,host=host,range=allowed,salt=salt,digest=digest,alias=alias))
-        print("Start option 5. For weekly schedules use administrator > Schedules.")
-        print("Native schedules stay unchanged. Alexa is not available yet.")
+    pair(folder)
 
 
 def configuration(folder):
@@ -130,8 +152,10 @@ def configuration(folder):
     config = store._load(CONFIG,4096)
     if config.get("enabled") is not True:
         raise SystemExit("Family disabled. Choose 6 to set up your home.")
+    if not re.fullmatch("[a-f0-9]{64}",config.get("profile","")):
+        raise SystemExit("One-time upgrade: open HomeAdmin, choose 6 and select your trusted network.")
     hostnames(config)
-    lib.require(set(config) - {"alias"} == {"enabled","host","range","salt","digest"} and
+    lib.require(set(config) == {"enabled","host","range","alias","profile","salt","digest"} and
                 re.fullmatch("[a-f0-9]{32}",config["salt"]) and
                 re.fullmatch("(?:[a-f0-9]{64})?",config["digest"]), "Invalid Family settings.")
     network(config["host"],config["range"])
@@ -140,6 +164,9 @@ def configuration(folder):
 
 def serve(admin, config):
     from waitress import create_server
+    trusted = lan.NetworkGuard(config)
+    if not trusted():
+        raise SystemExit("Home network unavailable or address changed. Rejoin home Wi-Fi or choose option 6.")
     service = admin.extensions["companion"]
     home = Household(service)
     options = dict(clear_untrusted_proxy_headers=True, expose_tracebacks=False,
@@ -148,18 +175,23 @@ def serve(admin, config):
     local = create_server(admin, host="127.0.0.1", port=5003, map={},
                           max_request_body_size=65536, **options)
     try:
-        family = create_server(family_app(home,config), host=config["host"], port=5088,
+        family = create_server(family_app(home,config,trusted=trusted), host=config["host"], port=5088,
                                map={}, max_request_body_size=4096, **options)
+        card = None
         try:
-            print("Trimlight Home at http://"+config["host"]+":5088", flush=True)
-            if config.get("alias"):
-                print("On networks with local DNS try http://"+config["alias"]+":5088",flush=True)
             print("Administrator at http://127.0.0.1:5003 on the host only.", flush=True)
             home.poll()
-            for target in (local.run, home.run, service.run):
-                threading.Thread(target=target,daemon=True).start()
-            family.run()
+            with lan.advertise(config):
+                if os.isatty(1):
+                    card = lan.show_pairing(config)
+                else:
+                    print("Family address",lan.address(config),flush=True)
+                for target in (local.run, home.run, service.run):
+                    threading.Thread(target=target,daemon=True).start()
+                family.run()
         finally:
+            if card:
+                card.unlink(missing_ok=True)
             home.stop.set()
             family.close()
     finally:
