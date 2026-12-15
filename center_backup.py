@@ -95,7 +95,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         if args.action == "backup":
-            backup(Path(__file__).resolve().parent, args.file)
+            backup(lib.data_root(), args.file)
         elif args.action == "restore":
             restore(args.file, args.into.absolute())
         else:

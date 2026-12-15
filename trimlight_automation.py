@@ -21,8 +21,8 @@ def validate(plan):
 
 class Plans:
     """One validated document per controller. The caller holds the storage lock."""
-    def __init__(self, path=Path(__file__).resolve().parent / ".companion-plans"):
-        self.path = path
+    def __init__(self, path=None):
+        self.path = lib.data_root() / ".companion-plans" if path is None else path
 
     def directory(self, key):
         check(re.fullmatch("[a-f0-9]{64}", key), "Invalid controller selection.")

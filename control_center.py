@@ -48,6 +48,10 @@ def load(folder):
 
 def save(folder, settings):
     validate(settings)
+    save_private(folder, "settings.json", settings)
+
+
+def save_private(folder, filename, settings):
     store = library.LibraryStore(folder)
     store.check()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -62,7 +66,7 @@ def save(folder, settings):
             f.flush()
             os.fsync(f.fileno())
         try:
-            storage.publish(temp, folder / "settings.json")
+            storage.publish(temp, folder / filename)
             if os.name == "posix":
                 fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                 try:
@@ -116,6 +120,7 @@ def main():
         raise SystemExit("Use a private interactive terminal.")
     print("Trimlight Control Center", VERSION)
     print("1 Preview only  |  2 Desktop control  |  3 Home Wi-Fi  |  4 Setup")
+    print("5 Trimlight Home (family)  |  6 Set up my household or disable family access")
     choice = input("Choose [1]: ").strip() or "1"
     if choice == "1":
         os.environ["TRIMLIGHT_OFFLINE"] = "1"
@@ -129,6 +134,13 @@ def main():
     settings = load(folder)
     if choice == "4":
         setup(folder, settings)
+        return
+    if choice in ("5", "6"):
+        from family_host import wizard, launch
+        if choice == "6":
+            wizard(folder, settings)
+        else:
+            launch(folder, settings)
         return
     if choice not in ("2", "3"):
         return

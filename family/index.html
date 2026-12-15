@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#092321"><title>Trimlight Home</title>
+<link rel="stylesheet" href="/home.css"><script defer src="/home.js"></script></head>
+<body><header><strong>✳ Trimlight Home</strong><button id="leave" hidden>Sign out</button></header>
+<main>
+<section id="welcome"><p class="tag">FAMILY ACCESS</p><h1>Welcome home</h1>
+<p>Only join on your trusted home Wi-Fi. This local connection is unencrypted. Never enter an administrator password here.</p>
+<form id="join"><label>Family PIN if set<input id="pin" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></label>
+<button class="primary">Open my lights</button></form></section>
+<output id="notice" role="status"></output>
+<div id="app" hidden>
+<section class="hero"><div class="row"><b id="status">Connecting</b><button id="refresh">Refresh</button></div>
+<h1 id="state">Checking lights…</h1><p id="details"></p>
+<div class="pair"><button id="on" class="primary">Lights on</button><button id="off">Lights off</button></div>
+<button id="automatic">Resume automatic schedule</button>
+<label>Brightness <output id="percent"></output><input id="brightness" type="range" min="0" max="100"></label>
+<button id="dim">Apply brightness</button></section>
+<nav><a href="#favorites">Favorites</a><a href="#areas">Areas</a><a href="#create">Create</a><a href="#schedule">Schedule</a></nav>
+<div id="favorites"></div>
+<details id="controller"><summary>Saved on your lights</summary><div id="saved" class="grid"></div></details>
+<section id="areas"><h2>My lights</h2><p>Select areas to change. For a partial change, start from lights off or a steady color.</p>
+<div id="checks" class="grid"></div><label>Area color <input type="color" id="color" value="#ffc974"></label>
+<button id="paint">Light selected areas</button></section>
+<section id="create"><h2>Create a favorite</h2><p>Choose two colors for a repeating pattern. Saving leaves the lights unchanged.</p>
+<label>Design name<input id="name" maxlength="64" placeholder="Garden party"></label>
+<div class="pair"><label>First color<input type="color" id="first" value="#ff7253"></label>
+<label>Second color<input type="color" id="second" value="#ffda79"></label></div>
+<button id="save">Save to Favorites</button></section>
+<section id="schedule"><h2>Schedule</h2><p id="timing"></p><ul id="windows"></ul><p>Use Resume automatic schedule above to return to your regular controller routine. Only the administrator can change times or start weekly automation.</p></section>
+<details><summary>Settings &amp; advanced controls</summary><p>For setup, detailed previews and recovery, use the administrator dashboard on the host computer at 127.0.0.1:5003 or the separately authorized HTTPS service. No administrator sign-in is available on this connection.</p></details>
+</div></main>
+<dialog id="sample"><h2 id="caption"></h2><p>Simulated first frame · bulbs in wiring order</p><canvas id="strip" width="480" height="150"></canvas><button id="close">Done</button></dialog>
+</body></html>

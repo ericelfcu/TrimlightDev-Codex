@@ -386,6 +386,11 @@ def _dashboard(store, companion, mobile=None, center=False):
         panel = resource("companion.html") + panel
         for name in ("companion.css", "companion.js"):
             assets[name] = resource("static/" + name)
+        def publish_library(candidate):
+            # Called only under the same lock, after a successful store commit.
+            nonlocal adapter
+            adapter = candidate
+        companion.publish_library = publish_library
         companion.register(app, store, lock, lambda: None if recovery else adapter)
     if center:
         panel = resource("center.html") + panel + '<script defer src="/offline/assets/photos.js"></script><script defer src="/offline/assets/center.js"></script>'

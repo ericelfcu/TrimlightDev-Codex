@@ -92,6 +92,7 @@ class Companion:
     def __init__(self, controller, plans):
         self.edge = controller
         self.plans = plans
+        self.manual_disconnect = False
         self.session = secrets.token_hex(16)
         self.armed = None
         self.backup = self.last = self.original_settings = None
@@ -134,6 +135,7 @@ class Companion:
                 if operation == "disconnect":
                     if self.shared:
                         check(data["generation"] == self.generation, "State changed. Review before disconnecting.")
+                    self.manual_disconnect = True
                     self.pause("Disconnected. No lighting change sent.")
                     self.edge.selected = None
                     self.session = secrets.token_hex(16)

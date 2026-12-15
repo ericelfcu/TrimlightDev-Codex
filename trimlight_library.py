@@ -13,6 +13,17 @@ import tempfile
 
 from trimlight_simulator import BULBS, ZONE_COUNTS, pattern
 
+def data_root():
+    configured = os.environ.get("TRIMLIGHT_HOME_DATA")
+    if configured is None:
+        return Path(__file__).resolve().parent
+    folder = Path(configured)
+    if not configured or not folder.is_absolute() or folder.resolve() != folder or not folder.is_dir():
+        raise ValueError("Use an existing absolute private household data folder.")
+    LibraryStore(folder).check()
+    return folder
+
+
 DIRECTORY = Path(__file__).resolve().parent / ".simulator-data"
 LIMIT = 48 * 1024  # Leave room for the request envelope under the dashboard's 64 KiB cap.
 RGB = dict(Red=0xff0000, Green=0x00ff00, Blue=255, White=0xffffff, Yellow=0xffff00,
@@ -308,8 +319,8 @@ def change(current, operation, data):
     elif operation == "import":
         doc = data["document"]
     elif operation == "house":
-        require(isinstance(data["presets"], dict) and set(SAMPLES) <= set(data["presets"]),
-                "The house import requires all six named presets.")
+        require(isinstance(data["presets"], dict) and bool(data["presets"]),
+                "Include at least one named preset.")
         doc["zones"] = data["zones"]
         for name, raw in data["presets"].items():
             if name not in ids:
@@ -384,8 +395,8 @@ class RecoveryRequired(LibraryError):
 
 class LibraryStore:
     """The manifest replacement commits both pointers together."""
-    def __init__(self, directory=DIRECTORY):
-        self.directory = Path(directory)
+    def __init__(self, directory=None):
+        self.directory = data_root() / ".simulator-data" if directory is None else Path(directory)
 
     def check(self):
         root = self.directory
