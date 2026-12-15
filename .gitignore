@@ -33,3 +33,4 @@ animation-preview-session*.json
 
 # Private Control Center exports
 *.tlbackup
+/Trimlight-Home-*.zip

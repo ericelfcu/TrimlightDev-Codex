@@ -206,6 +206,102 @@ class HomeTests(unittest.TestCase):
                          [("127.0.0.1",5003),(IP,5088)])
         self.assertFalse(self.api.writes)
 
+    def test_native_areas_and_external_changes(self):
+        review=self.join()
+        self.assertEqual(review["saved"],[dict(name="Native",number=7,preview=True)])
+        frame=self.post("do",dict(ticket=review["ticket"],action="preview_saved",number=7))
+        self.assertEqual(frame["frame"],[0x123456]*13)
+        self.assertFalse(self.api.writes)
+        def send(action,**fields):
+            ticket=self.post("review")["ticket"]
+            self.post("do",dict(action=action,ticket=ticket,confirm=True,**fields))
+        send("saved",number=7)
+        self.assertIn(("view",7),self.api.writes)
+        send("areas",rows=[1],color="#ff0000")
+        self.assertEqual(fixtures.static_frame(self.api.data["currentEffect"],13),
+                         [0xff0000]*8+[0x123456]*5)
+        ticket=self.post("review")["ticket"]
+        self.api.data["daily"].append(dict(enable=True))
+        before=self.api.writes
+        self.post("do",dict(ticket=ticket,action="off",confirm=True),409)
+        self.assertEqual(self.api.writes,before)
+        self.assertTrue(self.post("review")["locked"])
+
+    def test_no_confirmation_or_admin_escalation(self):
+        review=self.join()
+        original=self.store.read()
+        for fields in (dict(action="off"),dict(action="on",confirm=1),
+                       dict(action="preset",name="Summer",confirm=True,identity="forged"),
+                       dict(action="create",name="Summer",colors=["Blue"]),
+                       dict(action="create",name="New",colors=["Red"],Targets=[[1,4]]),
+                       dict(action="create",name="Bad",colors=["not a color"]),
+                       dict(action="areas",rows=[1,1],color="Red",confirm=True)):
+            self.post("do",dict(ticket=review["ticket"],**fields),409)
+            review=self.post("review")
+        self.assertEqual(self.store.read(),original)
+        self.assertFalse(self.api.writes)
+
+    def test_preset_changes_in_other_session(self):
+        review=self.join()
+        other=self.app.test_client()
+        self.post("join",dict(pin=""),client=other)
+        concurrent=self.post("review",client=other)
+        self.post("do",dict(action="create",ticket=review["ticket"],name="Reef",colors=["Blue"]))
+        self.post("do",dict(action="create",ticket=concurrent["ticket"],name="Other",colors=["Red"]),
+                  409,client=other)
+        self.assertEqual(set(self.store.read()["document"]["presets"]),{"Summer","Reef"})
+        self.assertFalse(self.api.writes)
+
+    def test_manual_ownership_and_voice_restrictions(self):
+        sim=self.service.adapter()
+        before=self.store.read()
+        raw=dict(Colors=["White"],Targets=[[1,4]],Mode=1)
+        doc=lib.change(before["document"],"create",dict(name="Experiment",preset=raw))
+        self.store.commit(before,lib.snapshot(doc,before,"create"))
+        self.start()
+        uid=self.store.read()["identities"]["Experiment"]
+        rule=dict(identity=sim.record["identities"]["Summer"],days=[5],start="21:00",end="02:00",enabled=True)
+        plans=self.service.plans
+        plans.save(fixtures.KEY,dict(owner="dashboard",zone="Europe/London",rules=[rule]),
+                   lib.revision(plans.read(fixtures.KEY)))
+        state=self.join()
+        self.assertFalse(state["automatic"])
+        self.assertEqual(state["windows"][0]["name"],"Summer")
+        self.assertFalse(next(i for i in state["designs"] if i["name"]=="Experiment")["playable"])
+        adapter=VoiceAdapter(self.home,dict(wave=uid))
+        for action,arg in (("automatic",None),("preset","wave")):
+            with self.assertRaises(ValueError):
+                adapter.directive(action,arg)
+        self.assertFalse(self.api.writes)
+
+    def test_local_alias_and_origin_binding(self):
+        self.start(dict(CONFIG,alias="porch.local"))
+        for origin,status in (("http://porch.local:5088",200),(ORIGIN,403)):
+            reply=self.client.post("/join",json={"pin":""},base_url="http://porch.local:5088",
+                headers={"X-Home":"1","Origin":origin},environ_overrides={"REMOTE_ADDR":PEER})
+            self.assertEqual(reply.status_code,status)
+        with self.assertRaises(ValueError):
+            self.start(dict(CONFIG,alias="public.example"))
+        self.assertFalse(self.api.log)
+
+    def test_distribution_has_only_application_assets(self):
+        import build_home
+        from zipfile import ZipFile
+        path=self.root/"release.zip"
+        build_home.build(path)
+        with ZipFile(path) as archive:
+            self.assertIsNone(archive.testzip())
+            files={name.split("/",1)[1] for name in archive.namelist()}
+            self.assertEqual(files,set(build_home.FILES))
+            self.assertIn("family/home.js",files)
+            self.assertIn("trimlight-home.service",files)
+            self.assertEqual([name for name in files if name.endswith(".json")],
+                             ["trimlight-web/data/animations.json"])
+            for name in files:
+                self.assertFalse(name.startswith(".") or name.endswith(".tlbackup"))
+        with self.assertRaises(FileExistsError):
+            build_home.build(path)
+
     def test_phone(self):
         from playwright.sync_api import sync_playwright,expect
         failures=[]

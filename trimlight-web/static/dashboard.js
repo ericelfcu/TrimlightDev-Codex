@@ -435,7 +435,7 @@ async function loadZones() {
         }
 
         if (!Array.isArray(data.zones) || (!isSimulation && data.zones.length !== 18) || !data.zones.length) {
-            throw new Error("Expected 18 zones");
+            throw new Error(isSimulation ? "Check the local wiring layout." : "Expected 18 zones");
         }
 
         const animated = state.controlType === "animated";

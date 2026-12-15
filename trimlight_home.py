@@ -106,7 +106,13 @@ class Household:
                 self.state = "Offline"
 
     def run(self):
-        while not self.stop.wait(30):
+        previous = None
+        while not self.stop.is_set():
+            if previous != self.state:
+                print("Trimlight Home ·", self.state, flush=True)
+                previous = self.state
+            if self.stop.wait(30):
+                break
             self.poll()
 
     def snapshot(self, session):
@@ -147,7 +153,7 @@ class Household:
         with s.lock:
             data = dict(data)
             key, review, expires = session.pop("ticket")
-            check(s.available() and time.monotonic() < expires and data.pop("ticket") == key and
+            check(s.available() and self.latest and time.monotonic() < expires and data.pop("ticket") == key and
                   review["session"] == s.session and review["generation"] == s.generation)
             sim = s.adapter()
             check(sim and review["revision"] == sim.revision)
@@ -320,6 +326,10 @@ def family_app(home, config, now=time.monotonic):
                             if data.get("action") not in ("preview", "preview_saved"):
                                 home.latest = None
                                 home.state = "Connecting"
+            except lib.LibraryError:
+                if data.get("action") == "create":
+                    return jsonify(message="Not saved. Use a unique printable name up to 64 characters. If this continues, ask the administrator to check storage."), 409
+                return jsonify(message="Library unavailable. Ask the administrator to review it."), 409
             except (ValueError, KeyError, TypeError, EdgeError, OSError):
                 return jsonify(message="Could not verify. Check the lights and refresh. Ask an administrator if this continues."), 409
             abort(400)

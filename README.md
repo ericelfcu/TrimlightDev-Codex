@@ -1,5 +1,6 @@
 # Trimlight Control Center · 1.0.0-rc.1
 
+See [Trimlight Home · Family Edition](FAMILY.md) for the optional household interface, portable distribution, Windows migration, Pi service and Alexa plan. The earlier audit applies to the administrator baseline.
 See the [current control and API audit, corrections and owner checklist](FEATURE_AUDIT.md) for the latest validation scope. Physical and Samsung acceptance remain pending.
 
 Design, preview and schedule lighting from a desktop, phone or tablet.

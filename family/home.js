@@ -6,7 +6,12 @@ function signedIn(value){
   joined=value;
   el('welcome').hidden=value;
   el('app').hidden=el('leave').hidden=!value;
-  if(!value)current=null;
+  if(!value){
+    current=null;
+    el('sample').close();
+    for(const id of ['checks','favorites','saved','windows'])el(id).replaceChildren();
+    el('name').value='';
+  }
 }
 async function post(path,data={}){
   const r=await fetch('/'+path,{method:'POST',mode:'same-origin',redirect:'error',cache:'no-store',
@@ -14,7 +19,10 @@ async function post(path,data={}){
   if(r.status===401){signedIn(false);throw Error('Open My Lights again to continue.');}
   if(r.status===429)throw Error('Too many attempts. Please wait five minutes.');
   if(r.status===403)throw Error('Check the home address, Wi-Fi and family PIN.');
-  if(!r.ok)throw Error('Request could not be verified. Check your lights and refresh before continuing.');
+  if(!r.ok){
+    if(r.status===409)throw Error((await r.json()).message);
+    throw Error('Request could not be verified. Check your lights and refresh before continuing.');
+  }
   return r.json();
 }
 function controls(){
@@ -139,8 +147,12 @@ el('dim').onclick=()=>send('brightness',{percent:+el('brightness').value},'Chang
 el('paint').onclick=()=>send('areas',{rows:[...el('checks').querySelectorAll(':checked')].map(x=>+x.value),
   color:el('color').value},'Change the selected areas on your real lights?');
 el('save').onclick=()=>run(async()=>{
+  if(!el('name').value.trim()){note('Give your design a name first.');return;}
   const result=await post('do',{action:'create',ticket:current.ticket,name:el('name').value.trim(),
     colors:[el('first').value,el('second').value]});
   note(result.message);el('name').value='';await refresh();
+});
+document.addEventListener('visibilitychange',()=>{
+  if(joined&&!document.hidden)run(refresh);
 });
 setInterval(()=>{if(joined&&!document.hidden&&!el('sample').open)run(refresh);},30000);
