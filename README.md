@@ -1,5 +1,7 @@
 # Trimlight Control Center · 1.0.0-rc.1
 
+See the [current control and API audit, corrections and owner checklist](FEATURE_AUDIT.md) for the latest validation scope. Physical and Samsung acceptance remain pending.
+
 Design, preview and schedule lighting from a desktop, phone or tablet.
 Start with **Preview only**. Use one host and one running instance.
 Physical operation requires independent enrollment, approval and review.

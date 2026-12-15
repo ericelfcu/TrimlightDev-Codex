@@ -273,6 +273,7 @@ class CenterTests(unittest.TestCase):
             expect(page.locator("#cc-photo-dirty")).to_contain_text("Save views")
             self.assertFalse(dialogs)
             page.locator("#cc-keyboard summary").press("Enter")
+            page.fill("#cc-y","40")
             for x in ("5","95"):
                 page.fill("#cc-x",x)
                 page.press("#cc-add-point","Enter")
@@ -858,6 +859,40 @@ class CenterTests(unittest.TestCase):
             page.click("#lib-preview")
             expect(page.locator("#sim-restore")).to_be_enabled()
             self.assertFalse(self.api.log)
+        self.browser(scenario)
+
+    def test_navigation_refresh_and_cancel(self):
+        from playwright.sync_api import expect
+        self.api.data["effects"].append(dict(fixtures.pattern([321]),name="Second",id=8))
+        def scenario(page,go):
+            go("preview")
+            page.click('#sim-tag a[href="#sim-map"]')
+            expect(page.locator("#sim-map i")).to_have_count(387)
+            go("plans")
+            page.click("#cc-timers summary")
+            expect(page.locator("#schedule-list")).to_be_hidden()
+            page.click("#cc-timers summary")
+            page.locator("#schedule-list button").last.click()
+            page.click('[data-action="closeScheduleEditor"]')
+            expect(page.locator("#schedule-editor")).to_be_hidden()
+            go("studio")
+            with page.expect_event("load"):
+                page.click("#lib-reload")
+            go("home")
+            page.click("#edge-discover")
+            page.select_option("#edge-device",index=0)
+            page.click("#edge-connect")
+            expect(page.locator("#edge-actual")).to_contain_text("Native timer")
+            page.get_by_text("Controller effects & animations",exact=True).click()
+            page.select_option("#edge-native","8")
+            expect(page.locator("#edge-view")).to_be_enabled()
+            go("designs")
+            expect(page.locator('[data-native-id="8"]')).to_have_count(1)
+            self.api.data["effects"].pop()
+            page.click("#cc-review")
+            expect(page.locator('[data-native-id="8"]')).to_have_count(0)
+            expect(page.locator("#cc-notice")).to_contain_text("refreshed")
+            self.assertFalse(self.api.writes)
         self.browser(scenario)
 
     def test_center_browser(self):

@@ -1,5 +1,7 @@
 # 1.0.0-rc.1 · engineering acceptance record
 
+See the [current control and API audit, corrections and owner checklist](FEATURE_AUDIT.md) for the latest validation scope. Physical and Samsung acceptance remain pending.
+
 Candidate for review. Owner acceptance pending. The [inventory](CONTROL_CENTER.md)
 maps the original files and data. Automated results apply only to synthetic
 fixtures. Run the offline-simulator workflow on the exact PR head for the

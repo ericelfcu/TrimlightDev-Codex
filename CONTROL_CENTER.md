@@ -102,12 +102,18 @@ is external state. Never infer real playback from the preview.
 **Zone Manager → Map house photos** opens the manager. Save zone changes
 first. If you see Original paths, these were copied from the old map with
 their existing bulb numbers. No earlier version recorded the image itself.
-Select that paths-only view, check Replace selected photo, choose the exact
+Select that paths-only view. Under **Edit selected view**, use **Replace or attach photo, keeping paths** to choose the exact
 original picture and inspect alignment. Never attach an unrelated image.
 A boundary change also preserves the original path-bearing map in the
 library. Detached paths remain available after a split or merge.
 
-Enter a unique view name and choose a photo to add another view. Tap in
+Under **Create a new view**, enter a unique name and choose a new photo.
+**Photograph to display** switches pictures. **Zone to draw on this photo**
+chooses the bulbs. To rename, change **View name** under **Edit selected
+view** and click **Rename view** once. The warning stays until **Save views**
+succeeds. Reset photo draft discards all photo edits since the last save.
+Keyboard users can enter percentages from the left and top and press
+**Add point** for each corner. For pointer input, tap in
 ascending bulb order, starting and ending at the outermost bulbs. Include
 every turn. At least two distinct points are required for a multi-bulb
 path. Bulbs follow distance along the displayed segments. The spacing
@@ -154,6 +160,15 @@ entries. Clear search, choose All sources, All categories and All effects
 cannot trigger writes. Duplicate numeric IDs still block ambiguous review.
 If the reported count itself is 23, no missing 24th item can be inferred.
 Controller definitions missing required parameters cannot be reconstructed.
+Sort by source or name without changing IDs. Review again after editing
+the library. If a read fails, physical commands lock. Pause automation
+if applicable. Disconnect requires confirmation and releases the playback
+snapshot. Prefer review and restoration first when safe.
+
+In Preview, **Test one simulated bulb** temporarily darkens other simulated
+bulbs. Choose a wiring number and color, then **Preview one bulb**.
+Use **Restore original** to return to the initial simulation snapshot.
+This test cannot send a physical command.
 
 In Studio choose **Zone colors and independent effects** and add one
 logical effect per roofline. For example use red and green Chase above and
@@ -164,7 +179,7 @@ Save variation leaves the original intact.
 
 **Schedules → Simulate eight days** accepts multiple disposable weekly test
 windows. Select start weekdays, an IANA time zone and a date. The agenda
-shows initial state and transitions with UTC offsets. Use Preview to see
+shows initial state and transitions with local AM/PM time, zone abbreviation and UTC offset. The total is elapsed time across eight local dates, including daylight-saving changes. Use Preview to see
 a preset. The connected weekly editor has a separate Simulate weekly draft
 button that tests unsaved rules using the same date and their configured
 zone. The calculation uses the same weekly clock rules as automation.
