@@ -337,11 +337,21 @@
     msg('Playing ' + source);
   });
   action('preview', async () => {
+    window.centerEditor?.cancelPreview();
     await write('preview',{preset:draft()});
     await trimlightRefreshPreviewStatus();
     msg('Previewing draft. Restore original playback from the bulb panel.');
     document.getElementById('sim-map').scrollIntoView();
   });
+  // Studio variation and motion buttons also bypass the standard action wrapper.
+  // Keep the draft still until the new revision is installed. Never retry a stale write.
+  async function publishDraft(fn) {
+    window.centerEditor?.cancelPreview();
+    const controls=ui('controls'), disabled=controls.disabled;
+    controls.disabled=true;
+    try { return await fn(); }
+    finally { controls.disabled=disabled || !doc; }
+  }
   async function save(operation, data) {
     if(operation==='edit' && window.centerEditor){
       const previous=doc.presets[data.source];
@@ -349,9 +359,11 @@
       const change=layout(previous)!==layout(data.preset)?'Replace the layout and settings of ':'Update ';
       if(!confirm(change+data.source+' and its linked schedules? Cancel to save a variation instead.'))return;
     }
-    await write(operation, data);
-    await load(data.name);
-    await Promise.all([refreshSchedules(), loadAnimationLibrary()]);
+    await publishDraft(async()=>{
+      await write(operation, data);
+      await load(data.name);
+      await Promise.all([refreshSchedules(), loadAnimationLibrary()]);
+    });
     msg(operation === 'delete' ? 'Deleted. Previous version backed up.' : 'Saved locally. Previous version backed up.');
   }
   action('save', () => save(source ? 'edit' : 'create', {
@@ -403,13 +415,15 @@
   if (document.getElementById('cc')) {
     window.ccLibrary = {edit, load, save, draft, write, file, msg, get name(){return source;},
       async syncProject(groups,motions){
-        const saved=await write('project',{groups,motions});
-        revision=saved.revision;
-        this.result.revision=revision;
-        document.querySelectorAll('[data-preset]').forEach(button=>button.dataset.revision=revision);
-        Object.assign(doc,{version:2,groups,motions});
-        document.getElementById('library').dataset.revision=revision;
-        document.dispatchEvent(new Event('cc-library'));
+        await publishDraft(async()=>{
+          const saved=await write('project',{groups,motions});
+          revision=saved.revision;
+          this.result.revision=revision;
+          document.querySelectorAll('[data-preset]').forEach(button=>button.dataset.revision=revision);
+          Object.assign(doc,{version:2,groups,motions});
+          document.getElementById('library').dataset.revision=revision;
+          document.dispatchEvent(new Event('cc-library'));
+        });
       }
     };
   }

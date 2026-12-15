@@ -459,6 +459,35 @@ class CenterTests(unittest.TestCase):
             self.assertFalse(self.plans.path.exists())
         self.browser(scenario)
 
+    def test_delayed_variation_does_not_queue_stale_preview(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept("Porch draft"))
+            go("designs")
+            page.click("#cc-new")
+            # Delay returning the committed revision beyond the Studio debounce.
+            page.evaluate("""()=>{
+              const fetch=window.fetch;
+              window.previews=0;
+              window.fetch=async (url,options)=>{
+                if(String(url).endsWith('/library/preview'))window.previews++;
+                const response=await fetch(url,options);
+                if(String(url).endsWith('/library/create'))await new Promise(r=>setTimeout(r,700));
+                return response;
+              };
+            }""")
+            page.evaluate("""()=>{
+              const input=document.querySelector('#lib-description');
+              input.value='New lighting';
+              input.dispatchEvent(new Event('input',{bubbles:true}));
+              Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Save variation').click();
+            }""")
+            expect(page.locator("#lib-message")).to_contain_text("Saved locally")
+            self.assertEqual(page.evaluate("window.previews"),0)
+            self.assertEqual(self.store.read()["document"]["presets"]["Porch draft"]["Description"],"New lighting")
+            self.assertFalse(self.api.log)
+        self.browser(scenario)
+
     def test_logical_studio_variation(self):
         from playwright.sync_api import expect
         def scenario(page,go):

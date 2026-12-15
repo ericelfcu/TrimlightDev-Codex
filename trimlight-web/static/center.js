@@ -139,6 +139,7 @@
   }
   window.centerEditor={
     get unsaved(){return editing;},
+    cancelPreview(){clearTimeout(previewTimer);},
     canLeave:()=>!editing||confirm('Leave the unsaved Studio draft?'),
     open(raw){
       clearTimeout(previewTimer);editing=false;
