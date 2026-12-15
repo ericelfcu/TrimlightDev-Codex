@@ -5,6 +5,7 @@ import hashlib
 import ipaddress
 import json
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -20,17 +21,31 @@ RULE = "TrimlightHome-Family-5088-v1"
 PRIVATE = r"""
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$rows = foreach ($profile in Get-NetConnectionProfile) {
-    if ($profile.NetworkCategory -ne 'Private' -or !$profile.InstanceID) { continue }
-    $i = $profile.InterfaceIndex
-    $adapter = Get-NetAdapter -InterfaceIndex $i
-    if (!$adapter.HardwareInterface -or $adapter.Status -ne 'Up') { continue }
-    foreach ($addr in Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $i) {
-        if ($addr.AddressState -eq 'Preferred' -and !$addr.SkipAsSource) {
-            [pscustomobject]@{host=$addr.IPAddress; prefix=[int]$addr.PrefixLength;
-                adapter=$adapter.Name; id="$($adapter.InterfaceGuid)/$($profile.InstanceID)";
-                label=$profile.Name}
+$rows = foreach ($connection in Get-NetConnectionProfile) {
+    try {
+        if ($connection.NetworkCategory -ne 'Private' -or !$connection.Name) { continue }
+        # Index joins the live records. Only the GUID survives adapter renumbering.
+        $i = [int]$connection.InterfaceIndex
+        if ($i -le 0) { continue }
+        $adapter = Get-NetAdapter -InterfaceIndex $i
+        if ($adapter.HardwareInterface -ne $true -or $adapter.Virtual -ne $false -or
+            $adapter.Status -ne 'Up' -or $adapter.InterfaceIndex -ne $i) { continue }
+        $guid = [guid]$adapter.InterfaceGuid
+        if (!$guid -or $guid -eq [guid]::Empty) { continue }
+        foreach ($addr in Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $i) {
+            if ($addr.InterfaceIndex -ne $i -or $addr.AddressState -ne 'Preferred' -or
+                $addr.SkipAsSource -ne $false) { continue }
+            $row = @{host=$addr.IPAddress; prefix=[int]$addr.PrefixLength;
+                     adapter=$adapter.Name; id=$guid.ToString(); label=$connection.Name}
+            # Only used to verify previously approved fingerprints, never for discovery.
+            if ($connection.InstanceID) {
+                $row.legacy = '{0}/{1}' -f $adapter.InterfaceGuid,$connection.InstanceID
+            }
+            [pscustomobject]$row
         }
+    } catch {
+        # Another adapter may disappear or have no IPv4 address.
+        continue
     }
 }
 ConvertTo-Json -InputObject @($rows) -Compress
@@ -68,24 +83,33 @@ def pi_profiles():
                                label=name, id=uid)
 
 
-def profiles():
+def profiles(*, approved=None):
     """Discard unsuitable addresses. Do not broaden the actual subnet or trust by IP alone."""
     try:
         rows = json.loads(powershell(PRIVATE)) if WINDOWS else list(pi_profiles())
         choices = []
         for row in rows:
             try:
+                if not all(isinstance(row[k],str) and row[k].isprintable() and row[k].strip()
+                           for k in ("label","adapter","id")):
+                    continue
+                if re.search(r"(?i)(?:^|[\W_])guests?(?:wifi)?(?:$|[\W_0-9])",row["label"]):
+                    continue
                 ip = ipaddress.IPv4Interface(f'{row["host"]}/{row["prefix"]}')
                 lan = str(ip.network)
                 network(row["host"],lan)
-            except ValueError:
+            except (KeyError, TypeError, ValueError):
                 continue
-            if not all(isinstance(row[k],str) and row[k].isprintable() and row[k]
-                       for k in ("label","adapter","id")):
-                continue
-            identity = json.dumps([sys.platform,row["adapter"],row["label"],row["id"],lan])
+
+            def fingerprint(identifier):
+                identity = json.dumps([sys.platform,row["adapter"],row["label"],identifier,lan])
+                return hashlib.sha256(identity.encode()).hexdigest()
+
+            profile = fingerprint(row["id"])
+            if WINDOWS and approved and row.get("legacy") and fingerprint(row["legacy"]) == approved:
+                profile = approved
             choices.append(dict(host=str(ip.ip),range=lan,adapter=row["adapter"],
-                                label=row["label"],profile=hashlib.sha256(identity.encode()).hexdigest()))
+                                label=row["label"],profile=profile))
         return choices
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
         return []
@@ -94,7 +118,7 @@ def profiles():
 def choose():
     choices = profiles()
     if not choices:
-        raise SystemExit("No supported home network found. Join your home Wi-Fi. On Windows check that "
+        raise SystemExit("No supported home network found. Connect via Ethernet or Wi-Fi. On Windows check that "
                          "your home connection is Private. On Pi use NetworkManager. Run setup again.")
     print("Choose only your own home network. Never select a guest, work or public network.")
     for i, item in enumerate(choices,1):
@@ -110,7 +134,7 @@ def choose():
 
 def matches(config):
     keys = ("profile","host","range")
-    return any(all(row[k] == config.get(k) for k in keys) for row in profiles())
+    return any(all(row[k] == config.get(k) for k in keys) for row in profiles(approved=config.get("profile")))
 
 
 class NetworkGuard:
@@ -153,16 +177,18 @@ $name = '{RULE}'
     if selection is not None:
         network(selection["host"],selection["range"])
         values = dict(ip=selection["host"],lan=selection["range"],adapter=selection["adapter"],
+                      label=selection["label"],prefix=ipaddress.ip_network(selection["range"]).prefixlen,
                       program=running_program())
         encoded = base64.b64encode(json.dumps(values).encode()).decode()
         body += f"""
 $v = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}')) | ConvertFrom-Json
 if ([Management.Automation.WildcardPattern]::ContainsWildcardCharacters($v.adapter)) {{ throw 'Unsafe interface' }}
 $a = Get-NetAdapter -Name $v.adapter
-if (!$a.HardwareInterface -or $a.Status -ne 'Up') {{ throw 'Adapter changed' }}
+if ($a.HardwareInterface -ne $true -or $a.Virtual -ne $false -or $a.Status -ne 'Up') {{ throw 'Adapter changed' }}
 $p = Get-NetConnectionProfile -InterfaceIndex $a.InterfaceIndex
-if ($p.NetworkCategory -ne 'Private') {{ throw 'Not a private network' }}
-if (!(Get-NetIPAddress -InterfaceIndex $a.InterfaceIndex -IPAddress $v.ip)) {{ throw 'Address changed' }}
+if ($p.NetworkCategory -ne 'Private' -or $p.Name -cne $v.label) {{ throw 'Not a private network' }}
+$addr = Get-NetIPAddress -InterfaceIndex $a.InterfaceIndex -AddressFamily IPv4 -IPAddress $v.ip
+if ($addr.AddressState -ne 'Preferred' -or $addr.SkipAsSource -ne $false -or $addr.PrefixLength -ne $v.prefix) {{ throw 'Address changed' }}
 """
     body += """
 $old = Get-NetFirewallRule -PolicyStore PersistentStore -Name $name -ErrorAction SilentlyContinue
@@ -210,7 +236,7 @@ def qr(config):
 def show_pairing(config):
     code = qr(config)
     url = address(config)
-    print("Join your home Wi-Fi. Scan with your phone camera or open",url,flush=True)
+    print("On your phone, join the same home network over Wi-Fi. Scan with your phone camera or open",url,flush=True)
     if WINDOWS:
         html = f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>Pair a phone · Trimlight Home</title>
 <style>body{{background:#0c2722;color:white;text-align:center;font:20px system-ui;padding:3vh}}

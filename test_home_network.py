@@ -5,11 +5,12 @@ from io import StringIO
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import family_host
 import home_network as lan
@@ -23,6 +24,85 @@ URL = "http://192.168.67.42:5088/"
 
 
 class PhoneSetupTests(unittest.TestCase):
+    def test_previous_windows_approval_requires_exact_old_identity(self):
+        with patch.object(lan,'WINDOWS',True), patch.object(lan,'powershell') as ps:
+            ps.return_value=json.dumps([dict(ROW,id='guid/old-profile')])
+            previous=lan.profiles()[0]
+            ps.return_value=json.dumps([dict(ROW,id='guid',legacy='guid/old-profile')])
+            current=lan.profiles()[0]
+            self.assertTrue(lan.matches(previous))
+            self.assertNotEqual(previous['profile'],current['profile'])
+            ps.return_value=json.dumps([dict(ROW,id='guid')])
+            self.assertFalse(lan.matches(previous))
+            self.assertTrue(lan.matches(current))
+
+    def test_private_ethernet_and_wifi_without_instance_id(self):
+        # Both Windows shells must run the actual query against synthetic cmdlets.
+        fixture = r"""
+function Get-NetConnectionProfile {
+    foreach ($n in 16..24) {
+        $category = if ($n -eq 19) { 'Public' } else { 'Private' }
+        [pscustomobject]@{InterfaceIndex=$n; Name='MATTHEW71'; NetworkCategory=$category}
+    }
+}
+function Get-NetAdapter {
+    param($InterfaceIndex)
+    $i = $InterfaceIndex
+    if ($i -eq 16) { throw 'Removed adapter' }
+    $alias = if ($i -eq 18) { 'Wi-Fi' } else { 'Ethernet 4' }
+    $status = if ($i -eq 20) { 'Down' } else { 'Up' }
+    [pscustomobject]@{Name=$alias; ifIndex=$i; InterfaceIndex=$i; Status=$status;
+        InterfaceGuid="00000000-0000-4000-8000-0000000000$i";
+        HardwareInterface=($i -ne 21); Virtual=($i -eq 22)}
+}
+function Get-NetIPAddress {
+    param($AddressFamily,$InterfaceIndex)
+    if ($AddressFamily -ne 'IPv4') { throw 'IPv4 required' }
+    $ip = if ($InterfaceIndex -eq 18) { '192.168.22.87' } else { '192.168.22.86' }
+    $state = if ($InterfaceIndex -eq 23) { 'Tentative' } else { 'Preferred' }
+    [pscustomobject]@{IPAddress=$ip; PrefixLength=24; AddressState=$state;
+        InterfaceIndex=$InterfaceIndex; SkipAsSource=($InterfaceIndex -eq 24)}
+}
+"""
+        self.assertNotIn('!$profile.InstanceID',lan.PRIVATE)
+        shells = ['powershell.exe','pwsh.exe'] if sys.platform == 'win32' else (
+            ['pwsh'] if shutil.which('pwsh') else [])
+        for shell in shells:
+            with self.subTest(shell=shell):
+                command = base64.b64encode((fixture+lan.PRIVATE).encode('utf-16le')).decode()
+                output = subprocess.run([shell,'-NoProfile','-NonInteractive','-EncodedCommand',command],
+                                        capture_output=True, encoding='utf-8-sig', timeout=30, check=True)
+                rows = json.loads(output.stdout)
+                self.assertEqual([(r['adapter'],r['host'],r['prefix'],r['label']) for r in rows],
+                                 [('Ethernet 4','192.168.22.86',24,'MATTHEW71'),
+                                  ('Wi-Fi','192.168.22.87',24,'MATTHEW71')])
+                self.assertNotEqual(rows[0]['id'],rows[1]['id'])
+
+    def test_wired_selection_pairing_and_startup(self):
+        wired = dict(host='192.168.22.86',prefix=24,label='MATTHEW71',adapter='Ethernet 4',
+                     id='00000000-0000-4000-8000-000000000017')
+        with patch.object(lan,'WINDOWS',True), patch.object(lan,'powershell') as ps, \
+                patch('builtins.input',side_effect=['1','y']), patch('builtins.print'), \
+                patch.object(lan,'running_program',return_value='C:/Python/python.exe'):
+            ps.return_value=json.dumps([dict(wired,label='Home-Guest'),dict(wired,prefix=23),
+                                        dict(wired,host='192.168.22.255'),wired])
+            self.assertEqual(len(lan.profiles()),1)
+            picked=lan.choose()
+            self.assertEqual(picked['range'],'192.168.22.0/24')
+            lan.firewall(picked)
+            wrapper=ps.call_args.args[0]
+            script=base64.b64decode(re.search(r"-EncodedCommand ([^']+)",wrapper)[1]).decode('utf-16le')
+            args=json.loads(base64.b64decode(re.search(r"FromBase64String\('([^']+)'",script)[1]))
+            self.assertEqual((args['adapter'],args['ip'],args['lan']),
+                             ('Ethernet 4','192.168.22.86','192.168.22.0/24'))
+            self.assertEqual(lan.qr(picked).matrix,segno.make_qr('http://192.168.22.86:5088/',error='m').matrix)
+            self.assertTrue(lan.NetworkGuard(picked)())
+            ps.return_value=json.dumps([dict(wired,prefix=25)])
+            server = Mock()
+            with patch.dict(sys.modules,{'waitress':server}),self.assertRaises(SystemExit):
+                family_host.serve(None,picked)
+            server.create_server.assert_not_called()
+
     def test_windows_network_choice_and_drift(self):
         with patch.object(lan,"WINDOWS",True),patch.object(lan,"powershell") as ps, \
                 patch("builtins.input",side_effect=["9","1"]),patch("builtins.print"):

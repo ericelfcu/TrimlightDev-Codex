@@ -63,7 +63,7 @@ def approve(settings, layout, api):
         # This display is local to the administrator's terminal.
         print(i, ascii(devices[key]["name"]), key)
     if not keys:
-        raise SystemExit("No devices found. Check account and Wi-Fi.")
+        raise SystemExit("No devices found. Check account and network connection.")
     index = int(input("Choose the number of your verified controller: "))
     lib.require(1 <= index <= len(keys), "Choose a listed controller.")
     key = keys[index-1]
@@ -86,10 +86,10 @@ def disable(folder):
 
 def pair(folder):
     print("Step 2 · Connect family phones")
-    print("Use only your trusted home Wi-Fi. Other people on this network could see or change")
+    print("Use only your trusted home network (Ethernet or Wi-Fi). Other people on this network could see or change")
     print("what you send, even a PIN. A PIN helps keep out casual visitors, not eavesdroppers.")
     print("For stronger protection choose Home Wi-Fi HTTPS from the administrator menu.")
-    if input("Allow everyday lighting controls over home Wi-Fi? [y/N] ").strip().lower() != "y":
+    if input("Allow everyday lighting controls over your home network? [y/N] ").strip().lower() != "y":
         raise SystemExit("No changes made to phone access. Choose OFF to disable existing access.")
     selected = lan.choose()
     print("Step 3 · Choose who can control the lights")
@@ -166,7 +166,7 @@ def serve(admin, config):
     from waitress import create_server
     trusted = lan.NetworkGuard(config)
     if not trusted():
-        raise SystemExit("Home network unavailable or address changed. Rejoin home Wi-Fi or choose option 6.")
+        raise SystemExit("Home network unavailable or address changed. Reconnect via Ethernet or Wi-Fi or choose option 6.")
     service = admin.extensions["companion"]
     home = Household(service)
     options = dict(clear_untrusted_proxy_headers=True, expose_tracebacks=False,
