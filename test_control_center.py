@@ -237,12 +237,111 @@ class CenterTests(unittest.TestCase):
             page.reload()
             expect(page.locator("#cc-views option")).to_have_count(1)
             expect(page.locator("#cc-canvas")).to_be_hidden()
-            page.check("#cc-replace-photo")
             png=page.evaluate("document.createElement('canvas').toDataURL().split(',')[1]")
-            page.set_input_files("#cc-image",dict(name="house.png",mimeType="image/png",buffer=base64.b64decode(png)))
+            page.set_input_files("#cc-replace-photo",dict(name="house.png",mimeType="image/png",buffer=base64.b64decode(png)))
             expect(page.locator("#cc-coverage")).to_contain_text("20 / 387")
             page.click("#cc-save-photos")
             expect(page.locator("#cc-photo-status")).to_contain_text("Views saved")
+            self.assertFalse(self.api.log)
+        self.browser(scenario)
+
+    def test_photo_edit_recovery_keyboard(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            dialogs=[]
+            def confirm(d):
+                dialogs.append(d.type)
+                d.accept()
+            page.on("dialog",confirm)
+            go("zones")
+            expect(page.locator("#cc-image")).to_be_enabled()
+            def photo(which,color):
+                png=page.evaluate("""color=>{
+                  const c=document.createElement('canvas'),ctx=c.getContext('2d');
+                  ctx.fillStyle=color;ctx.fillRect(0,0,300,150);
+                  return c.toDataURL().split(',')[1];
+                }""",color)
+                page.set_input_files("#cc-"+which,dict(name="test.png",mimeType="image/png",buffer=base64.b64decode(png)))
+                expect(page.locator("#cc-views")).to_be_enabled()
+            photo("image","red")
+            expect(page.locator("#cc-view-name")).to_have_value("Front")
+            page.fill("#cc-view-name","West")
+            page.press("#cc-view-name","Tab")
+            expect(page.locator("#cc-rename-photo")).to_be_focused()
+            page.keyboard.press("Enter")
+            expect(page.locator("#cc-views option")).to_have_text("West")
+            expect(page.locator("#cc-photo-dirty")).to_contain_text("Save views")
+            self.assertFalse(dialogs)
+            page.locator("#cc-keyboard summary").press("Enter")
+            for x in ("5","95"):
+                page.fill("#cc-x",x)
+                page.press("#cc-add-point","Enter")
+            expect(page.locator("#cc-coverage")).to_contain_text("20 / 387")
+            page.press("#cc-zoom","End")
+            self.assertTrue(page.locator(".photo-scroll").evaluate("el=>el.scrollWidth>el.clientWidth"))
+            page.click("#cc-save-photos")
+            expect(page.locator("#cc-photo-status")).to_contain_text("Views saved")
+            page.reload()
+            expect(page.locator("#cc-view-name")).to_have_value("West")
+            photo("replace-photo","blue")
+            expect(page.locator("#cc-coverage")).to_contain_text("20 / 387")
+            page.fill("#cc-view-name","South")
+            page.click("#cc-rename-photo")
+            page.click("#cc-save-photos")
+            expect(page.locator("#cc-photo-status")).to_contain_text("Views saved")
+            page.get_by_text("Private backup and photo removal").click()
+            page.click("#cc-delete-photo")
+            expect(page.locator("#cc-attach")).to_be_visible()
+            expect(page.locator("#cc-canvas")).to_be_hidden()
+            page.click("#cc-reset-photos")
+            expect(page.locator("#cc-canvas")).to_be_visible()
+            expect(page.locator("#cc-view-name")).to_have_value("South")
+            page.click("#cc-previous-photos")
+            expect(page.locator("#cc-view-name")).to_have_value("West")
+            expect(page.locator("#cc-photo-dirty")).to_be_visible()
+            self.assertNotIn("prompt",dialogs)
+            self.assertFalse(self.api.log)
+        self.browser(scenario)
+
+    def test_photo_storage_failure(self):
+        from playwright.sync_api import expect
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept())
+            go("zones")
+            expect(page.locator("#cc-image")).to_be_enabled()
+            png=page.evaluate("document.createElement('canvas').toDataURL().split(',')[1]")
+            page.set_input_files("#cc-image",dict(name="mock.png",mimeType="image/png",buffer=base64.b64decode(png)))
+            expect(page.locator("#cc-save-photos")).to_be_enabled()
+            page.evaluate("""()=>{
+              window.realPut=IDBObjectStore.prototype.put;
+              IDBObjectStore.prototype.put=function(){this.transaction.abort()};
+            }""")
+            page.click("#cc-save-photos")
+            expect(page.locator("#cc-photo-status")).to_contain_text("Storage changed or full")
+            expect(page.locator("#cc-photo-dirty")).to_be_visible()
+            page.evaluate("()=>{IDBObjectStore.prototype.put=window.realPut}")
+            page.click("#cc-save-photos")
+            expect(page.locator("#cc-photo-status")).to_contain_text("Views saved")
+            page.fill("#cc-view-name","Back")
+            page.click("#cc-rename-photo")
+            page.click("#cc-save-photos")
+            expect(page.locator("#cc-photo-status")).to_contain_text("Views saved")
+            page.evaluate("""()=>new Promise(resolve=>{
+              const req=indexedDB.open('trimlight-house');
+              req.onsuccess=()=>{
+                const tx=req.result.transaction('album','readwrite'),s=tx.objectStore('album'),r=s.get(1);
+                r.onsuccess=()=>s.put({...r.result,checksum:'damaged'},1);
+                tx.oncomplete=()=>{req.result.close();resolve()};
+              };
+            })""")
+            page.click("#cc-reset-photos")
+            expect(page.locator("#cc-photo-status")).to_contain_text("damaged")
+            page.reload()
+            expect(page.locator("#cc-photo-status")).to_contain_text("Could not read")
+            page.get_by_text("Private backup and photo removal").click()
+            page.click("#cc-previous-photos")
+            expect(page.locator("#cc-view-name")).to_have_value("Front")
+            expect(page.locator("#cc-save-photos")).to_be_disabled()
             self.assertFalse(self.api.log)
         self.browser(scenario)
 
@@ -254,7 +353,7 @@ class CenterTests(unittest.TestCase):
             expect(page.locator("#cc-groups > div")).to_have_count(18)
             png=page.evaluate("document.createElement('canvas').toDataURL().split(',')[1]")
             for i,name in enumerate(("Front","Garage")):
-                page.fill("#cc-view-name",name)
+                page.fill("#cc-new-name",name)
                 page.set_input_files("#cc-image",dict(name="image.png",mimeType="image/png",buffer=base64.b64decode(png)))
                 expect(page.locator("#cc-views")).to_have_value(str(i))
                 page.click("#cc-canvas",position=dict(x=20,y=25))
@@ -298,7 +397,7 @@ class CenterTests(unittest.TestCase):
             expect(page.locator("#cc-coverage")).to_contain_text("29 / 387")
             page.click("#cc-undo-path")
             expect(page.locator("#cc-coverage")).to_contain_text("49 / 387")
-            page.locator("#cc-photo details summary").click()
+            page.get_by_text("Private backup and photo removal").click()
             with page.expect_download() as download:
                 page.click("#cc-export-photos")
             archive=download.value.path().read_bytes()
@@ -312,6 +411,8 @@ class CenterTests(unittest.TestCase):
                 expect(page.locator("#cc-photo-status")).to_contain_text(message)
             page.click("#cc-save-photos")
             expect(page.locator("#cc-photo-status")).to_contain_text("Views saved")
+            stale.fill("#cc-view-name","Stale")
+            stale.click("#cc-rename-photo")
             stale.click("#cc-save-photos")
             expect(stale.locator("#cc-photo-status")).to_contain_text("Storage changed")
             stale.close()

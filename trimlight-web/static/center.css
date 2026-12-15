@@ -86,3 +86,11 @@ body:has(#cc){margin:0;padding:0;background:#0b1220;color:#e9f1fb;font:16px/1.45
 #cc #lib-sections .lib-zone{border-left:3px solid var(--accent)}
 #cc #cc-photo-status:not(:empty){padding:8px 0}
 @media(max-width:850px){#cc #cc-photo-tools{position:static}}
+#cc-photo fieldset{min-width:0;border:1px solid var(--line);border-radius:12px;margin:14px 0;padding:14px}
+#cc-photo legend{font-weight:650;color:var(--accent);overflow-wrap:anywhere}
+#cc #cc-photo-dirty:not(:empty),#cc #cc-attach{background:#463117;color:#ffe1ad;padding:12px;border-radius:8px}
+#cc #cc-photo label{display:grid;gap:4px}
+#cc #cc-photo .cc-row{align-items:end}
+#cc #cc-photo .cc-row>label{flex:1 1 180px}
+#cc #cc-photo .cc-row>label:has(input[type=checkbox]){display:flex;align-items:center}
+#cc #cc-photo input[type=checkbox]{width:22px}

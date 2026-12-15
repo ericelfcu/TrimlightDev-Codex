@@ -5,12 +5,27 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
   const clone=structuredClone;
   function check(ok,message='Invalid photo archive.'){if(!ok)throw Error(message);}
   const report=text=>{cc('photo-status').textContent=text;};
+  function sync(){
+    picker.disabled=busy||!album.views.length;
+    cc('modify').disabled=busy||!view;
+    cc('image').disabled=busy||!initialized;
+    cc('save-photos').disabled=busy||!initialized||!changed;
+    cc('delete-photo').disabled=busy||!view;
+    cc('rename-photo').disabled=!view||cc('view-name').value.trim()===view.name;
+    cc('undo-path').disabled=!history.length;
+    cc('clear-path').disabled=!view?.paths.length;
+    cc('add-point').disabled=cc('zoom').disabled=cc('numbers').disabled=!image;
+    cc('selected-title').textContent=view?'Edit “'+view.name+'”':'Select or create a photograph first';
+    cc('attach').hidden=!view||!!image;
+    cc('photo-dirty').textContent=changed?'Unsaved photo changes · Click Save views in Zone Manager to keep them.':'';
+  }
+  cc('view-name').oninput=sync;
   function action(key,fn,event='onclick'){
     cc(key)[event]=async e=>{
       if(busy){report('Photo operation pending. Try again after it finishes.');return;}
-      busy=true;picker.disabled=true;
+      busy=true;sync();
       try{await fn(e);}catch(error){report(error instanceof DOMException?'Image or browser storage unavailable. Export your work and check permissions.':error.message);}
-      finally{busy=false;picker.disabled=false;if(e.target.type==='file')e.target.value='';}
+      finally{busy=false;sync();if(e.target.type==='file')e.target.value='';}
     };
   }
   function database(){
@@ -22,6 +37,9 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
     });
   }
   async function transact(next,key=1){
+    // Refuse to rotate a damaged current record over the last good backup.
+    const prior=next?await transact():null;
+    const expected=prior?await digest(prior):null;
     const checksum=next?await digest(next):null;
     const db=await database();
     try{
@@ -30,7 +48,7 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
         tx.onabort=()=>reject(Error('Storage changed or full. Export your draft before reloading.'));
         read.onsuccess=()=>{
           if(!next)return;
-          if((read.result?.payload.revision??0)!==album.revision){tx.abort();return;}
+          if((read.result?.checksum??null)!==expected||(read.result?.payload?.revision??0)!==album.revision){tx.abort();return;}
           if(read.result)store.put(read.result,0);
           store.put({payload:next,checksum},1);
         };
@@ -77,6 +95,8 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
     image?.close();image=next;view=current;history=[];
     picker.replaceChildren(...album.views.map((v,i)=>new Option(v.name+(v.photo?'':' · paths only'),i)));
     picker.selectedIndex=index;
+    cc('view-name').value=view?.name||'';
+    sync();
     canvas.hidden=!image;
     if(image){canvas.width=image.width;canvas.height=image.height;}
     cc('zoom').value=1;zoom();draw();
@@ -106,7 +126,7 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
     picker.add(new Option(detached.name+' · paths only',album.views.length-1));
     report('Previous paths preserved separately. Replace the original paths image only after checking the match.');
   }
-  async function open(){
+  async function initialize(){
     busy=true;
     let stored;
     try{stored=await transact();}
@@ -121,14 +141,18 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
     await archive();
     if(!view&&album.views.length)await show(0);
   }
-  action('views',async()=>{cc('replace-photo').checked=false;await show(picker.selectedIndex);},'onchange');
-  action('image',async e=>{
+  async function open(){
+    sync();
+    try{await initialize();}finally{sync();}
+  }
+  action('views',()=>show(picker.selectedIndex),'onchange');
+  async function choosePhoto(e){
     ready();
     const file=e.target.files[0];
     check(file&&file.size<=12582912&&['image/png','image/jpeg','image/webp'].includes(file.type),'Choose a JPEG, PNG or WebP up to 12 MB.');
-    const replacing=cc('replace-photo').checked;
+    const replacing=e.target===cc('replace-photo');
     if(replacing)check(view&&confirm('Replace '+view.name+' and keep its paths on this image? Verify alignment before saving.'),'Replacement canceled.');
-    const name=replacing?view.name:cc('view-name').value.trim();
+    const name=replacing?view.name:cc('new-name').value.trim();
     check(validName(name)&&(replacing||!album.views.some(v=>v.name.toLowerCase()===name.toLowerCase())),'Enter a new unique view name.');
     const bitmap=await createImageBitmap(file);
     const c=document.createElement('canvas'), scale=Math.min(1,2000/Math.max(bitmap.width,bitmap.height));
@@ -141,15 +165,17 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
     const index=replacing?picker.selectedIndex:album.views.length;
     const views=album.views.slice();views[index]=updated;
     validate({...album,views});album.views=views;
-    cc('replace-photo').checked=false;cc('view-name').value='';
+    if(!replacing)cc('new-name').value='';
     mark();await show(index);
-  },'onchange');
+  }
+  action('image',choosePhoto,'onchange');
+  action('replace-photo',choosePhoto,'onchange');
   action('rename-photo',()=>{
     check(view,'Select a view first.');
-    const name=prompt('New view name',view.name)?.trim();
-    if(!name)return;
+    const name=cc('view-name').value.trim();
+    check(name,'Enter a name before renaming this view.');
     check(validName(name)&&!album.views.some(v=>v!==view&&v.name.toLowerCase()===name.toLowerCase()),'Use a unique name.');
-    view.name=name;picker.selectedOptions[0].text=name+(view.photo?'':' · paths only');mark();
+    view.name=name;cc('view-name').value=name;picker.selectedOptions[0].text=name+(view.photo?'':' · paths only');mark();
   });
   action('delete-photo',async()=>{
     if(view&&confirm('Remove this photograph? Keep the paths for replacement or remove an empty view.')){
@@ -161,6 +187,7 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
   });
   action('save-photos',async()=>{
     ready();
+    check(!view||cc('view-name').value.trim()===view.name,'Apply Rename view first or restore the current name.');
     if(!confirm('Store these photos and paths in this browser profile? Only use a private, trusted device.'))return;
     const next={...album,revision:album.revision+1,selected:view?.name};
     validate(next);await transact(next);album=next;changed=false;history=[];report('Views saved on this device. Export a separate backup.');
@@ -186,16 +213,20 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
     }
   });
   action('canvas',e=>{
+    const r=canvas.getBoundingClientRect();
+    addPoint([Math.round((e.clientX-r.left)*10000/r.width),Math.round((e.clientY-r.top)*10000/r.height)]);
+  });
+  action('add-point',()=>addPoint(['x','y'].map(k=>Math.round(cc(k).valueAsNumber*100))));
+  function addPoint(point){
+    check(point.every(n=>Number.isInteger(n)&&n>=0&&n<=10000),'Enter percentages between 0 and 100.');
     ready();check(image&&view.total===total(),'Wiring size changed. Restore the original layout before editing this view.');
     const bulbs=selected(), path=view.paths.find(p=>p.bulbs.some(n=>bulbs.includes(n)));
     check(!path||JSON.stringify(path.bulbs)===JSON.stringify(bulbs),'A previous zone intersects this selection. Clear its path explicitly before redrawing.');
     check(!path||path.points.length<128,'Path has 128 points.');
-    const r=canvas.getBoundingClientRect();
-    const point=[Math.round((e.clientX-r.left)*10000/r.width),Math.round((e.clientY-r.top)*10000/r.height)];
     remember();
     if(path)path.points.push(point);else view.paths.push({bulbs,points:[point]});
     draw();
-  });
+  }
   function positions(path,w,h){
     const pts=path.points.map(([x,y])=>[x*w/10000,y*h/10000]), distances=[0];
     for(let i=1;i<pts.length;i++)distances.push(distances[i-1]+Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]));
@@ -210,7 +241,7 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
   }
   function draw(){
     if(!view){cc('coverage').textContent='No saved view selected';return;}
-    if(!image){cc('coverage').textContent='Paths retained · select Replace selected photo and choose the matching image';return;}
+    if(!image){cc('coverage').textContent='Paths retained · attach the matching original image below';return;}
     const w=canvas.width,h=canvas.height;
     ctx.drawImage(image,0,0);ctx.fillStyle='#02081588';ctx.fillRect(0,0,w,h);
     if(view.total!==total()){cc('coverage').textContent='Wiring size mismatch · overlay paused';return;}
@@ -221,7 +252,7 @@ window.houseViews = function({cc,layout,original,editable,flatten}){
       if(!points.length)points.push(path.points[0].map((n,i)=>n*(i?h:w)/10000));
       points.forEach(([x,y],i)=>{
         const n=path.bulbs[i],rgb=frame[n-1]||0;
-        ctx.fillStyle=rgb?'#'+rgb.toString(16).padStart(6,'0'):'#8195af';
+        ctx.fillStyle='#'+rgb.toString(16).padStart(6,'0');
         ctx.beginPath();ctx.arc(x,y,Math.max(2,w/420),0,2*Math.PI);ctx.fill();
         if(cc('numbers').checked){
           ctx.font='bold '+Math.max(10,w/120)+'px sans-serif';ctx.fillStyle='white';

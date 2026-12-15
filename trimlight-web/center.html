@@ -75,19 +75,32 @@
       <div id="cc-files"></div>
     </section>
     <article id="cc-photo" hidden><h2>House photos · simulated lighting</h2><div class="cc-row" id="cc-photo-tools"></div>
-      <p>Simulation only · choose a view, select a zone and tap along the roofline from lowest to highest bulb number. Add a point at every corner. Use Replace selected photo to attach the original to migrated paths. Zoom and scroll to place points.</p>
-      <div class="cc-row"><select id="cc-views" aria-label="House views"></select>
+      <p>Simulation only. Select a saved photograph here. Use Zone Manager to edit its paths.</p>
+      <output id="cc-photo-dirty" role="status"></output>
+      <div class="cc-row"><label>Photograph to display<select id="cc-views"></select></label>
         <label>Zoom<input id="cc-zoom" type="range" min="1" max="8" step=".25" value="1"></label>
         <label><input id="cc-numbers" type="checkbox"> Bulb numbers</label>
         <output id="cc-coverage"></output></div>
       <div id="cc-photo-edit">
-        <div class="cc-row"><label>View name<input list="cc-names" id="cc-view-name" maxlength="64" value="Front"></label>
-        <datalist id="cc-names"><option>Front</option><option>North Side</option><option>South Side</option><option>Back</option><option>Garage Detail</option></datalist>
-        <label><input id="cc-replace-photo" type="checkbox"> Replace selected photo</label>
-        <input id="cc-image" type="file" accept="image/png,image/jpeg,image/webp" aria-label="House photo"></div>
-        <div class="cc-row"><select id="cc-path" aria-label="Zone to map"></select>
-        <button id="cc-rename-photo">Rename view</button><button id="cc-undo-path">Undo path edit</button><button id="cc-clear-path">Clear path</button>
-        <button id="cc-save-photos" class="go">Save views</button><button id="cc-reset-photos">Reset draft</button></div>
+        <fieldset><legend>Create a new view</legend>
+          <div class="cc-row"><label>New view name<input list="cc-names" id="cc-new-name" maxlength="64" value="Front"></label>
+          <datalist id="cc-names"><option>Front</option><option>North Side</option><option>South Side</option><option>Back</option><option>Garage Detail</option></datalist>
+          <label>Choose a new photograph<input id="cc-image" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
+        </fieldset>
+        <fieldset id="cc-modify" disabled><legend id="cc-selected-title">Edit selected view</legend>
+          <p id="cc-attach" hidden>These paths have no image. Check the original framing before attaching the matching photograph below. Create a new view for any other image.</p>
+          <div class="cc-row"><label>View name<input id="cc-view-name" maxlength="64"></label>
+          <button id="cc-rename-photo">Rename view</button>
+          <label>Replace or attach photo, keeping paths<input id="cc-replace-photo" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
+          <div class="cc-row"><label>Zone to draw on this photo<select id="cc-path"></select></label>
+          <button id="cc-undo-path">Undo path edit</button><button id="cc-clear-path">Clear path</button></div>
+          <p>Tap from lowest to highest bulb number. Add a point at each corner. Zoom and scroll for detail.</p>
+          <details id="cc-keyboard"><summary>Place a point with the keyboard</summary>
+          <div class="cc-row"><label>From left (%)<input id="cc-x" type="number" min="0" max="100" step="0.01" value="50"></label>
+          <label>From top (%)<input id="cc-y" type="number" min="0" max="100" step="0.01" value="50"></label>
+          <button id="cc-add-point">Add point</button></div></details>
+        </fieldset>
+        <div class="cc-row"><button id="cc-save-photos" class="go">Save views</button><button id="cc-reset-photos">Reset photo draft</button></div>
         <details><summary>Private backup and photo removal</summary>
           <p>Photos stay in this browser. Export before changing devices or clearing site data.</p>
           <button id="cc-export-photos">Export views</button>
