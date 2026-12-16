@@ -26,6 +26,23 @@ HEADERS = {"Origin":ORIGIN,"X-Home":"1"}
 
 
 class HomeTests(unittest.TestCase):
+    def test_https_only_has_no_household_listener_or_announcement(self):
+        from trimlight_mobile import MobileAccess
+        self.service.mobile=MobileAccess(IP,[PEER],"x"*40)
+        server=Mock()
+        config={key:CONFIG[key] for key in ("host","range")}
+        with patch.dict(sys.modules,{"waitress":server}),patch("threading.Thread",
+                return_value=Mock(is_alive=Mock(return_value=False))),patch("builtins.print"), \
+                patch.object(host,"gateway",return_value=nullcontext()), \
+                patch.object(host.lan,"matches",return_value=True), \
+                patch.object(host.lan,"advertise") as announce:
+            host.serve(self.admin,config,"trusted-caddy")
+            announce.assert_not_called()
+            self.assertEqual(server.create_server.call_count,1)
+            self.assertEqual(server.create_server.call_args.kwargs["host"],"127.0.0.1")
+            self.assertIsNone(self.service.family_url)
+            self.assertFalse(self.api.writes)
+
     def test_unified_admin_and_household(self):
         from trimlight_mobile import MobileAccess
         access=MobileAccess(IP,[PEER],"x"*40)

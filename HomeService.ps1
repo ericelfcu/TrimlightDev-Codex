@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory=$true,Position=0)]
     [ValidateSet('Install','Start','Stop','Restart','Status','Remove')] [string]$Action,
     [string]$Data,
+    [switch]$AdminOnly,
     [switch]$Https
 )
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,7 @@ if ($task -and ($task.Actions.Count -ne 1 -or $task.Actions[0].Execute -ne $pyth
 if ($Action -eq 'Install') {
     if ($task) { throw 'Task already exists. Use Status or remove it before reinstalling.' }
     if (!$Data) { $Data = Read-Host 'Full path of existing household data folder' }
-    $mode = if ($Https) { 'https' } else { 'local' }
+    $mode = if ($AdminOnly) { 'admin' } elseif ($Https) { 'https' } else { 'local' }
     & $python -B $script prepare $Data $mode
     if ($LASTEXITCODE) { throw 'Enrollment failed.' }
     $job = New-ScheduledTaskAction -Execute $python -WorkingDirectory $PSScriptRoot -Argument $arguments

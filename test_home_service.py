@@ -34,7 +34,7 @@ class Background(unittest.TestCase):
                 svc.host.lan,"matches",return_value=True),patch("builtins.input",return_value="BACKGROUND"), \
                 patch("builtins.print"),patch.object(os,"environ",{}):
             svc.prepare(self.folder,settings,self.root,True)
-            self.assertTrue(svc.verify(self.folder,settings))
+            self.assertEqual(svc.verify(self.folder,settings),(True,None))
             self.assertEqual(os.environ["TRIMLIGHT_HOME_DATA"],str(self.root))
             os.environ["TRIMLIGHT_HOME_DATA"]=str(self.folder)
             with self.assertRaises(SystemExit):

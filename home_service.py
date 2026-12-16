@@ -29,9 +29,13 @@ def signature(settings, config, https):
     return lib.revision([settings,config,digest])
 
 
-def prepare(folder,settings,root,https):
+def prepare(folder,settings,root,https,admin_only=False):
     require_live()
-    config = host.configuration(folder)
+    if admin_only:
+        chosen = host.lan.choose()
+        config = {k:chosen[k] for k in ("profile","range","host")}
+    else:
+        config = host.configuration(folder)
     if not host.lan.matches(config):
         raise SystemExit("Return to the approved home network.")
     store = lib.LibraryStore(root/".simulator-data")
@@ -48,6 +52,7 @@ def prepare(folder,settings,root,https):
         if config["host"] != settings["host"]:
             raise SystemExit("Check HTTPS preferences and selected network.")
     profile = dict(version=1,code=str(CODE),data=str(root),https=https,
+                   admin_network=config if admin_only else None,
                    signature=signature(settings,config,https))
     if input("Type BACKGROUND to start this household automatically with read-only connection: ") != "BACKGROUND":
         raise SystemExit("Canceled.")
@@ -56,14 +61,17 @@ def prepare(folder,settings,root,https):
 
 def verify(folder,settings):
     record = lib.LibraryStore(folder)._load(PROFILE,16384)
+    admin = record.get("admin_network")
+    if admin is not None and (set(admin)!={"profile","range","host"} or not record["https"]):
+        raise SystemExit("Invalid private network approval.")
     if (record.get("version")!=1 or record.get("code")!=str(CODE)
             or type(record.get("https")) is not bool
-            or record["signature"]!=signature(settings,host.configuration(folder),record["https"])):
+            or record["signature"]!=signature(settings,admin or host.configuration(folder),record["https"])):
         raise SystemExit("Background preferences changed. Review and enroll again.")
     if os.environ.setdefault("TRIMLIGHT_HOME_DATA",record["data"])!=record["data"]:
         raise SystemExit("Household directory changed.")
     lib.data_root()
-    return record["https"]
+    return record["https"],admin
 
 
 def healthy(folder):
@@ -116,19 +124,20 @@ def main(args):
             time.sleep(1)
         raise SystemExit("Home health has not been verified.")
     settings=center.load(folder)
-    if args and args[0]=="prepare" and len(args)==3 and args[2] in ("local","https"):
+    if args and args[0]=="prepare" and len(args)==3 and args[2] in ("local","https","admin"):
         root=Path(args[1])
         if not root.is_absolute() or root.resolve()!=root or not root.is_dir():
             raise SystemExit("Supply an absolute existing household data path.")
-        prepare(folder,settings,root,args[2]=="https")
+        prepare(folder,settings,root,args[2]!="local",args[2]=="admin")
     elif args==["run"]:
         require_live()
         def stop(*_):
             raise SystemExit
         signal.signal(signal.SIGTERM,stop)
-        host.launch(folder,settings,unattended=True,https=verify(folder,settings),supervised=True)
+        https,admin = verify(folder,settings)
+        host.launch(folder,settings,unattended=True,https=https,supervised=True,admin_network=admin)
     else:
-        raise SystemExit("Choose prepare DATA local|https, run, ready, health or stop.")
+        raise SystemExit("Choose prepare DATA local|https|admin, run, ready, health or stop.")
 
 
 if __name__=="__main__":

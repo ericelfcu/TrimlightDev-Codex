@@ -116,6 +116,7 @@ class Companion:
         self.backup = self.last = self.original_settings = None
         self.note = "Automation paused."
         self.disabled = False
+        self.trusted = None
         self.generation = 0
         self.history = deque(maxlen=32)
 
@@ -314,6 +315,7 @@ class Companion:
                   "Save dashboard ownership and at least one enabled rule first.")
             check(self.backup is None, "Restore or discard the playback snapshot before arming.")
             self.safe_owner(data)
+            check(not self.trusted or self.trusted(force=True),"Home network changed. Review before arming.")
             self.armed = dict(revision=sim.revision, plan=body["planRevision"],
                               state=state_hash(data), occurrence=None)
             self.note = "Armed. Checking weekly windows every 30 seconds."
@@ -386,6 +388,7 @@ class Companion:
 
     def schedule(self, now):
         arm = self.armed
+        check(not self.trusted or self.trusted(force=True),"Home network changed. Automation paused.")
         record = self.store.read()
         plan = self.plans.read(self.edge.selected)
         check(lib.revision(record) == arm["revision"] and lib.revision(plan) == arm["plan"],

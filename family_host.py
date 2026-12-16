@@ -177,7 +177,9 @@ def serve(admin, config, executable=None, supervisor=None):
         if access.host != config["host"] or any(ip not in subnet.hosts() for ip in access.clients):
             raise SystemExit("HTTPS devices must use the selected home subnet.")
         access.network_guard = trusted
-    service.family_url = lan.address(config)
+    shared = config.get("enabled") is True
+    service.family_url = lan.address(config) if shared else None
+    service.trusted = trusted
     options = dict(clear_untrusted_proxy_headers=True, expose_tracebacks=False,
                    max_request_header_size=16384, threads=4)
     # Separate dispatcher maps so either listener can be shut down independently.
@@ -185,21 +187,24 @@ def serve(admin, config, executable=None, supervisor=None):
                           max_request_body_size=65536, **options)
     try:
         family = create_server(family_app(home,config,trusted=trusted), host=config["host"], port=5088,
-                               map={}, max_request_body_size=4096, **options)
+                               map={}, max_request_body_size=4096, **options) if shared else None
         card = None
         try:
             print("Administrator at http://127.0.0.1:5003 on the host only.", flush=True)
             tunnel = gateway(access, executable) if access else nullcontext()
-            with tunnel as proxy, lan.advertise(config):
+            announcement = lan.advertise(config) if shared else nullcontext()
+            with tunnel as proxy, announcement:
                 if proxy:
                     print("Control Center:",access.origin,flush=True)
                 home.poll()
-                if supervisor is None and os.isatty(1):
+                if shared and supervisor is None and os.isatty(1):
                     card = lan.show_pairing(config)
-                else:
+                elif shared:
                     print("Family address",lan.address(config),flush=True)
-                workers = [threading.Thread(target=target,daemon=True)
-                           for target in (local.run, home.run, service.run, family.run)]
+                targets = [local.run, home.run, service.run]
+                if family:
+                    targets.append(family.run)
+                workers = [threading.Thread(target=target,daemon=True) for target in targets]
                 for worker in workers:
                     worker.start()
                 if supervisor:
@@ -217,7 +222,8 @@ def serve(admin, config, executable=None, supervisor=None):
             with service.lock:
                 service.disabled = True
                 service.armed = None
-            family.close()
+            if family:
+                family.close()
     finally:
         local.close()
 
@@ -234,9 +240,9 @@ def background_password(kind):
     return value
 
 
-def launch(folder, settings, *, unattended=False, https=False, supervised=False):
+def launch(folder, settings, *, unattended=False, https=False, supervised=False, admin_network=None):
     require_live()
-    config = configuration(folder)
+    config = configuration(folder) if admin_network is None else admin_network
     if not settings["pins"]:
         raise SystemExit("Run option 6 to approve your controller first.")
     store = lib.LibraryStore()

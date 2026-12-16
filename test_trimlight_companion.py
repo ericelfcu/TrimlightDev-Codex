@@ -177,6 +177,16 @@ class CompilerTests(unittest.TestCase):
 
 
 class CompanionTests(unittest.TestCase):
+    def test_schedule_stops_on_lost_home_network(self):
+        self.connect()
+        self.send("save",plan=self.plan())
+        self.service.trusted=Mock(side_effect=[True,False])
+        self.send("arm")
+        self.service.tick(datetime(2026,1,5,7,tzinfo=timezone.utc))
+        self.assertFalse(self.api.writes)
+        self.assertIsNone(self.service.armed)
+        self.assertIn("network changed",self.service.note)
+
     def test_native_schedule_identity_and_off_priority(self):
         state=self.connect()
         native=state["native"][0]["scheduleID"]
