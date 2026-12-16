@@ -13,7 +13,7 @@
   let session, state, library, devices, zones, busy=false, linked=false, dirty=false;
   const modes = ['Off','Manual','Native timer'];
   async function request(action, body={}) {
-    const reply = await fetch('/edge/api/' + action, {
+    const reply = await fetch(ingressBase+'/edge/api/' + action, {
       method:'POST', mode:'same-origin', redirect:'error', cache:'no-store',
       headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
       body:JSON.stringify(action === 'info' ? {} : {session,...body})
@@ -242,9 +242,13 @@
   });
   el('logout').hidden = !mobile;
   on('logout',async()=>{
-    const reply = await fetch('/mobile/logout', {method:'POST', mode:'same-origin', redirect:'error',
+    const reply = await fetch(ingressBase+'/mobile/logout', {method:'POST', mode:'same-origin', redirect:'error',
       headers:{'X-CSRF-Token':csrf}});
     if (!reply.ok && reply.status!==401) throw Error('Sign out failed. Close this tab.');
+    if(ingressBase){
+      document.body.textContent='Control Center closed. Sign out of Home Assistant on shared devices.';
+      return;
+    }
     location.replace('/');
   });
   on('stop',async()=>{
@@ -366,7 +370,7 @@
     watching=true;
     const previous=state;
     try{
-      const reply=await fetch('/edge/changes',{mode:'same-origin',cache:'no-store',redirect:'error'});
+      const reply=await fetch(ingressBase+'/edge/changes',{mode:'same-origin',cache:'no-store',redirect:'error'});
       if(!reply.ok)throw Error('Access expired. Sign in again.');
       const latest=await reply.json();
       if(busy||state!==previous)return;
@@ -380,9 +384,15 @@
   }
   run(async()=>{
     const info=await request('info');
+    if(ingressBase){
+      const manage=document.createElement('a');
+      manage.textContent='Home Assistant setup';manage.href=ingressBase+'/manage/';
+      document.querySelector('#cc nav').append(manage);
+      el('logout').textContent='Close Control Center';
+    }
     if(info.family && document.querySelector("#cc nav")){
-      const link=document.createElement("a");link.href=info.family;link.rel="noopener noreferrer";
-      link.target="_blank";link.textContent="Family Home · HTTP";document.querySelector("#cc nav").append(link);
+      const link=document.createElement("a");link.href=ingressBase?ingressBase+'/house/':info.family;link.rel="noopener noreferrer";
+      if(!ingressBase)link.target='_blank';link.textContent=ingressBase?"Family Home":"Family Home · HTTP";document.querySelector("#cc nav").append(link);
     }
     session=info.session;
     mode(Boolean(info.key));

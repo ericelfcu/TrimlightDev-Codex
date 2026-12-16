@@ -53,3 +53,20 @@ jobs:
           path: Trimlight-Home-*.zip
           if-no-files-found: error
           retention-days: 14
+  managed-home:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build native ARM64 Home Assistant image
+        run: |
+          docker build --platform linux/arm64 -t trimlight-home:test ha_home
+          test "$(docker image inspect --format '{{.Architecture}}' trimlight-home:test)" = arm64
+      - name: Test Ingress and migration with no external network
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp \
+            -v "$PWD/test_ha_home.py:/app/test_ha_home.py:ro" \
+            -v "$PWD/test_trimlight_companion.py:/app/test_trimlight_companion.py:ro" \
+            trimlight-home:test python -B -m unittest -v test_ha_home.AppTests

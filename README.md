@@ -1,3 +1,5 @@
+[Home Assistant OS app for Raspberry Pi 5 · setup and migration](ha_home/DOCS.md)
+
 [Trimlight Home 2.0 setup, scheduling and migration](HOME2.md)
 
 # Trimlight Control Center · 1.0.0-rc.1

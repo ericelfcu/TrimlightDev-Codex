@@ -1,9 +1,12 @@
 // An offline page can only use its own API, even if an old tab survives a restart.
-const isSimulation = document.currentScript.getAttribute("src") === "/offline/assets/dashboard.js";
+const ingressBase = document.querySelector('meta[name="ingress-base"]')?.content || '';
+if (ingressBase && (location.protocol !== 'https:' || location.pathname !== ingressBase+'/' ||
+    !/^\/api\/hassio_ingress\/[a-zA-Z0-9_-]{16,256}$/.test(ingressBase))) throw Error('Invalid Ingress path');
+const isSimulation = document.currentScript.getAttribute("src") === ingressBase + "/offline/assets/dashboard.js";
 const apiBase = document.body.dataset.apiBase;
 const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
 if (isSimulation) {
-    if (document.body.dataset.mode !== "offline" || !csrf || apiBase !== "/offline/api/") {
+    if (document.body.dataset.mode !== "offline" || !csrf || apiBase !== ingressBase + "/offline/api/") {
         throw new Error("Invalid simulator configuration");
     }
 } else if (document.currentScript.getAttribute("src") !== "/static/dashboard.js" ||

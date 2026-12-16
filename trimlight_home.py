@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import g, Flask, abort, jsonify, request, send_from_directory
 
 import trimlight_library as lib
 import trimlight_storage as storage
@@ -228,7 +228,7 @@ def saved_entry(review, data):
     return matches[0]
 
 
-def family_app(home, config, now=time.monotonic, *, trusted):
+def family_app(home, config, now=time.monotonic, *, trusted, ingress=None):
     """Separate listener. No administrative routes, proxy trust or shared browser sessions."""
     host = config["host"]
     lan = network(host, config["range"])
@@ -241,6 +241,12 @@ def family_app(home, config, now=time.monotonic, *, trusted):
 
     @app.before_request
     def guard():
+        if ingress:
+            ingress.identify()
+            if request.method=="POST" and (request.content_type!="application/json" or
+                                           request.headers.get("X-Home")!="1"):
+                abort(403)
+            return
         try:
             peer = ipaddress.IPv4Address(request.remote_addr)
         except (ValueError, TypeError):
@@ -262,6 +268,10 @@ def family_app(home, config, now=time.monotonic, *, trusted):
         response.headers.update({"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
             "Referrer-Policy":"same-origin", "X-Frame-Options":"DENY",
             "Content-Security-Policy":"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"})
+        if ingress:
+            response.headers["X-Frame-Options"]="SAMEORIGIN"
+            response.headers["Content-Security-Policy"]=response.headers["Content-Security-Policy"].replace(
+                "frame-ancestors 'none'","frame-ancestors 'self'")
         return response
 
     @app.get("/")
@@ -278,13 +288,15 @@ def family_app(home, config, now=time.monotonic, *, trusted):
             check(type(data) is dict)
         except (ValueError, RecursionError):
             abort(400)
-        peer = request.remote_addr
+        peer = g.binding if ingress else request.remote_addr
+        cookie = "tl_ha_family" if ingress else "tl_family"
+        path = g.prefix+"/house/" if ingress else "/"
         with mutex:
             t = now()
             for sid in list(sessions):
                 if t >= sessions[sid]["until"]:
                     del sessions[sid]
-            sid = request.cookies.get("tl_family")
+            sid = request.cookies.get(cookie)
             if action == "join":
                 if set(data) != {"pin"}:
                     abort(400)
@@ -303,7 +315,7 @@ def family_app(home, config, now=time.monotonic, *, trusted):
                 sid = secrets.token_urlsafe(32)
                 sessions[sid] = dict(peer=peer, until=t+1800)
                 response = jsonify(ok=True)
-                response.set_cookie("tl_family",sid,httponly=True,samesite="Strict",max_age=1800)
+                response.set_cookie(cookie,sid,path=path,secure=bool(ingress),httponly=True,samesite="Strict",max_age=1800)
                 return response
             session = sessions.get(sid)
             if not session or session["peer"] != peer:
@@ -311,7 +323,7 @@ def family_app(home, config, now=time.monotonic, *, trusted):
             if action == "leave":
                 del sessions[sid]
                 response = jsonify(ok=True)
-                response.delete_cookie("tl_family")
+                response.delete_cookie(cookie,path=path,secure=bool(ingress))
                 return response
             if action not in ("review","do"):
                 abort(404)

@@ -32,7 +32,7 @@
     edge.querySelector('small').textContent='PHYSICAL LIGHTS';
     edge.querySelector('a').href='#studio';
   }
-  const nav=[...document.querySelectorAll('#cc nav a')];
+  const nav=[...document.querySelectorAll('#cc nav a[href^="#"]')];
   function route() {
     clearTimeout(previewTimer);
     const alias={'#library':'designs','#sim-map':'preview'};

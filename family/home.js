@@ -14,7 +14,7 @@ function signedIn(value){
   }
 }
 async function post(path,data={}){
-  const r=await fetch('/'+path,{method:'POST',mode:'same-origin',redirect:'error',cache:'no-store',
+  const r=await fetch('./'+path,{method:'POST',mode:'same-origin',redirect:'error',cache:'no-store',
     headers:{'Content-Type':'application/json','X-Home':'1'},body:JSON.stringify(data)});
   if(r.status===401){signedIn(false);throw Error('Open My Lights again to continue.');}
   if(r.status===429)throw Error('Too many attempts. Please wait five minutes.');

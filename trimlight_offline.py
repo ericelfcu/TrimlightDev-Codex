@@ -393,16 +393,19 @@ def _dashboard(store, companion, mobile=None, center=False):
         companion.publish_library = publish_library
         companion.register(app, store, lock, lambda: None if recovery else adapter)
     if center:
-        panel = resource("center.html") + panel + '<script defer src="/offline/assets/photos.js"></script><script defer src="/offline/assets/center.js"></script>'
+        panel = resource("center.html") + panel + '<script defer src="{{ asset_base }}photos.js"></script><script defer src="{{ asset_base }}center.js"></script>'
         for name in ("photos.js", "center.js", "center.css"):
             assets[name] = resource("static/" + name)
     template = resource("dashboard.html")
-    login = resource("mobile-login.html") if mobile else None
+    ingress = getattr(mobile,"ingress",False) is True
+    login = resource("mobile-login.html") if mobile and not ingress else None
 
     def dashboard_page(token, origin):
+        prefix = g.get("prefix","") if ingress else ""
         return render_template_string(template, simulation=True, companion_origin=origin,
-                                      panel=panel, csrf=token,
-                                      api_base="/offline/api/", asset_base="/offline/assets/")
+                                      ingress_base=prefix,
+                                      panel=render_template_string(panel, asset_base=prefix+"/offline/assets/"), csrf=token,
+                                      api_base=prefix+"/offline/api/", asset_base=prefix+"/offline/assets/")
 
     with app.app_context():
         page = dashboard_page(csrf, "http://" + host if companion else None)
@@ -414,6 +417,8 @@ def _dashboard(store, companion, mobile=None, center=False):
                 return jsonify(error="Companion disabled. Restart required."), 503
         elif not offline():
             return jsonify(error="Simulator disabled. Restart in offline mode."), 503
+        if ingress:
+            return mobile.authorize()
         if request.remote_addr != "127.0.0.1" or request.scheme != "http":
             abort(403)
         if "X-Companion-Gateway" in request.headers:
@@ -442,6 +447,10 @@ def _dashboard(store, companion, mobile=None, center=False):
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; script-src 'self'; style-src 'self'; "
             "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        if ingress:
+            response.headers["Content-Security-Policy"] = response.headers["Content-Security-Policy"].replace(
+                "frame-ancestors 'none'", "frame-ancestors 'self'")
+            response.headers["X-Frame-Options"] = "SAMEORIGIN"
         if g.get("signin"):
             # A no-referrer form POST can produce a null Origin in Chromium.
             response.headers["Referrer-Policy"] = "same-origin"
