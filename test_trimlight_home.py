@@ -31,7 +31,7 @@ class HomeTests(unittest.TestCase):
         access=MobileAccess(IP,[PEER],"x"*40)
         self.service.mobile=access
         server=Mock()
-        with patch.dict(sys.modules,{"waitress":server}),patch("threading.Thread"),patch("builtins.print"), \
+        with patch.dict(sys.modules,{"waitress":server}),patch("threading.Thread",return_value=Mock(is_alive=Mock(return_value=False))),patch("builtins.print"), \
                 patch.object(host,"gateway",return_value=nullcontext()) as gateway, \
                 patch.object(host.lan,"matches",return_value=True) as matches, \
                 patch.object(host.lan,"show_pairing",return_value=None), \
@@ -238,7 +238,7 @@ class HomeTests(unittest.TestCase):
 
     def test_only_explicit_interfaces(self):
         server=Mock()
-        with patch.dict(sys.modules,{"waitress": server}),patch("threading.Thread"),patch("builtins.print"), \
+        with patch.dict(sys.modules,{"waitress": server}),patch("threading.Thread",return_value=Mock(is_alive=Mock(return_value=False))),patch("builtins.print"), \
                 patch.object(host.lan,"matches",return_value=True),patch.object(host.lan,"show_pairing",return_value=None), \
                 patch.object(host.lan,"advertise",return_value=nullcontext()):
             host.serve(self.admin,CONFIG)

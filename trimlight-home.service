@@ -16,7 +16,10 @@ Environment=PYTHONUNBUFFERED=1
 StateDirectory=trimlight
 StateDirectoryMode=0700
 LoadCredential=administrator:/etc/trimlight/administrator
-ExecStart=/opt/trimlight/current/.venv/bin/python -B family_host.py
+ExecStart=/opt/trimlight/current/.venv/bin/python -B home_service.py run
+ExecStartPost=/opt/trimlight/current/.venv/bin/python -B home_service.py ready
+ExecStop=/opt/trimlight/current/.venv/bin/python -B home_service.py stop
+TimeoutStartSec=100
 Restart=on-failure
 RestartSec=45
 TimeoutStopSec=60

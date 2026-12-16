@@ -131,6 +131,13 @@ class Companion:
         def rejected(error):
             return jsonify(error=str(error)), 409
 
+        @app.get("/edge/changes")
+        def changes():
+            with lock:
+                sim = adapter()
+                return jsonify(generation=self.generation, revision=sim.revision if sim else None,
+                               session=self.session)
+
         @app.post("/edge/api/<operation>")
         def operation(operation):
             data = request_object()

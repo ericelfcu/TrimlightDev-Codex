@@ -360,6 +360,24 @@
   on('add',()=>{addRule();edited();});
   on('save',()=>send('save',{plan:draftPlan()},'Replace this controller’s local schedule?'));
   on('arm',()=>send('arm',{},'Take control from Native Timer for '+state.plan.zone+'? Only arm after checking native timers are disabled. This authorizes physical writes, including current windows and Off actions. Lights turn off at the end. Closing this tab will not pause automation.'));
+  let watching=false;
+  async function checkHousehold(){
+    if(!linked||busy||watching||!state||document.hidden)return;
+    watching=true;
+    const previous=state;
+    try{
+      const reply=await fetch('/edge/changes',{mode:'same-origin',cache:'no-store',redirect:'error'});
+      if(!reply.ok)throw Error('Access expired. Sign in again.');
+      const latest=await reply.json();
+      if(busy||state!==previous)return;
+      if(latest.session!==session)throw Error('Connection changed. Reload this page.');
+      if(latest.revision!==state.revision||latest.generation!==state.generation){
+        if(dirty)throw Error('Household changed. Review again before editing.');
+        await run(()=>review());
+      }
+    }catch(error){if(!busy&&state===previous)fail(error);}
+    finally{watching=false;}
+  }
   run(async()=>{
     const info=await request('info');
     if(info.family && document.querySelector("#cc nav")){

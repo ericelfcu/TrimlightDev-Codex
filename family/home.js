@@ -155,4 +155,4 @@ el('save').onclick=()=>run(async()=>{
 document.addEventListener('visibilitychange',()=>{
   if(joined&&!document.hidden)run(refresh);
 });
-setInterval(()=>{if(joined&&!document.hidden&&!el('sample').open)run(refresh);},30000);
+setInterval(()=>{if(joined&&!document.hidden&&!el('sample').open)run(refresh);},5000);

@@ -23,6 +23,21 @@ PASSWORD = "mobileFixture" * 3
 
 
 class MobileTests(unittest.TestCase):
+    def test_household_changes_and_network_drift(self):
+        phone=self.login()
+        self.access.network_guard=Mock(return_value=True)
+        version=phone.get("/edge/changes",base_url=self.base).json
+        self.connect()
+        updated=phone.get("/edge/changes",base_url=self.base).json
+        self.assertNotEqual(version["session"],updated["session"])
+        self.assertEqual(updated["revision"],self.app.extensions["companion"].adapter().revision)
+        self.access.network_guard.return_value=False
+        self.post(phone,"info",403)
+        self.access.network_guard.assert_called_with(force=True)
+        self.assertEqual(phone.get("/edge/changes",base_url=self.base).status_code,403)
+        self.assertEqual(self.pc.get("/edge/changes",base_url=fixtures.ORIGIN).status_code,200)
+        self.assertFalse(self.api.writes)
+
     def setUp(self):
         self.original = os.environ
         env = patch.object(os, "environ", fixtures.ENV.copy())

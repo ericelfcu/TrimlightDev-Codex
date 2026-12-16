@@ -1,0 +1,78 @@
+# Trimlight Home 2.0 RC · installation and operations
+
+This guide supersedes the separate launch instructions in the earlier guides. Use **one host per controller**. Do not run another desktop, Pi, CLI or preview server against the same installation. The integrated server reserves loopback 5003 before discovery, uses one command lock and one scheduler, and reserves the selected private address on 5088 for Family. Another host on a different computer cannot be excluded by a local port lock. Check the controller before every handoff.
+
+## Preserve the installation first
+
+1. In each existing administrator browser and origin, open Zone Manager, save views and export the photo archive. Keep originals and copies. HTTPS, localhost, different ports and different browser profiles have separate storage. Legacy simulator timers are in memory. Record them before stopping the old process. Where available, download each simulator draft before shutdown. The new code cannot retrieve a dead process's memory.
+2. Pause automation, inspect playback and restore if needed. Stop all old hosts. Preserve the complete original folder, its private settings and the original Windows account. Keep credentials in their original OS store. Do not upload household data to Git or copy credentials into an archive.
+3. Follow [Family migration](FAMILY.md#existing-windows-installation-upgrade-and-rollback). Source data normally lives beside the original code. A package normally uses the hidden .trimlight-home folder in the user's home. Check for a TRIMLIGHT_HOME_DATA override first. Use the original environment for backup and the new environment for verification. For example, from a source checkout with a private unused archive destination, run
+
+       .\.venv\Scripts\python.exe center_backup.py backup ..\before.tlbackup
+       .\.venv\Scripts\python.exe center_backup.py verify ..\before.tlbackup
+
+   In a fresh installation run InstallHome.cmd, then dry-run the migration into an unused private directory. Substitute your own absolute paths.
+
+       .\.venv\Scripts\python.exe center_backup.py restore C:\Private\before.tlbackup --into C:\Private\trial
+       $env:TRIMLIGHT_HOME_DATA = 'C:\Private\trial'
+       .\HomeAdmin.cmd
+
+   Restore validates the versioned archive, both snapshots and plan schemas, then compares the staged records before publication. It refuses a populated target. Review in option 1 first. Compare every preset and identity, the original 18 zones and 387 bulbs if applicable, logical groups and motions. Import a verified photo archive as a draft, check coordinates and save explicitly. Export any preexisting destination views first. Verify the saved plan list per controller during authorized read-only review. Host archives exclude OS credentials, approvals, browser photos and runtime history. Keep a private cold copy of the old data directory too.
+4. For rollback stop and remove the new task, separately archive later work, and return to the untouched old code, matching data and settings. New calendar rules require 2.0. Never point an older release at newer plans. Do not mix a source checkout with an empty package data root.
+
+## Start both screens
+
+* Keep the original approved layout. Run HomeAdmin.cmd option 6 for household setup as needed. Skip credential replacement and enrollment for an already approved installation. Select your trusted Private Ethernet or Wi-Fi adapter. Accept only the scoped Family permission. See [FAMILY.md](FAMILY.md) for PIN, QR, shortcuts and HTTP risks. Never use a guest network.
+* Run option 4 to set the private host address, reserved individual administrator device IPs and absolute trusted Caddy 2 path. Keep approvals blank to preserve them. Follow [MOBILE.md](MOBILE.md) for Caddy verification, narrow Private TCP 8443 permission and device trust. No purchased domain is needed. Only the selected subnet and explicitly listed peers are eligible. Use separate random 32–128 character administrator passwords. On Windows remember them in Credential Manager under the household account.
+* Start TrimlightHome.cmd or menu 5 with the correct data root. Confirm ENABLE for HTTPS when prompted. The host may perform read-only controller discovery. Use http://127.0.0.1:5003/ on that PC with user companion. Use https://HOST:8443/ on approved administrator devices. Copy only Caddy's public root.crt via trusted transfer and verify its SHA-256 checksum. Install as a trusted CA using device settings, including full trust on iOS. Never bypass a certificate warning or transfer a private key. Protect the CA account. Mobile sessions expire after 30 minutes.
+* Open Family Home from administrator navigation or scan the Family QR. The household link uses http://HOST:5088/ and an optional PIN. This traffic can be read or altered on the network. Never enter administrator credentials here. Keep the administrator URL in a separate trusted bookmark. Do not forward ports or share a controller login. Standalone desktop, preview and advanced mobile launchers remain available when the unified host is stopped.
+* Changes are checked every four seconds on visible connected administrator tabs and every five seconds in Family. Controller polling runs separately. Network latency and review locks can delay refresh. Stale writes are rejected server-side. Reload after a session change. Recovery and manual controls stay locked while automation is armed.
+
+## Background operation
+
+**Windows 11.** Complete an interactive run and save both passwords first. Stop it. Use Windows PowerShell as the same household owner, elevated for task registration if required. Review and independently verify the script and follow local execution policy. Do not bypass policy. Run from the installation directory, replacing the example path with the verified data directory.
+
+    .\HomeService.ps1 Install -Data 'C:\Private\trial' -Https
+    .\HomeService.ps1 Status
+    .\HomeService.ps1 Restart
+    .\HomeService.ps1 Stop
+    .\HomeService.ps1 Start
+    .\HomeService.ps1 Remove
+
+Omit -Https for desktop plus Family. Confirm the data path, device list and proxy before typing BACKGROUND. Supply your Windows account password to the Windows credential prompt, never a PIN or API key. Task Scheduler uses password logon and a limited token at boot. Passwordless accounts and policies denying batch logon may prevent installation. It ignores duplicate starts and attempts ten restarts one minute apart. A failed health check requires checking Task Scheduler history, the profile, saved vault entries and reserved address. Remove a failed registration before reinstalling. Changed paths, executable digest, administrator preferences or Family policy require fresh enrollment. Removal leaves data, firewall permissions and credentials intact. Disable Family separately in option 6 and remove the dedicated HTTPS permission when retiring.
+
+**Raspberry Pi.** Follow [Family service preparation](FAMILY.md#raspberry-pi-service-plan) through step 3. For HTTPS, configure option 4 and add a root-only mobile password file alongside administrator and a systemd service override with LoadCredential=mobile:/etc/trimlight/mobile under [Service]. Restrict the firewall to approved local clients. As the service account in the current code directory run the following before enabling the included unit. Use local instead of https for desktop plus Family.
+
+    .venv/bin/python home_service.py prepare /var/lib/trimlight/house https
+
+Use systemctl enable --now trimlight-home after installing the unit and reloading systemd. Use systemctl status, restart, stop and disable --now as needed. Re-enroll after version-link or settings changes. The boot check verifies a recent heartbeat, authenticated listener challenge and live workers. Check the Family QR and actual trusted HTTPS login separately. A heartbeat cannot prove controller availability, certificate trust or visible playback.
+
+Sleeping, disconnected or powered-off machines cannot reliably execute windows. Keep a single powered host with an accurate clock. No wake timer is installed. On a crash, review the last attempted window, controller and actual lights. Restart leaves Home automation paused and does not recover volatile playback snapshots.
+
+## Schedule ownership
+
+1. Review the approved controller and enabled native daily count. **If a native timer is enabled, leave Native Timer in charge.** Saving a dashboard plan never edits native rules. There is no verified native timer editor here. If the owner cannot independently disable and verify native rules using a supported controller tool, leave Home automation paused. No bypass is provided.
+2. In Schedules, create up to 32 windows per controller. Select local preset, reviewed controller preset or Lights off. Static target ranges darken the remainder. Use an editable local preset for brightness override. Controller actions are pinned to the full saved definition and ID. Missing or changed definitions require review. A controller-owned preset remains read-only.
+3. To copy Ella's Choice, use the simulator timer's export link then Copy simulator schedule. Select the file. Check the local name, daily 17:00–23:00 and time zone. Copies start disabled. If the old process has ended, select the existing local preset and enter those times manually. Only recurring simulator slots with a compatible local identity can transfer. Recreate one-time slots with matching first and last dates.
+4. Choose an IANA zone, weekdays of window start, optional inclusive first/last dates or annual month/day range. Earlier end times cross midnight. Annual ranges may span New Year. Highest priority wins, from 0 to 99. A lower window resumes if still applicable. Give potential overlaps different priorities, including annual rules. Simulate eight days around the relevant date. A forecast is a timing projection, not a live effect test. Wall-clock gaps are skipped. A repeated hour can re-enter a window after an intervening end. Continuous occurrences are not restarted.
+5. Explicitly enable chosen rules, save dashboard ownership, review and confirm Arm. The server verifies fresh state, approved wiring, unchanged plan and library, absent playback snapshot, zero enabled native daily timers and Off or Manual. This requires a separate owner action if the controller is still in Timer. A saved or enabled rule alone does not run. Check the current window and next change. At the end of all applicable windows Home turns lights off. Outside windows at initial arming it leaves the existing state alone.
+6. The worker checks every 30 seconds. It reconciles the current occurrence after a temporary outage only after matching state and ownership. It skips expired windows. Unexpected changes or uncertain writes pause automation. Review first and never retry blindly. Recent attempts and results retain 32 log entries per controller, including pending checks. To return ownership, pause, save native ownership and separately review and confirm Timer. Home cannot re-enable a disabled native rule. Confirm on the controller.
+
+## Simulator and live capability matrix
+
+The detailed existing control index remains in FEATURE_AUDIT.md in the repository. This release uses the same library compiler and keeps physical actions separate.
+
+|Function|Simulation and authoring|Control Center and Edge boundary|
+|---|---|---|
+|Local preset CRUD, favorites, tags, categories, import, export, merge, rollback|Shared library and versioned store|Local only. No device preset save, delete or sync|
+|Native collection and copies|Exact local copies when representable|Read saved definitions, view verified supported entries. Unknown or partial definitions stay references|
+|Static, colors, spacing, brightness and per-bulb patterns|Full preview|Validated custom preview, at most 30 lossless segments. No permanent save assumed|
+|Animation catalog, motion, direction, speed, timing|Local animation and experiments|Supported built-in or compiled effects only. Catalog appearance, arbitrary timing and layered animation remain unverified|
+|Zone editor, split, merge, noncontiguous groups, wiring|Local assignments, impact review, backups|Approved layout only. Static coverage where representable. No rewiring or independently animated partial zones|
+|Manual bulbs, multiple areas, dim, Off, restore|Simulated states and preview snapshots|Explicit confirmations and readback. Arbitrary bulb tests stay in preview. Playback snapshots are volatile|
+|Photos and coordinates|Origin-local views, verified export/import|Browser visualization only. No controller photo capability|
+|Daily slots, simulated clock, eight-day projection|Preview and disabled draft transfer|Host evaluates saved windows. Native timer settings read only. No physical clock manipulation|
+|Native Timer, controller discovery, diagnostics|No actual controller in preview|Authenticated administrator review, explicit mode commands, recovery and ACT diagnostics. No automatic physical retries|
+|Household lighting and PIN|Isolated family previews|Limited shared actions. No plan ownership, credentials or administrative endpoints|
+
+**Acceptance still required.** Test real Windows boot, password logon, Caddy trust on each device, scoped firewall, QR and recovery after sleep. Test Pi reboot independently. Verify the original library, photo coordinates and native rule in read-only review first. Only the owner should authorize supervised physical activation and restoration. Confirm visual results separately from API readback. Never test Home automation against an enabled native schedule.

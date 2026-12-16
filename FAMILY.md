@@ -1,3 +1,5 @@
+See [Home 2.0](HOME2.md) for simultaneous HTTPS access, background enrollment and updated scheduling.
+
 # Trimlight Home · Family Edition
 
 One household, one running host. The family page is for everyday lighting. The administrator dashboard retains the full Studio, library, house photos, schedules and recovery. The independent preview launcher remains offline by default. **Keep the existing installation until you have tested the replacement.** This is a review build.

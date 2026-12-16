@@ -164,7 +164,7 @@ def configuration(folder):
     return config
 
 
-def serve(admin, config, executable=None):
+def serve(admin, config, executable=None, supervisor=None):
     from waitress import create_server
     trusted = lan.NetworkGuard(config)
     if not trusted():
@@ -194,23 +194,47 @@ def serve(admin, config, executable=None):
                 if proxy:
                     print("Control Center:",access.origin,flush=True)
                 home.poll()
-                if os.isatty(1):
+                if supervisor is None and os.isatty(1):
                     card = lan.show_pairing(config)
                 else:
                     print("Family address",lan.address(config),flush=True)
-                for target in (local.run, home.run, service.run):
-                    threading.Thread(target=target,daemon=True).start()
-                family.run()
+                workers = [threading.Thread(target=target,daemon=True)
+                           for target in (local.run, home.run, service.run, family.run)]
+                for worker in workers:
+                    worker.start()
+                if supervisor:
+                    from home_service import monitor
+                    monitor(supervisor,workers,proxy)
+                else:
+                    while workers[-1].is_alive():
+                        workers[-1].join(timeout=2)
+                        if proxy and proxy.poll() is not None:
+                            raise RuntimeError("Administrator gateway stopped.")
         finally:
             if card:
                 card.unlink(missing_ok=True)
             home.stop.set()
+            with service.lock:
+                service.disabled = True
+                service.armed = None
             family.close()
     finally:
         local.close()
 
 
-def launch(folder, settings, *, unattended=False):
+def background_password(kind):
+    if os.name == "nt":
+        from keyring.backends.Windows import WinVaultKeyring
+        value = WinVaultKeyring().get_password("Trimlight Control Center",kind)
+    else:
+        name = "administrator" if kind=="companion" else "mobile"
+        value = (Path(os.environ["CREDENTIALS_DIRECTORY"])/name).read_text().strip()
+    if not value or not re.fullmatch("[A-Za-z0-9_-]{32,128}",value):
+        raise SystemExit("Missing or invalid saved administrator password.")
+    return value
+
+
+def launch(folder, settings, *, unattended=False, https=False, supervised=False):
     require_live()
     config = configuration(folder)
     if not settings["pins"]:
@@ -219,12 +243,17 @@ def launch(folder, settings, *, unattended=False):
     if not store.directory.is_dir() or not any(store.directory.iterdir()):
         raise SystemExit("Household library missing. Restore it or complete option 6.")
     if unattended:
-        token = (Path(os.environ["CREDENTIALS_DIRECTORY"])/"administrator").read_text().strip()
+        token = background_password("companion")
     else:
         token = center.password("companion")
     os.environ.update(TRIMLIGHT_COMPANION_TOKEN=token, TRIMLIGHT_LIVE="1",
                       TRIMLIGHT_EDGE_PINS=" ".join(settings["pins"]))
     access = None
+    if unattended and https:
+        secret = background_password("mobile")
+        if secret == token:
+            raise SystemExit("Use separate administrator passwords.")
+        access = center.MobileAccess(settings["host"],settings["clients"],secret)
     if settings["host"] and not unattended:
         print("HTTPS administrator access via",settings["caddy"],"for",*settings["clients"])
         if input("Type ENABLE for simultaneous secure administration, or Enter for desktop only: ") == "ENABLE":
@@ -232,7 +261,7 @@ def launch(folder, settings, *, unattended=False):
             if secret == token:
                 raise SystemExit("Use separate administrator passwords.")
             access = center.MobileAccess(settings["host"], settings["clients"], secret)
-    serve(create_companion(center=True,store=store,mobile=access),config,settings["caddy"])
+    serve(create_companion(center=True,store=store,mobile=access),config,settings["caddy"],folder if supervised else None)
 
 
 if __name__ == "__main__":

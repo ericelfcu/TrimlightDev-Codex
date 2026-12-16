@@ -12,7 +12,7 @@ from trimlight_safety import require_live
 from trimlight_mobile import MobileAccess
 import trimlight_storage as storage
 
-VERSION = "1.0.0-rc.1"
+VERSION = "2.0.0-rc.1"
 DEFAULT = dict(version=1, pins=[], host="", clients=[], caddy="")
 
 

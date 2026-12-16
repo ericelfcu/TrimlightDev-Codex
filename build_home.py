@@ -3,8 +3,9 @@ from pathlib import Path
 import sys
 from zipfile import ZipFile, ZIP_DEFLATED
 
-RELEASE = "Trimlight-Home-1.0.0-rc.1"
+RELEASE = "Trimlight-Home-2.0.0-rc.1"
 FILES = """
+HOME2.md HomeService.ps1 home_service.py
 FAMILY.md CONTROL_CENTER.md MOBILE.md OFFLINE.md COMPANION.md
 InstallHome.cmd PairPhone.cmd TrimlightHome.cmd HomeAdmin.cmd trimlight-home.service
 portable_home.py home_network.py family_host.py center_backup.py companion_app.py companion_config.py

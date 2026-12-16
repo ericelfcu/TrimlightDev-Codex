@@ -1,3 +1,5 @@
+[Trimlight Home 2.0 setup, scheduling and migration](HOME2.md)
+
 # Trimlight Control Center · 1.0.0-rc.1
 
 For phone access, choose your home network by name and scan the QR code. No domain or certificate is required for optional local HTTP. See [Trimlight Home · Family Edition](FAMILY.md) for the optional household interface, portable distribution, Windows migration, Pi service and Alexa plan. The earlier audit applies to the administrator baseline.
