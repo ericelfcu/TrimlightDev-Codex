@@ -38,6 +38,7 @@ class MobileAccess:
         self.gateway = secrets.token_hex(32)
         self.lock = Lock()
         self.sessions = {}
+        self.network_guard = None
         self.failures = []
 
     def config(self):
@@ -81,6 +82,8 @@ class MobileAccess:
                 or not secrets.compare_digest(request.headers.get(MARKER, "").encode(), self.gateway.encode())):
             abort(403)
         if request.method == "POST" and request.headers.get("Origin") != self.origin:
+            abort(403)
+        if self.network_guard and not self.network_guard(force=request.method == "POST"):
             abort(403)
         now = time.monotonic()
         sid = request.cookies.get(COOKIE, "")

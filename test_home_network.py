@@ -24,6 +24,23 @@ URL = "http://192.168.67.42:5088/"
 
 
 class PhoneSetupTests(unittest.TestCase):
+    def test_powershell_does_not_inherit_redirected_modules(self):
+        import ctypes
+        import os
+        def directory(buf, size):
+            buf.value=r"C:\Windows\System32"
+            return len(buf.value)
+        with patch.object(ctypes,"windll",create=True) as win, patch.object(subprocess,"run") as run, \
+                patch.dict(os.environ,{"PSModulePath":"D:/redirected/PowerShell/7/Modules",
+                                       "TRIMLIGHT_LIVE":"mock","SystemRoot":"C:/Windows"}):
+            win.kernel32.GetSystemDirectoryW.side_effect=directory
+            lan.powershell(lan.PRIVATE)
+            env=run.call_args.kwargs["env"]
+            self.assertNotIn("psmodulepath",{k.lower() for k in env})
+            self.assertNotIn("TRIMLIGHT_LIVE",env)
+            self.assertIn("PSModulePath",os.environ)
+            self.assertIn("WindowsPowerShell",run.call_args.args[0][0])
+
     def test_previous_windows_approval_requires_exact_old_identity(self):
         with patch.object(lan,'WINDOWS',True), patch.object(lan,'powershell') as ps:
             ps.return_value=json.dumps([dict(ROW,id='guid/old-profile')])

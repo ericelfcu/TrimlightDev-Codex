@@ -314,6 +314,10 @@
   on('arm',()=>send('arm',{},'Authorize physical writes for saved weekly windows, including any active now? Lights turn off at the end. Closing this tab will not pause automation.'));
   run(async()=>{
     const info=await request('info');
+    if(info.family && document.querySelector("#cc nav")){
+      const link=document.createElement("a");link.href=info.family;link.rel="noopener noreferrer";
+      link.target="_blank";link.textContent="Family Home · HTTP";document.querySelector("#cc nav").append(link);
+    }
     session=info.session;
     mode(Boolean(info.key));
     if (info.recovery) {

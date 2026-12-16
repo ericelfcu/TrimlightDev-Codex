@@ -26,6 +26,28 @@ HEADERS = {"Origin":ORIGIN,"X-Home":"1"}
 
 
 class HomeTests(unittest.TestCase):
+    def test_unified_admin_and_household(self):
+        from trimlight_mobile import MobileAccess
+        access=MobileAccess(IP,[PEER],"x"*40)
+        self.service.mobile=access
+        server=Mock()
+        with patch.dict(sys.modules,{"waitress":server}),patch("threading.Thread"),patch("builtins.print"), \
+                patch.object(host,"gateway",return_value=nullcontext()) as gateway, \
+                patch.object(host.lan,"matches",return_value=True) as matches, \
+                patch.object(host.lan,"show_pairing",return_value=None), \
+                patch.object(host.lan,"advertise",return_value=nullcontext()):
+            host.serve(self.admin,CONFIG,"trusted-caddy")
+            gateway.assert_called_once_with(access,"trusted-caddy")
+            self.assertIs(server.create_server.call_args_list[0].args[0],self.admin)
+            self.assertEqual(self.service.family_url,ORIGIN+"/")
+            matches.return_value=False
+            self.assertFalse(access.network_guard(force=True))
+            matches.return_value=True
+            with self.assertRaises(SystemExit):
+                host.serve(self.admin,dict(CONFIG,host="192.168.73.190"),"trusted-caddy")
+            self.assertEqual(server.create_server.call_count,2)
+        self.assertFalse(self.api.writes)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import hashlib
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import socket
@@ -59,6 +60,9 @@ def powershell(script):
         raise OSError("Windows system tools unavailable")
     exe = Path(directory.value)/"WindowsPowerShell/v1.0/powershell.exe"
     return subprocess.run([str(exe), "-NoProfile", "-NonInteractive", "-Command", script],
+                          # Windows PowerShell rebuilds its own module search path.
+                          env={k:v for k,v in os.environ.items() if k.casefold() != "psmodulepath"
+                               and not k.upper().startswith("TRIMLIGHT_")},
                           capture_output=True, check=True, timeout=120,
                           encoding="utf-8-sig", creationflags=0x08000000).stdout
 

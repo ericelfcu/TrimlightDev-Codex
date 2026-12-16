@@ -1,6 +1,8 @@
 """Host-only setup, listener construction and unattended household service."""
 from getpass import getpass
 import os
+from contextlib import nullcontext
+from mobile_app import gateway
 from pathlib import Path
 import re
 import secrets
@@ -162,13 +164,20 @@ def configuration(folder):
     return config
 
 
-def serve(admin, config):
+def serve(admin, config, executable=None):
     from waitress import create_server
     trusted = lan.NetworkGuard(config)
     if not trusted():
         raise SystemExit("Home network unavailable or address changed. Reconnect via Ethernet or Wi-Fi or choose option 6.")
     service = admin.extensions["companion"]
     home = Household(service)
+    access = service.mobile
+    if access:
+        subnet = network(config["host"], config["range"])
+        if access.host != config["host"] or any(ip not in subnet.hosts() for ip in access.clients):
+            raise SystemExit("HTTPS devices must use the selected home subnet.")
+        access.network_guard = trusted
+    service.family_url = lan.address(config)
     options = dict(clear_untrusted_proxy_headers=True, expose_tracebacks=False,
                    max_request_header_size=16384, threads=4)
     # Separate dispatcher maps so either listener can be shut down independently.
@@ -180,8 +189,11 @@ def serve(admin, config):
         card = None
         try:
             print("Administrator at http://127.0.0.1:5003 on the host only.", flush=True)
-            home.poll()
-            with lan.advertise(config):
+            tunnel = gateway(access, executable) if access else nullcontext()
+            with tunnel as proxy, lan.advertise(config):
+                if proxy:
+                    print("Control Center:",access.origin,flush=True)
+                home.poll()
                 if os.isatty(1):
                     card = lan.show_pairing(config)
                 else:
@@ -212,7 +224,15 @@ def launch(folder, settings, *, unattended=False):
         token = center.password("companion")
     os.environ.update(TRIMLIGHT_COMPANION_TOKEN=token, TRIMLIGHT_LIVE="1",
                       TRIMLIGHT_EDGE_PINS=" ".join(settings["pins"]))
-    serve(create_companion(center=True,store=store),config)
+    access = None
+    if settings["host"] and not unattended:
+        print("HTTPS administrator access via",settings["caddy"],"for",*settings["clients"])
+        if input("Type ENABLE for simultaneous secure administration, or Enter for desktop only: ") == "ENABLE":
+            secret = center.password("mobile")
+            if secret == token:
+                raise SystemExit("Use separate administrator passwords.")
+            access = center.MobileAccess(settings["host"], settings["clients"], secret)
+    serve(create_companion(center=True,store=store,mobile=access),config,settings["caddy"])
 
 
 if __name__ == "__main__":
