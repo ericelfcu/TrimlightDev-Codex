@@ -1,5 +1,7 @@
 # Trimlight Companion on home Wi-Fi
 
+**Home 2.0** supports either selected devices or one explicitly approved subnet. Use [guided HTTPS setup](HOME2.md#choose-who-can-reach-the-administrator-login) and the certificate instructions below. The following manual launcher and firewall instructions are for legacy per-device access only.
+
 Use the [Control Center launcher](CONTROL_CENTER.md#installation) for v1.0. The manual launcher instructions below remain available.
 
 Use this guide after [Companion works on your PC](COMPANION.md), including

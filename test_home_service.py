@@ -42,6 +42,16 @@ class Background(unittest.TestCase):
             os.environ.clear()
             with self.assertRaises(SystemExit):
                 svc.verify(self.folder,dict(settings,clients=["192.168.1.3"]))
+            config.update(profile="b"*64,range="192.168.1.0/24")
+            scoped=dict(settings,clients=[],https_network=dict(config,mode="subnet"))
+            svc.prepare(self.folder,scoped,self.root,True)
+            self.assertEqual(svc.verify(self.folder,scoped),(True,None))
+            with self.assertRaises(SystemExit):
+                svc.verify(self.folder,settings)
+            with self.assertRaises(ValueError):
+                svc.prepare(self.folder,dict(scoped,https_network=dict(scoped["https_network"],
+                            profile="c"*64)),self.root,True)
+            svc.prepare(self.folder,settings,self.root,True)
             binary.write_bytes(b"changed")
             with self.assertRaises(SystemExit):
                 svc.verify(self.folder,settings)

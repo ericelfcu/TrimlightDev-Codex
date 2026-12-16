@@ -17,7 +17,7 @@ DEFAULT = dict(version=1, pins=[], host="", clients=[], caddy="")
 
 
 def validate(settings):
-    if (not isinstance(settings, dict) or settings.keys() != DEFAULT.keys()
+    if (not isinstance(settings, dict) or settings.keys() not in (DEFAULT.keys(), DEFAULT.keys() | {"https_network"})
             or type(settings["version"]) is not int or settings["version"] != 1):
         raise ValueError("Invalid preferences")
     pins = settings["pins"]
@@ -28,12 +28,14 @@ def validate(settings):
     if (not all(isinstance(settings[key], str) for key in ("host","caddy"))
             or not isinstance(settings["clients"], list)):
         raise ValueError("Invalid address settings")
-    if settings["host"] or settings["clients"] or settings["caddy"]:
+    if "https_network" in settings and not isinstance(settings["https_network"],dict):
+        raise ValueError("Invalid network policy")
+    if "https_network" in settings or settings["host"] or settings["clients"] or settings["caddy"]:
         if (settings["caddy"].replace(chr(92), "/").startswith("//")
                 or not Path(settings["caddy"]).is_absolute()
                 or not all(isinstance(ip, str) for ip in settings["clients"])):
             raise ValueError("Invalid Caddy or client list")
-        MobileAccess(settings["host"], settings["clients"], "validation"*4)
+        access_for(settings, "validation"*4)
     return settings
 
 
@@ -96,22 +98,53 @@ def password(kind, reset=False):
     return value
 
 
+def access_for(settings,secret):
+    return MobileAccess(settings["host"],settings["clients"],secret,policy=settings.get("https_network"))
+
+
+def audience(settings):
+    policy = settings.get("https_network",{})
+    if policy.get("mode")=="subnet":
+        return "All devices on "+policy["range"]+" (login required)"
+    return "Selected devices "+" ".join(settings["clients"])
+
+
 def setup(folder, old):
+    import home_network as lan
+    selection = None
     print("Blank keeps existing approvals. Type CLEAR to remove them.")
     pins = input("Reviewed controller:layout fingerprint pairs, separated by spaces: ").strip()
     settings = dict(old)
     if pins:
         settings["pins"] = [] if pins == "CLEAR" else pins.split()
-    choice = input("Update Wi-Fi preferences? y / clear / Enter to keep: ").lower()
+    choice = input("Update administrator HTTPS? y / clear / Enter to keep: ").strip().lower()
     if choice == "y":
-        settings.update(host=input("Home IPv4: ").strip(),
-                        clients=input("Allowed phone addresses: ").split(),
-                        caddy=input("Full path to trusted Caddy: ").strip())
+        selection = lan.choose()
+        policy = {k:selection[k] for k in ("host","profile","range")}
+        print("Administrator address https://"+policy["host"]+":8443/")
+        print("Every device on",policy["range"],"could reach the login page, including guests on that network.")
+        print("A separate strong administrator password and trusted HTTPS are always required.")
+        scope = input("Type SUBNET to allow this entire network, or Enter to list devices: ").strip()
+        if scope not in ("","SUBNET"):
+            raise SystemExit("Canceled. No network change approved.")
+        policy["mode"] = "subnet" if scope else "devices"
+        settings.update(host=policy["host"],https_network=policy,
+                        clients=[] if scope else input("Allowed device IPv4 addresses: ").split(),
+                        caddy=input("Full path to trusted Caddy: ").strip().strip('"'))
     elif choice == "clear":
+        settings.pop("https_network",None)
         settings.update(host="", clients=[], caddy="")
     validate(settings)
     print("Approved controllers:", len(settings["pins"]), "Home host:", settings["host"] or "none")
+    if settings["host"]:
+        print(audience(settings))
     if input("Type SAVE to replace preferences: ") == "SAVE":
+        if selection:
+            access_for(settings,"validation"*4).check_network()
+            lan.firewall(selection,https=True,caddy=settings["caddy"],clients=settings["clients"],
+                         approved_subnet=policy["range"] if policy["mode"]=="subnet" else None)
+        elif choice=="clear" and old.get("https_network"):
+            lan.firewall(https=True)
         save(folder, settings)
 
 
@@ -119,7 +152,7 @@ def main():
     if not sys.stdin.isatty():
         raise SystemExit("Use a private interactive terminal.")
     print("Trimlight Control Center", VERSION)
-    print("1 Preview only  |  2 Desktop control  |  3 Home Wi-Fi  |  4 Setup")
+    print("1 Preview only  |  2 Desktop control  |  3 Home HTTPS  |  4 Setup")
     print("5 Trimlight Home (family)  |  6 Set up my household or disable family access")
     choice = input("Choose [1]: ").strip() or "1"
     if choice == "1":
@@ -160,9 +193,9 @@ def main():
         if secret == os.environ["TRIMLIGHT_COMPANION_TOKEN"]:
             raise SystemExit("Choose a separate mobile password.")
         # The saved path is never executed without interactive review.
-        print("Proxy:", settings["caddy"], "Address:", settings["host"], "Clients:", *settings["clients"])
+        print("Proxy:", settings["caddy"], "Address:", settings["host"], audience(settings))
         if input("Type ENABLE to allow these clients for this run: ") == "ENABLE":
-            launch(MobileAccess(settings["host"], settings["clients"], secret), settings["caddy"])
+            launch(access_for(settings,secret), settings["caddy"])
 
 
 if __name__ == "__main__":

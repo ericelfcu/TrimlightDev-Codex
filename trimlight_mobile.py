@@ -22,14 +22,37 @@ def address(value):
     return ip
 
 
+PEER = "X-Companion-Peer"
+UNTRUSTED = ("Forwarded","X-Forwarded-For","X-Forwarded-Host","X-Forwarded-Proto",
+             "X-Forwarded-Port","X-Real-IP",MARKER,PEER)
+
+
 class MobileAccess:
-    def __init__(self, host, clients, password):
+    def __init__(self, host, clients, password, *, policy=None):
         ip = address(host)
         self.host = str(ip)
         self.authority = f"{ip}:8443"
         self.origin = "https://" + self.authority
         self.clients = {address(client) for client in clients}
-        if not self.clients or ip in self.clients or any(
+        self.policy = policy
+        self.network_guard = None
+        self.subnet = None
+        if policy is not None:
+            from home_network import NetworkGuard, network
+            if (not isinstance(policy,dict) or set(policy)!={"mode","profile","host","range"}
+                    or policy["host"] != host or not isinstance(policy["profile"],str)
+                    or not re.fullmatch("[a-f0-9]{64}",policy["profile"])
+                    or policy["mode"] not in ("devices","subnet")):
+                raise ValueError("Invalid HTTPS network approval.")
+            selected = network(host,policy["range"])
+            if policy["mode"]=="subnet":
+                if self.clients:
+                    raise ValueError("Choose subnet or devices separately.")
+                self.subnet = selected
+            elif any(peer not in selected.hosts() for peer in self.clients):
+                raise ValueError("Choose devices on the selected network.")
+            self.network_guard = NetworkGuard(policy)
+        if (not self.clients and not self.subnet) or ip in self.clients or any(
                 client not in IPv4Network((ip, 24), strict=False) for client in self.clients):
             raise ValueError("Choose phones on the same home /24 as this PC.")
         if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", password):
@@ -38,12 +61,20 @@ class MobileAccess:
         self.gateway = secrets.token_hex(32)
         self.lock = Lock()
         self.sessions = {}
-        self.network_guard = None
         self.failures = []
+
+    def check_network(self, config=None):
+        if self.policy is not None:
+            if config is not None and any(self.policy[k]!=config.get(k) for k in ("host","profile","range")):
+                raise ValueError("Administrator approval does not match the selected network.")
+            if not self.network_guard or not self.network_guard(force=True):
+                raise ValueError("The approved administrator network is unavailable.")
 
     def config(self):
         # Values interpolated here are canonical IPv4 addresses and random hex.
-        peers = " ".join(map(str, sorted(self.clients)))
+        peers = str(self.subnet) if self.subnet else " ".join(map(str, sorted(self.clients)))
+        blocked = "\n    ".join(f"@spoof{i} header {name} *\n    respond @spoof{i} 403"
+                                for i,name in enumerate(UNTRUSTED))
         return f"""{{
     admin off
     persist_config off
@@ -56,10 +87,12 @@ class MobileAccess:
 {self.origin} {{
     bind {self.host}
     tls internal
+    {blocked}
     @blocked not remote_ip {peers}
     respond @blocked 403
     reverse_proxy 127.0.0.1:5003 {{
         header_up {MARKER} {self.gateway}
+        header_up {PEER} {{remote_host}}
         header_up -Authorization
         lb_retries 0
         transport http {{
@@ -81,6 +114,14 @@ class MobileAccess:
         if (request.environ.get("HTTP_HOST") != self.authority
                 or not secrets.compare_digest(request.headers.get(MARKER, "").encode(), self.gateway.encode())):
             abort(403)
+        if self.policy is not None:
+            try:
+                peer = address(request.headers.get(PEER,""))
+            except ValueError:
+                abort(403)
+            if (peer not in (self.subnet.hosts() if self.subnet else self.clients)
+                    or any(name in request.headers for name in UNTRUSTED[:-2])):
+                abort(403)
         if request.method == "POST" and request.headers.get("Origin") != self.origin:
             abort(403)
         if self.network_guard and not self.network_guard(force=request.method == "POST"):

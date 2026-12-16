@@ -22,6 +22,9 @@ if ($Action -eq 'Install') {
     if ($task) { throw 'Task already exists. Use Status or remove it before reinstalling.' }
     if (!$Data) { $Data = Read-Host 'Full path of existing household data folder' }
     $mode = if ($AdminOnly) { 'admin' } elseif ($Https) { 'https' } else { 'local' }
+    if ($Https -or $AdminOnly) {
+        Write-Host 'Review the saved HTTPS scope below. Use HomeAdmin option 4 to change devices or approve one subnet.'
+    }
     & $python -B $script prepare $Data $mode
     if ($LASTEXITCODE) { throw 'Enrollment failed.' }
     $job = New-ScheduledTaskAction -Execute $python -WorkingDirectory $PSScriptRoot -Argument $arguments

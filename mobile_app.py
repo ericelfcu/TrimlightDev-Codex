@@ -14,6 +14,7 @@ from trimlight_mobile import MobileAccess
 
 @contextmanager
 def gateway(access, executable):
+    access.check_network()
     binary = Path(executable)
     if (str(executable).replace(chr(92), "/").startswith("//")
             or not binary.is_absolute() or not binary.is_file()):

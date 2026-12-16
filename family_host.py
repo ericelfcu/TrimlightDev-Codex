@@ -176,6 +176,7 @@ def serve(admin, config, executable=None, supervisor=None):
         subnet = network(config["host"], config["range"])
         if access.host != config["host"] or any(ip not in subnet.hosts() for ip in access.clients):
             raise SystemExit("HTTPS devices must use the selected home subnet.")
+        access.check_network(config)
         access.network_guard = trusted
     shared = config.get("enabled") is True
     service.family_url = lan.address(config) if shared else None
@@ -259,14 +260,14 @@ def launch(folder, settings, *, unattended=False, https=False, supervised=False,
         secret = background_password("mobile")
         if secret == token:
             raise SystemExit("Use separate administrator passwords.")
-        access = center.MobileAccess(settings["host"],settings["clients"],secret)
+        access = center.access_for(settings,secret)
     if settings["host"] and not unattended:
-        print("HTTPS administrator access via",settings["caddy"],"for",*settings["clients"])
+        print("HTTPS administrator access via",settings["caddy"],"for",center.audience(settings))
         if input("Type ENABLE for simultaneous secure administration, or Enter for desktop only: ") == "ENABLE":
             secret = center.password("mobile")
             if secret == token:
                 raise SystemExit("Use separate administrator passwords.")
-            access = center.MobileAccess(settings["host"], settings["clients"], secret)
+            access = center.access_for(settings,secret)
     serve(create_companion(center=True,store=store,mobile=access),config,settings["caddy"],folder if supervised else None)
 
 

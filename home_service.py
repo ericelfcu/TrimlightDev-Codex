@@ -48,7 +48,8 @@ def prepare(folder,settings,root,https,admin_only=False):
     print("Home address",config["host"])
     if https:
         print("Trust this Caddy executable for background administration?",settings["caddy"])
-        print("Approved devices",*settings["clients"])
+        print(center.audience(settings))
+        center.access_for(settings,"validation"*4).check_network(config)
         if config["host"] != settings["host"]:
             raise SystemExit("Check HTTPS preferences and selected network.")
     profile = dict(version=1,code=str(CODE),data=str(root),https=https,

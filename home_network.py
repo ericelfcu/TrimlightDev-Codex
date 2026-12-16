@@ -170,19 +170,39 @@ def running_program():
     return path.value
 
 
-def firewall_script(selection=None):
+def firewall_script(selection=None, *, https=False, caddy=None, clients=(), approved_subnet=None):
     # Nothing from the network or a writable script file is executed as an administrator.
     # Only a fixed rule and literal, base64-encoded values reach the elevated process.
+    rule = "TrimlightHome-HTTPS-8443-v1" if https else RULE
+    port = 8443 if https else 5088
+    title = "administrator HTTPS" if https else "family only"
     body = f"""
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = "$PSHOME\\Modules"
-$name = '{RULE}'
+$name = '{rule}'
 """
     if selection is not None:
-        network(selection["host"],selection["range"])
-        values = dict(ip=selection["host"],lan=selection["range"],adapter=selection["adapter"],
-                      label=selection["label"],prefix=ipaddress.ip_network(selection["range"]).prefixlen,
-                      program=running_program())
+        subnet = network(selection["host"],selection["range"])
+        allowed = selection["range"]
+        if https:
+            program = Path(caddy)
+            if (str(caddy).replace(chr(92),"/").startswith("//") or not program.is_absolute()
+                    or program.name.lower()!="caddy.exe" or not program.is_file()
+                    or program.resolve()!=program or any(c in str(program) for c in "*?[]%")):
+                raise SystemExit("Choose an existing local caddy.exe without wildcards.")
+            if approved_subnet is not None:
+                if approved_subnet != str(subnet) or clients:
+                    raise SystemExit("Subnet approval does not match the selected adapter.")
+            elif not clients:
+                raise SystemExit("Choose approved devices or explicitly approve the subnet.")
+            else:
+                allowed = [str(ipaddress.IPv4Address(ip)) for ip in clients]
+                if any(ipaddress.IPv4Address(ip) not in subnet.hosts() or ip==selection["host"]
+                       for ip in allowed):
+                    raise SystemExit("Only selected home devices may be approved.")
+        values = dict(ip=selection["host"],lan=allowed,adapter=selection["adapter"],
+                      label=selection["label"],prefix=subnet.prefixlen,
+                      program=str(program) if https else running_program())
         encoded = base64.b64encode(json.dumps(values).encode()).decode()
         body += f"""
 $v = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}')) | ConvertFrom-Json
@@ -199,25 +219,30 @@ $old = Get-NetFirewallRule -PolicyStore PersistentStore -Name $name -ErrorAction
 if ($old) { $old | Remove-NetFirewallRule }
 """
     if selection is not None:
-        body += """
-New-NetFirewallRule -Name $name -DisplayName 'Trimlight Home (family only)' -PolicyStore PersistentStore -Enabled True -Action Allow -Direction Inbound -Profile Private -InterfaceAlias $v.adapter -Program $v.program -Protocol TCP -LocalPort 5088 -LocalAddress $v.ip -RemoteAddress $v.lan -EdgeTraversalPolicy Block | Out-Null
+        body += f"""
+New-NetFirewallRule -Name $name -DisplayName 'Trimlight Home ({title})' -PolicyStore PersistentStore -Enabled True -Action Allow -Direction Inbound -Profile Private -InterfaceAlias $v.adapter -Program $v.program -Protocol TCP -LocalPort {port} -LocalAddress $v.ip -RemoteAddress $v.lan -EdgeTraversalPolicy Block | Out-Null
 """
     return body
 
 
-def firewall(selection=None):
+def firewall(selection=None, *, https=False, caddy=None, clients=(), approved_subnet=None):
     if not WINDOWS:
         return
     if selection is not None:
         if not matches(selection):
             raise SystemExit("Your network changed. Please run setup again.")
+    if https:
+        print("Windows will ask to", "allow" if selection else "remove",
+              "the separate Caddy administrator HTTPS permission on TCP 8443.")
+    elif selection is not None:
         print("Windows will ask to let Trimlight Home receive phone connections on this private "
               "network only. This does not open your router or allow administrator access.")
     else:
         print("Windows will ask to remove the Trimlight Home phone permission.")
     if input("Allow this Windows change? [y/N] ").strip().lower() != "y":
         raise SystemExit("Windows permission unchanged. Setup stopped.")
-    encoded = base64.b64encode(firewall_script(selection).encode("utf-16le")).decode()
+    encoded = base64.b64encode(firewall_script(selection,https=https,caddy=caddy,clients=clients,
+                                               approved_subnet=approved_subnet).encode("utf-16le")).decode()
     try:
         powershell(f"""
 $ErrorActionPreference = 'Stop'
