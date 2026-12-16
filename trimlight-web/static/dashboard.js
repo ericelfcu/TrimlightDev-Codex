@@ -629,6 +629,7 @@ async function loadZones() {
 
             card.append(header, editor);
             container.appendChild(card);
+
         }
 
     } catch (error) {
@@ -876,6 +877,18 @@ async function refreshSchedules() {
             });
 
             card.append(header, effect, time, repeat, editButton);
+            if (isSimulation && schedule.repetition && document.getElementById('cc')) {
+                const item=data.effects.find(e=>e.id===schedule.effectId);
+                if(!item || !/^[a-f0-9]{32}$/.test(item.identity)){container.appendChild(card);continue;}
+                const time=t=>[t.hours,t.minutes].map(v=>String(v).padStart(2,'0')).join(':');
+                const draft={version:1,name:item.name,identity:item.identity,start:time(schedule.start),
+                    end:time(schedule.end),repetition:schedule.repetition};
+                const link=document.createElement('a');
+                link.textContent='Export disabled draft for Control Center';
+                link.download='schedule.json';
+                link.href='data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(draft));
+                card.append(link);
+            }
             container.appendChild(card);
         }
 

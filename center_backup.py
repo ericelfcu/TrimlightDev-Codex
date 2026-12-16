@@ -43,7 +43,8 @@ def collect(root):
         if not store.directory.is_dir() or not any(store.directory.iterdir()):
             # A user can schedule the bundled examples before ever editing them.
             known = set(current["identities"].values())
-            lib.require(saved and all(rule["identity"] in known for plan in saved.values()
+            lib.require(saved and all(rule["identity"] in known or rule["identity"] == "off" or
+                                      rule["identity"].startswith("native:") for plan in saved.values()
                                       for rule in plan["rules"]), "No matching library for backup.")
         return validate(dict(version=1, current=current, previous=previous, plans=saved))
 

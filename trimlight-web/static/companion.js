@@ -123,11 +123,19 @@
     document.dispatchEvent(new Event('cc-plan-edited'));
   }
   window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true;}});
+  let scheduleSources=[];
   function addRule(rule={days:[0,1,2,3,4,5,6],enabled:false,start:'18:00',end:'22:00'}) {
     const node = row('rules');
     const enabled = field(node,'Enabled','checkbox',rule.enabled);
     const select = field(node,'Preset','select');
-    presets(select,rule.identity);
+    presets(select);
+    select.add(new Option("Lights off","off"));
+    for(const item of scheduleSources)if(item.scheduleID)
+      select.add(new Option('Controller · '+item.name+' #'+item.id,item.scheduleID));
+    if(rule.identity){
+      select.value=rule.identity;
+      if(!select.value)select.add(new Option('Missing or changed · replace',rule.identity,true,true));
+    }
     for(const item of select.options){
       if(library.limits?.[item.text]){item.disabled=true;item.text+=' · preview only';}
     }
@@ -135,11 +143,27 @@
     const start=field(node,'Start','time',rule.start), end=field(node,'End','time',rule.end);
     const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((d,i) =>
       field(node,d,'checkbox',rule.days.includes(i)));
+    const advanced=document.createElement('details');
+    const summary=document.createElement('summary');
+    summary.textContent='Calendar, priority and brightness';
+    advanced.append(summary);
+    const first=field(advanced,'First date','date',rule.first||'');
+    const last=field(advanced,'Last date','date',rule.last||'');
+    const annual=field(advanced,'Repeat dates annually','checkbox',!!rule.annual);
+    const priority=field(advanced,'Priority (highest wins)','number',rule.priority??0);
+    priority.min=0;priority.max=99;
+    const level=field(advanced,'Local brightness (blank keeps preset)','number',rule.brightness??'');
+    level.min=0;level.max=255;
+    advanced.open=Boolean(rule.first||rule.last||rule.priority||rule.brightness!==undefined);
+    node.append(advanced);
     const remove = document.createElement('button');
     remove.textContent='Remove';
     remove.onclick=()=>{ node.remove(); edited(); };
     node.append(remove);
     node.readRule=()=>({enabled:enabled.checked,identity:select.value,start:start.value,end:end.value,
+      ...(priority.valueAsNumber?{priority:priority.valueAsNumber}:{}),
+      ...(first.value?{first:first.value}:{}),...(last.value?{last:last.value}:{}),
+      ...(annual.checked?{annual:true}:{}),...(level.value?{brightness:level.valueAsNumber}:{}),
       days:days.flatMap((d,i)=>d.checked?[i]:[])});
   }
   function buildZones() {
@@ -188,6 +212,7 @@
     el('owner').value=result.plan.owner;
     el('tz').value=result.plan.zone;
     el('rules').replaceChildren();
+    scheduleSources=result.native;
     result.plan.rules.forEach(addRule);
     dirty=false;
     document.dispatchEvent(new Event('cc-plan-edited'));
@@ -308,10 +333,33 @@
     simulate.onclick=()=>window.ccForecast(draftPlan());
     el('save').before(simulate);
   }
+  function copyDraft(data) {
+    const name=Object.keys(library.identities).find(n=>library.identities[n]===data.identity);
+    if(!name || library.limits?.[name] || data.version!==1 || ![1,2,3].includes(data.repetition) ||
+       ![data.start,data.end].every(t=>typeof t==='string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t)) ||
+       data.start===data.end || data.name!==name) {
+      show('Draft unavailable. Check the saved local preset, times and live compatibility.',true);return;
+    }
+    const days=[null,[0,1,2,3,4,5,6],[0,1,2,3,4],[5,6]][data.repetition];
+    if(!confirm('Copy '+name+' · '+data.start+' – '+data.end+' · '+el('tz').value+
+      ' as a disabled draft? Review the days and simulate before enabling.'))return;
+    addRule({identity:data.identity,start:data.start,end:data.end,enabled:false,days});
+    edited();
+  }
+  el('draft').onchange=async e=>{
+    const file=e.target.files[0];e.target.value='';
+    if(!file)return;
+    try{
+      if(file.size>4096)throw Error();
+      const draft=JSON.parse(await file.text());
+      if(!state||state.armed)throw Error();
+      copyDraft(draft);
+    }catch{show('Choose a valid simulator schedule file.',true);}
+  };
   el('schedule').oninput=edited;
   on('add',()=>{addRule();edited();});
   on('save',()=>send('save',{plan:draftPlan()},'Replace this controller’s local schedule?'));
-  on('arm',()=>send('arm',{},'Authorize physical writes for saved weekly windows, including any active now? Lights turn off at the end. Closing this tab will not pause automation.'));
+  on('arm',()=>send('arm',{},'Take control from Native Timer for '+state.plan.zone+'? Only arm after checking native timers are disabled. This authorizes physical writes, including current windows and Off actions. Lights turn off at the end. Closing this tab will not pause automation.'));
   run(async()=>{
     const info=await request('info');
     if(info.family && document.querySelector("#cc nav")){

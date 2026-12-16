@@ -177,6 +177,47 @@ class CompilerTests(unittest.TestCase):
 
 
 class CompanionTests(unittest.TestCase):
+    def test_native_schedule_identity_and_off_priority(self):
+        state=self.connect()
+        native=state["native"][0]["scheduleID"]
+        plan=self.plan()
+        base=plan["rules"][0]
+        plan["rules"]=[dict(base,identity=native),
+                       dict(base,identity="off",priority=1,start="23:00",end="23:59")]
+        self.send("save",plan=plan)
+        self.send("arm")
+        self.service.tick(datetime(2026,1,5,4,tzinfo=timezone.utc))
+        self.assertIn(("view",7),self.api.writes)
+        self.service.tick(datetime(2026,1,5,5,tzinfo=timezone.utc))
+        self.assertEqual(self.api.writes[-1],("mode",0))
+        self.post("pause")
+        self.api.data["effects"][0]["name"]="Replacement"
+        self.send("arm",409)
+        self.assertFalse(self.service.armed)
+
+    def test_holiday_schedule_persistence_and_priority(self):
+        self.connect()
+        plan=self.plan()
+        rule=plan["rules"][0]
+        plan["rules"]=[dict(rule,first="2026-12-24",last="2027-01-01",annual=True,
+                            days=list(range(7)),priority=i,brightness=100+i) for i in range(24)]
+        self.send("save",plan=plan)
+        self.start()
+        self.assertEqual(self.connect()["plan"],plan)
+        now=datetime(2029,1,2,7,tzinfo=timezone.utc)
+        self.service.tick(now)
+        self.assertFalse(self.api.writes)
+        self.send("arm")
+        self.service.tick(now)
+        self.assertEqual(self.api.writes[-1][1]["brightness"],123)
+        self.service.tick(now)
+        self.assertEqual(len(self.api.writes),2)
+        self.service.tick(now.replace(hour=8))
+        self.assertEqual(self.api.writes[-1],("mode",0))
+        self.start()
+        self.assertIn("verified · Off",self.connect()["executions"][0]["message"])
+        self.assertFalse(self.service.armed)
+
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

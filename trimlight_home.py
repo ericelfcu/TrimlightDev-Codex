@@ -135,7 +135,10 @@ class Household:
             saved = [dict(name=item["name"], number=item["id"], preview=bool(item.get("local")))
                      for item in r["native"] if item["playable"]]
             names = {v:k for k,v in sim.record["identities"].items()}
-            windows = [dict(name=names.get(rule["identity"],"Unavailable"), days=rule["days"],
+            names.update({item["scheduleID"]:item["name"] for item in r["native"] if item.get("scheduleID")})
+            names["off"] = "Lights off"
+            windows = [dict(first=rule.get("first"),last=rule.get("last"),annual=rule.get("annual"),
+                            priority=rule.get("priority",0),name=names.get(rule["identity"],"Unavailable"), days=rule["days"],
                             start=rule["start"], end=rule["end"])
                        for rule in r["plan"]["rules"] if rule["enabled"]]
             upcoming = r["upcoming"]
@@ -144,6 +147,7 @@ class Household:
                         current=r["matches"][0] if len(r["matches"]) == 1 else None,
                         partial=r["mode"] == 0 or (r["mode"] == 1 and r["effect"]["category"] == 1 and r["effect"]["mode"] == 0),
                         automatic=r["plan"]["owner"] == "native" and bool(r["daily"]),
+                        timer=r["mode"] == 2 and bool(r["daily"]), running=r["armed"] and s.note.startswith("Armed · active"),
                         armed=r["armed"], nextTime=upcoming["time"] if upcoming else None,
                         saved=saved, windows=windows, zone=r["plan"]["zone"],
                         designs=designs, areas=[z["Name"] for z in sim.zones])

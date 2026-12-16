@@ -26,6 +26,42 @@ def project():
 
 
 class CenterTests(unittest.TestCase):
+    def test_copy_ella_schedule_disabled(self):
+        from playwright.sync_api import expect
+        before=self.store.read()
+        name="Ella's Choice"
+        doc=lib.change(before["document"],"duplicate",dict(source="Everyday",name=name))
+        self.store.commit(before,lib.snapshot(doc,before,"duplicate"))
+        with patch.object(os,"environ",fixtures.ENV.copy()):
+            self.app=create_companion(store=self.store,plans=self.plans,api=self.api,center=True)
+        sim=self.app.extensions["companion"].adapter()
+        original=sim.schedules()["schedules"][0]
+        item=dict(id=0,enable=True,effectId=doc["ids"][name],repetition=1,
+                  startTime=dict(hours=17,minutes=0),endTime=dict(hours=23,minutes=0))
+        from trimlight_offline import send
+        send(sim.edge,"daily/save",**item)
+        saved=sim.schedules()
+        self.assertNotEqual(saved["schedules"][0],original)
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept())
+            page.click("#edge-discover")
+            page.click("#edge-connect")
+            expect(page.locator("#edge-actual")).to_contain_text("Last read")
+            go("plans")
+            with page.expect_download() as download:
+                page.locator("#schedule-list a").first.click()
+            page.set_input_files("#edge-draft",download.value.path())
+            expect(page.locator("#edge-rules select")).to_have_value(sim.record["identities"][name])
+            expect(page.locator("#edge-rules input").first).not_to_be_checked()
+            page.click("#edge-save")
+            expect(page.locator("#edge-result")).to_contain_text("Local plan saved")
+            rule=self.plans.read(fixtures.KEY)["rules"][0]
+            self.assertEqual((rule["start"],rule["end"],rule["enabled"],rule["days"]),
+                             ("17:00","23:00",False,list(range(7))))
+            self.assertEqual(sim.schedules(),saved)
+            self.assertFalse(self.api.writes)
+        self.browser(scenario)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

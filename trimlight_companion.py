@@ -42,6 +42,23 @@ def native_effects(data):
     return result
 
 
+def scheduled_target(record, rule, data):
+    identity = rule["identity"]
+    if identity == "off":
+        return dict(mode=0,effect=None), None
+    if identity.startswith("native:"):
+        _, number, digest = identity.split(":")
+        number = int(number)
+        saved = native_effects(data).get(number)
+        check(saved and lib.revision(saved) == digest,
+              "Controller preset changed. Select its reviewed definition again.")
+        return manual(clean_effect(saved)), number
+    effect = preset(record,identity)
+    if "brightness" in rule:
+        effect = clean_effect(dict(effect,brightness=rule["brightness"]))
+    return manual(effect), None
+
+
 def native_entry(number, saved, layout):
     """Project a reviewed device/get entry, without exposing arbitrary API fields."""
     name = saved.get("name")
@@ -59,6 +76,7 @@ def native_entry(number, saved, layout):
                            "Unsupported mode, animation settings or incomplete color segments")
         return entry
     entry["playable"] = True
+    entry["scheduleID"] = f"native:{number}:{lib.revision(saved)}"
     # Unknown settings cannot be assumed to be metadata for an editable copy.
     if saved.keys() - effect.keys() - {"id", "name"}:
         return entry
@@ -229,7 +247,11 @@ class Companion:
                 except (EdgeError, ValueError):
                     pass
         upcoming = automation.next_change(plan, datetime.now(timezone.utc))
-        return dict(matches=matches, upcoming=upcoming, history=list(self.history),
+        try:
+            executions = self.plans.recent(self.edge.selected)
+        except (OSError,ValueError,EdgeError):
+            executions = None
+        return dict(matches=matches, upcoming=upcoming, history=list(self.history), executions=executions,
                     session=self.session, key=self.edge.selected, name=row["name"], firmware=row["firmware"],
                     state=self.review_token(data), generation=self.generation, shared=self.shared, mode=actual["mode"], effect=actual["effect"],
                     native=[native_entry(i, e, sim.zones) for i,e in native.items()],
@@ -277,7 +299,7 @@ class Companion:
                 plan = automation.validate(body["plan"])
             for rule in plan["rules"]:
                 if rule["enabled"]:
-                    preset(sim.record, rule["identity"])
+                    scheduled_target(sim.record, rule, data)
             if op == "save":
                 self.plans.save(key, plan, body["planRevision"])
                 return dict(message="Local plan saved. Automation remains paused.")
@@ -364,6 +386,8 @@ class Companion:
         try:
             row, data = self.edge.read()
         except EdgeError:
+            if not self.note.startswith("Disconnected"):
+                self.record("Disconnected · automation suspended. Read checks only.")
             self.note = "Disconnected. Retrying reads only until identity and state match."
             return
         self.safe_owner(data)
@@ -373,19 +397,23 @@ class Companion:
         if current == arm["occurrence"]:
             return
         if current:
-            target = manual(preset(record, plan["rules"][current[0]]["identity"]))
+            target, native = scheduled_target(record,plan["rules"][current[0]],data)
         else:
-            target = dict(mode=0, effect=None)
+            target, native = dict(mode=0, effect=None), None
         actual = playback(data)
         self.generation += 1
+        action = "window "+str(current[0]+1) if current and target["mode"] else "Off"
+        self.plans.log(self.edge.selected,"Checking "+action+" · if interrupted, review playback")
         try:
-            result = self.edge.apply(row, data, target)
+            result = self.edge.apply(row, data, target, native)
         except ActivationError as error:
             if error.attempted:
                 self.last = None
                 self.remember(actual, data)
+            self.plans.log(self.edge.selected,"Failed "+action+" · review controller before rearming")
             raise
-        self.record("Schedule · verified " + ("preset playback" if current else "Off"))
+        self.plans.log(self.edge.selected,"Readback verified · "+action)
+        self.record("Schedule · verified " + action)
         arm.update(state=state_hash(result), occurrence=current)
 
     def run(self):

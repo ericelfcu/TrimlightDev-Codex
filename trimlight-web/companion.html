@@ -60,10 +60,12 @@
       </details>
     </fieldset>
     <details><summary>Weekly schedules</summary>
-      <p>Days mark the start of a window. Earlier end times continue overnight. Overlaps are rejected. At the end, lights turn off. No native schedules are changed.</p>
+      <p>Days mark the start of a window. Earlier end times continue overnight. Higher priority wins. Give overlapping windows different priorities. For one day, use the same first and last date. Annual windows repeat by month and day. At the end, lights turn off. No native schedules are changed.</p>
       <fieldset id="edge-schedule" disabled>
         <div class="row"><label>Owner<select id="edge-owner"><option value="native">Native / dashboard paused</option><option value="dashboard">Dashboard</option></select></label>
           <label>IANA time zone<input id="edge-tz" value="America/Chicago"></label></div>
+        <label>Copy simulator schedule as disabled draft<input type="file" id="edge-draft" accept=".json"></label>
+        <p>Save up to 32 windows. Review the time zone and simulate before arming. With native rules enabled, keep Native Timer ownership. This app cannot disable native rules.</p>
         <div id="edge-rules"></div>
         <div class="row"><button id="edge-add">Add window</button><button id="edge-save">Save local plan</button>
           <button id="edge-arm" class="primary">Arm saved plan</button></div>

@@ -119,8 +119,8 @@ async function refresh(force=false){
   }
   const weekdays=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   el('windows').replaceChildren(...(r.windows||[]).map(w=>node('li',w.name+' · '+
-    w.days.map(i=>weekdays[i]).join(', ')+' · '+w.start+' – '+w.end+' '+r.zone)));
-  el('timing').textContent=(r.automatic?'Automatic schedule available. ':'Automatic schedule unavailable. ')+
+    w.days.map(i=>weekdays[i]).join(', ')+' · '+w.start+' – '+w.end+' '+r.zone+(w.first||w.last?' · '+(w.first||'…')+' to '+(w.last||'…')+(w.annual?' annually':''):'')+' · priority '+w.priority)));
+  el('timing').textContent=(r.running?'Home automation running. ':r.armed?'Home automation armed. ':r.timer?'Native Timer running. ':'Automation paused. ')+
     (r.nextTime?(r.armed?'Next local change ':'Paused local plan · ')+r.nextTime:'');
 }
 function send(action,params,message){

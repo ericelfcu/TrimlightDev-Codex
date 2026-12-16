@@ -490,6 +490,11 @@
     const [date,time]=event.time.split('T'),hour=Number(time.slice(0,2));
     return date+' '+(hour%12||12)+time.slice(2,5)+(hour<12?' AM ':' PM ')+event.abbreviation+' (UTC'+time.slice(5)+')';
   }
+  function actionLabel(id){
+    if(id==='off')return 'Lights off';
+    if(id?.startsWith('native:'))return actual?.native.find(n=>n.scheduleID===id)?.name||'Controller preset (verify)';
+    return Object.keys(model?.identities||{}).find(k=>model.identities[k]===id);
+  }
   window.ccForecast=run(async plan=>{
     invalidate();
     const version=forecastVersion,revision=model.revision;
@@ -500,11 +505,11 @@
       const reply=await dashboardRequest('week/forecast',{method:'POST',body:JSON.stringify({revision,plan,date:cc('date').value})});
       const {events}=await reply.json();
       if(version!==forecastVersion)return;
-      const minutes=events.reduce((sum,event)=>sum+(event.identity?event.minutes:0),0);
+      const minutes=events.reduce((sum,event)=>sum+(event.identity&&event.identity!=='off'?event.minutes:0),0);
       out.textContent=events.length?'Simulation · '+plan.zone+' · '+Math.floor(minutes/60)+' h '+minutes%60+' min scheduled over eight days. Initial state and changes only. No lights controlled.':'No enabled windows.';
       for(const event of events){
         const name=Object.keys(model.identities).find(k=>model.identities[k]===event.identity);
-        const li=node('li',localTime(event)+' · '+(name||'Outside window')+' ');
+        const li=node('li',localTime(event)+' · '+(name||actionLabel(event.identity)||'Outside window')+' ');
         if(name)li.append(button('Preview',async()=>{
           if(model.revision!==revision)throw Error('Library changed. Simulate again.');
           await lib.write('preview',{preset:doc.presets[name]});go('preview');
@@ -560,6 +565,9 @@
   });
   document.addEventListener('cc-state',e=>{
     actual=e.detail;
+    cc('executions').replaceChildren(...(actual?.executions||[]).map(event=>
+      node('li',new Date(event.time).toLocaleString()+' · '+event.message)));
+    if(actual&&!actual.executions)cc('executions').textContent='History unavailable. Check storage before arming.';
     cc('connection').classList.toggle('live',!!actual);
     cc('connection').textContent=actual?'Physical lights · '+(actual.armed?'Automation armed':'Automation paused'):'Review required';
     cc('current').textContent=actual?$('edge-actual').textContent:'Not verified';
@@ -575,8 +583,8 @@
     cc('match').textContent=actual.matches.length===1?'Matches '+actual.matches[0]:effect?'Effect mode '+effect.mode+' · no unique match':'';
     cc('diagnostic').textContent=actual.name+' · '+actual.firmware+' · '+(actual.matched?'Wiring approved':'Approval required');
     const upcoming=actual.upcoming;
-    const nextName=upcoming&&Object.keys(model?.identities||{}).find(k=>model.identities[k]===upcoming.identity);
-    cc('next').textContent=upcoming?(actual.armed?'':'Paused · ')+(upcoming.identity?nextName||'Missing preset':'Off')+' · '+localTime(upcoming):'No local windows';
+    const nextName=upcoming&&actionLabel(upcoming.identity);
+    cc('next').textContent=upcoming?(actual.armed?'':'Paused · ')+(upcoming.identity?nextName||'Missing preset':'Off')+' · '+localTime(upcoming):'No upcoming change in forecast';
     cc('owner').textContent=(actual.plan.owner==='dashboard'?'Companion':'Native Timer')+' selected · '+actual.note+' · Native rules enabled: '+(actual.daily??'unknown')+'. Native times are managed on the controller.';
     activity(actual.history);
   });

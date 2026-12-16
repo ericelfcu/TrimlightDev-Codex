@@ -1,5 +1,6 @@
 """Local weekly plans only. No native controller schedule mutation."""
 import json
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
@@ -59,6 +60,26 @@ class Plans:
                         os.fsync(fd)
                     finally:
                         os.close(fd)
+        self.publish(directory,"manifest.json",plan)
+
+    def recent(self,key):
+        directory = self.directory(key)
+        try:
+            events = lib.LibraryStore(directory)._load("execution.json",16384)
+        except FileNotFoundError:
+            return []
+        check(type(events) is list and len(events)<=32 and all(
+            type(e) is dict and e.keys()=={"time","message"} and
+            all(type(v) is str and len(v)<=160 for v in e.values()) for e in events),
+            "Review schedule history storage.")
+        return events
+
+    def log(self,key,result):
+        event = dict(time=datetime.now(timezone.utc).isoformat(timespec="seconds"),message=result)
+        self.publish(self.directory(key),"execution.json",[event]+self.recent(key)[:31])
+
+    @staticmethod
+    def publish(directory,name,plan):
         file = tempfile.NamedTemporaryFile(dir=directory, delete=False)
         temp = Path(file.name)
         try:
@@ -66,6 +87,6 @@ class Plans:
                 file.write(lib.encode(plan))
                 file.flush()
                 os.fsync(file.fileno())
-            storage.publish(temp, directory / "manifest.json")
+            storage.publish(temp, directory / name)
         finally:
             temp.unlink(missing_ok=True)
