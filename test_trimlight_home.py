@@ -397,25 +397,48 @@ class HomeTests(unittest.TestCase):
 
     def test_phone_pin_manual_preview_and_failure(self):
         from playwright.sync_api import sync_playwright,expect
-        self.start(dict(CONFIG,digest=pin_digest("456789",CONFIG["salt"])))
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+
+        # WebKit route.fulfill can omit Set-Cookie. Exercise actual HTTP cookie
+        # handling on an ephemeral loopback port, with a synthetic LAN peer.
+        class PhoneFixture(BaseHTTPRequestHandler):
+            def log_message(self,*args):
+                pass
+
+            def do_GET(self):
+                headers={k:v for k,v in self.headers.items() if k.lower() in (
+                    "origin","content-type","x-home","cookie","sec-fetch-site")}
+                body=self.rfile.read(int(self.headers.get("Content-Length","0")))
+                with client.open(self.path,method=self.command,base_url=origin,
+                        environ_overrides={"REMOTE_ADDR":PEER},headers=headers,data=body) as reply:
+                    self.send_response(reply.status_code)
+                    for k,v in reply.headers:
+                        self.send_header(k,v)
+                    self.end_headers()
+                    self.wfile.write(reply.data)
+
+            do_POST=do_GET
+
+        server=ThreadingHTTPServer(("127.0.0.1",0),PhoneFixture)
+        self.addCleanup(server.server_close)
+        authority="127.0.0.1:"+str(server.server_port)
+        origin="http://"+authority
+        with patch("trimlight_home.hostnames",return_value={authority}):
+            self.start(dict(CONFIG,digest=pin_digest("456789",CONFIG["salt"])))
         self.api.data["switchState"]=0
         baseline=self.api.data.pop("currentEffect")
         self.service.edge.pause=lambda _:self.api.data.setdefault("currentEffect",baseline)
-        # Browser must carry its own cookie. No Flask test-client cookie jar.
         client=self.app.test_client(use_cookies=False)
+        Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.shutdown)
         errors=[]
         def intercept(route):
-            req=route.request
-            if not req.url.startswith(ORIGIN+"/"):
+            if route.request.url.startswith(origin+"/"):
+                route.continue_()
+            else:
                 errors.append("Unexpected network")
                 route.abort()
-                return
-            headers={k:v for k,v in req.all_headers().items() if k in (
-                "origin","content-type","x-home","cookie","sec-fetch-site")}
-            reply=client.open(req.url[len(ORIGIN):],method=req.method,base_url=ORIGIN,
-                environ_overrides={"REMOTE_ADDR":PEER},headers=headers,data=req.post_data)
-            route.fulfill(status=reply.status_code,headers=dict(reply.headers),body=reply.data)
-            reply.close()
         with sync_playwright() as pw:
             safari=os.environ.get("TRIMLIGHT_WEBKIT")=="1"
             browser=pw.webkit.launch() if safari else pw.chromium.launch(executable_path=shutil.which("chromium"))
@@ -426,7 +449,7 @@ class HomeTests(unittest.TestCase):
                 p=ctx.new_page()
                 p.on("pageerror",lambda e:errors.append(str(e)))
                 p.set_default_timeout(6000)
-                p.goto(ORIGIN+"/")
+                p.goto(origin+"/")
                 p.fill("#pin","456789")
                 p.tap("#join button")
                 expect(p.locator("#details")).to_contain_text("Lights on first")
