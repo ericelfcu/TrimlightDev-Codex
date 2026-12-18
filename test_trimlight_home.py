@@ -359,6 +359,102 @@ class HomeTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             build_home.build(path)
 
+    def test_manual_launcher_remembers_only_verified_existing_folder(self):
+        import portable_home as launcher
+        folder=self.root/"private"
+        settings=dict(pins=[os.environ["TRIMLIGHT_EDGE_PINS"]])
+        original=self.store.read()
+        with patch("builtins.input",return_value="START"):
+            self.assertEqual(launcher.existing(folder,settings),self.root)
+        del os.environ["TRIMLIGHT_HOME_DATA"]
+        with patch("builtins.input",side_effect=AssertionError("unexpected prompt")):
+            self.assertEqual(launcher.existing(folder,settings),self.root)
+        with self.assertRaisesRegex(SystemExit,"approval"):
+            launcher.existing(folder,dict(pins=[]))
+        os.environ["TRIMLIGHT_HOME_DATA"]=str(folder)
+        with self.assertRaisesRegex(SystemExit,"differs"):
+            launcher.existing(folder,settings)
+        with self.assertRaisesRegex(SystemExit,"No saved"):
+            launcher.existing(self.root/"other",settings)
+        self.assertFalse((folder/".simulator-data").exists())
+        self.assertEqual(self.store.read(),original)
+        self.assertFalse(self.api.log)
+
+    def test_preview_ticket_no_extension_or_retarget(self):
+        with patch("trimlight_home.time.monotonic",return_value=10):
+            first=self.join()
+        with patch("trimlight_home.time.monotonic",return_value=95):
+            frame=self.post("do",dict(action="preview",ticket=first["ticket"],name="Summer"))
+        with patch("trimlight_home.time.monotonic",return_value=101):
+            result=self.post("do",dict(action="preset",name="Summer",ticket=frame["ticket"],confirm=True),409)
+        self.assertIn("expired",result["message"])
+        state=self.post("review")
+        frame=self.post("do",dict(action="preview_saved",ticket=state["ticket"],number=7))
+        self.api.data["effects"][0]["name"]="Replacement"
+        result=self.post("do",dict(action="saved",ticket=frame["ticket"],number=7,confirm=True),409)
+        self.assertIn("ACT-01",result["message"])
+        self.assertFalse(self.api.writes)
+
+    def test_phone_pin_manual_preview_and_failure(self):
+        from playwright.sync_api import sync_playwright,expect
+        self.start(dict(CONFIG,digest=pin_digest("456789",CONFIG["salt"])))
+        self.api.data["switchState"]=0
+        baseline=self.api.data.pop("currentEffect")
+        self.service.edge.pause=lambda _:self.api.data.setdefault("currentEffect",baseline)
+        # Browser must carry its own cookie. No Flask test-client cookie jar.
+        client=self.app.test_client(use_cookies=False)
+        errors=[]
+        def intercept(route):
+            req=route.request
+            if not req.url.startswith(ORIGIN+"/"):
+                errors.append("Unexpected network")
+                route.abort()
+                return
+            headers={k:v for k,v in req.all_headers().items() if k in (
+                "origin","content-type","x-home","cookie","sec-fetch-site")}
+            reply=client.open(req.url[len(ORIGIN):],method=req.method,base_url=ORIGIN,
+                environ_overrides={"REMOTE_ADDR":PEER},headers=headers,data=req.post_data)
+            route.fulfill(status=reply.status_code,headers=dict(reply.headers),body=reply.data)
+            reply.close()
+        with sync_playwright() as pw:
+            safari=os.environ.get("TRIMLIGHT_WEBKIT")=="1"
+            browser=pw.webkit.launch() if safari else pw.chromium.launch(executable_path=shutil.which("chromium"))
+            try:
+                device=pw.devices["iPhone 13" if safari else "Pixel 5"]
+                ctx=browser.new_context(**device,service_workers="block")
+                ctx.route("**/*",intercept)
+                p=ctx.new_page()
+                p.on("pageerror",lambda e:errors.append(str(e)))
+                p.set_default_timeout(6000)
+                p.goto(ORIGIN+"/")
+                p.fill("#pin","456789")
+                p.tap("#join button")
+                expect(p.locator("#details")).to_contain_text("Lights on first")
+                expect(p.locator("#favorites [data-light]")).to_be_disabled()
+                p.on("dialog",lambda d:d.accept())
+                p.tap("#on")
+                expect(p.locator("#favorites [data-light]")).to_be_enabled()
+                p.tap("#favorites [data-preview]")
+                expect(p.locator("#activate")).to_be_enabled()
+                self.assertEqual(self.api.writes,[("mode",1)])
+                p.tap("#activate")
+                expect(p.locator("#state")).to_have_text("Summer")
+                self.assertEqual([w[0] for w in self.api.writes],["mode","preview"])
+                p.tap("#off")
+                expect(p.locator("#state")).to_have_text("Lights off")
+                with patch.object(self.api,"mode",side_effect=EdgeError("private-detail")) as mode:
+                    p.tap("#on")
+                    expect(p.locator("#notice")).to_contain_text("ACT-02")
+                    expect(p.locator("#notice")).not_to_contain_text("private-detail")
+                    p.tap("#refresh")
+                    expect(p.locator("#details")).to_contain_text("Playback recovery")
+                    expect(p.locator("#on")).to_be_disabled()
+                    mode.assert_called_once()
+                self.assertEqual(self.api.data["daily"],[dict(enable=True)])
+                self.assertFalse(errors)
+            finally:
+                browser.close()
+
     def test_phone(self):
         from playwright.sync_api import sync_playwright,expect
         failures=[]

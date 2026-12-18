@@ -834,6 +834,36 @@ class CenterTests(unittest.TestCase):
             self.assertFalse(self.api.log)
         self.browser(scenario)
 
+    def test_evening_handoff_and_conflict(self):
+        from playwright.sync_api import expect
+        self.api.data.update(switchState=0,daily=[dict(enable=True)])
+        def scenario(page,go):
+            page.on("dialog",lambda d:d.accept())
+            page.click("#edge-discover")
+            page.click("#edge-connect")
+            expect(page.locator("#edge-actual")).to_contain_text("Last read: Off")
+            go("plans")
+            expect(page.locator("#edge-handoff")).to_contain_text("1 native daily")
+            page.click("#edge-evening")
+            page.click("#edge-evening")
+            page.click("#edge-save")
+            expect(page.locator("#edge-result")).to_contain_text("overlap")
+            expect(page.locator("#edge-rules select")).to_have_count(2)
+            page.locator("#edge-rules button").last.click()
+            page.click("#edge-simulate")
+            expect(page.locator("#cc-week-result")).to_contain_text("48 h")
+            page.click("#edge-save")
+            expect(page.locator("#edge-result")).to_contain_text("Local plan saved")
+            expect(page.locator("#cc-plan-next")).to_contain_text("Paused")
+            expect(page.locator("#edge-arm")).to_be_disabled()
+            plan=self.plans.read(fixtures.KEY)
+            self.assertEqual(plan["owner"],"native")
+            rule,=plan["rules"]
+            self.assertEqual((rule["start"],rule["end"],rule["days"]),("17:00","23:00",list(range(7))))
+            self.assertFalse(self.api.writes)
+            self.assertEqual(self.api.data["daily"],[dict(enable=True)])
+        self.browser(scenario)
+
     def test_plan_arm_pause_browser(self):
         from playwright.sync_api import expect
         self.api.data.update(switchState=0,daily=[])

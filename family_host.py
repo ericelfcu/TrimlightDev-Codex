@@ -214,6 +214,8 @@ def serve(admin, config, executable=None, supervisor=None):
                 else:
                     while workers[-1].is_alive():
                         workers[-1].join(timeout=2)
+                        if not all(worker.is_alive() for worker in workers):
+                            raise SystemExit("Home worker stopped. Check the lights and restart. Schedules require review.")
                         if proxy and proxy.poll() is not None:
                             raise RuntimeError("Administrator gateway stopped.")
         finally:

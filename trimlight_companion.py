@@ -98,6 +98,7 @@ def native_entry(number, saved, layout):
 
 
 FIELDS = {
+    "validate": ("plan",),
     "info": (), "discover": (), "connect": ("key",), "disconnect": (), "status": (),
     "pause": (), "arm": (), "save": ("plan",), "restore": (), "forget": (), "resume": (),
     "mode": ("mode",), "preset": ("identity",), "native": ("id",),
@@ -145,7 +146,7 @@ class Companion:
             fields = FIELDS[operation]
             if operation != "info":
                 fields += ("session",)
-            if operation not in ("info","discover","connect","disconnect","status","pause"):
+            if operation not in ("info","discover","connect","disconnect","status","pause","validate"):
                 fields += ("state","revision","planRevision","confirm")
             if operation == "disconnect" and self.shared:
                 fields += ("generation",)
@@ -189,6 +190,12 @@ class Companion:
                         raise
                     self.session = secrets.token_hex(16)
                     return jsonify(**dict(result, session=self.session))
+                if operation == "validate":
+                    try:
+                        automation.validate(data["plan"])
+                    except EdgeError as error:
+                        return jsonify(problem=str(error))
+                    return jsonify(problem=None)
                 if operation == "status":
                     return jsonify(**self.status(sim))
                 with storage.exclusive(store.directory):
@@ -232,6 +239,15 @@ class Companion:
         row, data = self.edge.read()
         plan = self.plans.read(self.edge.selected)
         actual = playback(data)
+        # Mirror ACT-01 without sending a mode switch. A separate authorized
+        # Manual action can establish a readable baseline on some controllers.
+        needs_manual = False
+        if actual["mode"] != 1:
+            try:
+                clean_effect(data.get("currentEffect"))
+                needs_manual = not all(isinstance(data.get(k), list) for k in ("daily", "effects"))
+            except (ValueError, EdgeError):
+                needs_manual = True
         native = native_effects(data)
         rows = data.get("effects")
         references = []
@@ -259,7 +275,7 @@ class Companion:
             executions = self.plans.recent(self.edge.selected)
         except (OSError,ValueError,EdgeError):
             executions = None
-        return dict(matches=matches, upcoming=upcoming, history=list(self.history), executions=executions,
+        return dict(matches=matches, needsManual=needs_manual, upcoming=upcoming, history=list(self.history), executions=executions,
                     session=self.session, key=self.edge.selected, name=row["name"], firmware=row["firmware"],
                     state=self.review_token(data), generation=self.generation, shared=self.shared, mode=actual["mode"], effect=actual["effect"],
                     native=[native_entry(i, e, sim.zones) for i,e in native.items()],

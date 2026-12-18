@@ -14,7 +14,7 @@ from flask import g, Flask, abort, jsonify, request, send_from_directory
 import trimlight_library as lib
 import trimlight_storage as storage
 from trimlight_offline import command
-from trimlight_edge import EdgeError
+from trimlight_edge import ActivationError, EdgeError
 
 
 def check(condition):
@@ -56,6 +56,7 @@ class Household:
     def __init__(self, service):
         self.service = service
         self.connected = False
+        self.reason = "Tap Refresh to review the lights."
         self.state = "Connecting"
         self.latest = None
         self.stop = threading.Event()
@@ -65,17 +66,21 @@ class Household:
         with s.lock:
             self.latest = None
             self.state = "Needs attention"
+            self.reason = "Ask the administrator to check live access and the household library."
             try:
                 sim = s.adapter()
                 if not sim or not s.available():
                     return
                 s.store.verify(sim.record)
+                self.reason = "Ask the administrator to approve this controller and layout."
                 approved = [k for k, v in s.edge.pins.items() if v == lib.revision(sim.zones)]
                 if not approved:
                     return
                 if s.edge.selected is None:
                     if self.connected or s.manual_disconnect or s.backup or s.armed:
+                        self.reason = "Disconnected. Ask the administrator to reconnect in Control Center."
                         return
+                    self.reason = "Controller unavailable. Check power and internet, then Refresh."
                     if len(approved) > 1:
                         available = s.edge.api.discover()
                         approved = [k for k in approved if k in available]
@@ -83,6 +88,7 @@ class Household:
                         self.state = "Offline"
                         return
                     if len(approved) != 1:
+                        self.reason = "Multiple approved lights. Ask the administrator to select one in Control Center."
                         return
                     s.edge.selected = approved[0]
                     try:
@@ -103,6 +109,7 @@ class Household:
             except (OSError, lib.LibraryError):
                 self.state = "Needs attention"
             except Exception:
+                self.reason = "Controller read failed. Tap Refresh. If it persists, ask the administrator to review connectivity and playback."
                 self.state = "Offline"
 
     def run(self):
@@ -123,14 +130,14 @@ class Household:
             sim = s.adapter()
             if not s.available() or not sim or not r or r["session"] != s.session or (
                     r["revision"] != sim.revision or r["generation"] != s.generation):
-                return dict(status=self.state if not r else "Connecting")
+                return dict(status=self.state if not r else "Connecting", reason=self.reason if not r else "Household changed. Tap Refresh.")
             locked = r["armed"] or (r["backup"] and not r["canRestore"])
             ticket = secrets.token_urlsafe(24)
             session["ticket"] = (ticket, r, time.monotonic()+90)
             limits = s.limits(sim)
             designs = [dict(name=name, favorite=bool(raw.get("Favorite")),
                             category=raw.get("Category") or "More designs",
-                            partial=bool(raw.get("Targets")), playable=name not in limits)
+                            limitation=limits.get(name), partial=bool(raw.get("Targets")), playable=name not in limits)
                        for name, raw in sim.document["presets"].items()]
             saved = [dict(name=item["name"], number=item["id"], preview=bool(item.get("local")))
                      for item in r["native"] if item["playable"]]
@@ -142,7 +149,11 @@ class Household:
                             start=rule["start"], end=rule["end"])
                        for rule in r["plan"]["rules"] if rule["enabled"]]
             upcoming = r["upcoming"]
-            return dict(status=self.state, ticket=ticket, locked=locked, mode=r["mode"],
+            reason = ("Home schedules are armed. Ask the administrator to pause automation." if r["armed"]
+                      else "Playback changed or is uncertain. Administrator review required in Control Center → Playback recovery." if locked
+                      else "")
+            return dict(status=self.state, ticket=ticket, locked=locked, reason=reason, mode=r["mode"],
+                        nativeCount=r["daily"], needsManual=r["needsManual"],
                         brightness=round(r["effect"]["brightness"]*100/255) if r["effect"] else None,
                         current=r["matches"][0] if len(r["matches"]) == 1 else None,
                         partial=r["mode"] == 0 or (r["mode"] == 1 and r["effect"]["category"] == 1 and r["effect"]["mode"] == 0),
@@ -172,7 +183,12 @@ class Household:
                 candidate = deepcopy(sim)
                 candidate.master = 255
                 candidate.start_preview(lib.compile_preset(raw, sim.zones))
-                return dict(frame=candidate.frame(0, catalog=True)["bulbs"])
+                frame = candidate.frame(0, catalog=True)["bulbs"]
+                # Bind Light up to exactly the previewed review, including native
+                # settings and library revision. Never extend the original expiry.
+                ticket = secrets.token_urlsafe(24)
+                session["ticket"] = (ticket, review, expires)
+                return dict(frame=frame, ticket=ticket)
             check(not s.armed and not (review["backup"] and not review["canRestore"]))
             if op == "create":
                 check(set(data) == {"name", "colors"} and isinstance(data["colors"], list)
@@ -214,6 +230,9 @@ class Household:
                 s.store.verify(sim.record)
                 try:
                     result = s.execute(sim, op, args)
+                except ActivationError as error:
+                    s.record("Family · " + str(error))
+                    raise
                 except EdgeError:
                     s.record("Family action stopped. Review playback before continuing.")
                     raise
@@ -351,8 +370,13 @@ def family_app(home, config, now=time.monotonic, *, trusted, ingress=None):
                 if data.get("action") == "create":
                     return jsonify(message="Not saved. Use a unique printable name up to 64 characters. If this continues, ask the administrator to check storage."), 409
                 return jsonify(message="Library unavailable. Ask the administrator to review it."), 409
-            except (ValueError, KeyError, TypeError, EdgeError, OSError):
-                return jsonify(message="Could not verify. Check the lights and refresh. Ask an administrator if this continues."), 409
+            except ActivationError as error:
+                # Fixed stage and outcome only. Never return arbitrary exception text.
+                return jsonify(message=str(error).replace("Use Review current state.", "Check lights and tap Refresh.")), 409
+            except (ValueError, KeyError, TypeError):
+                return jsonify(message="Review expired, changed or invalid. Tap Refresh and review before confirming again."), 409
+            except (EdgeError, OSError):
+                return jsonify(message="Action unverified. Check the lights and tap Refresh. Ask an administrator to review playback if locked."), 409
             abort(400)
     return app
 

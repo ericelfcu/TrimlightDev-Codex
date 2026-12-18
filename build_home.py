@@ -7,7 +7,7 @@ RELEASE = "Trimlight-Home-2.0.0-rc.1"
 FILES = """
 HOME2.md HomeService.ps1 home_service.py
 FAMILY.md CONTROL_CENTER.md MOBILE.md OFFLINE.md COMPANION.md
-InstallHome.cmd PairPhone.cmd TrimlightHome.cmd HomeAdmin.cmd trimlight-home.service
+InstallHome.cmd StartMyHome.cmd PairPhone.cmd TrimlightHome.cmd HomeAdmin.cmd trimlight-home.service
 portable_home.py home_network.py family_host.py center_backup.py companion_app.py companion_config.py
 control_center.py mobile_app.py trimlight_automation.py trimlight_companion.py
 trimlight_edge.py trimlight_home.py trimlight_library.py trimlight_mobile.py

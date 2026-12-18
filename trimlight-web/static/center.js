@@ -574,6 +574,7 @@
     cc('match').textContent='';cc('next').textContent='No verified local plan';
     listing();
     if(!actual){
+      cc('plan-next').textContent='';
       cc('owner').textContent='Review the controller to see schedule ownership. Native schedules stay on the controller.';
       cc('diagnostic').textContent='Controller status unavailable. Connect or review again.';
       return;
@@ -585,6 +586,7 @@
     const upcoming=actual.upcoming;
     const nextName=upcoming&&actionLabel(upcoming.identity);
     cc('next').textContent=upcoming?(actual.armed?'':'Paused · ')+(upcoming.identity?nextName||'Missing preset':'Off')+' · '+localTime(upcoming):'No upcoming change in forecast';
+    cc('plan-next').textContent='Saved host plan · '+cc('next').textContent;
     cc('owner').textContent=(actual.plan.owner==='dashboard'?'Companion':'Native Timer')+' selected · '+actual.note+' · Native rules enabled: '+(actual.daily??'unknown')+'. Native times are managed on the controller.';
     activity(actual.history);
   });

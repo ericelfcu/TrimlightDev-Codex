@@ -16,9 +16,9 @@ function signedIn(value){
 async function post(path,data={}){
   const r=await fetch('./'+path,{method:'POST',mode:'same-origin',redirect:'error',cache:'no-store',
     headers:{'Content-Type':'application/json','X-Home':'1'},body:JSON.stringify(data)});
-  if(r.status===401){signedIn(false);throw Error('Open My Lights again to continue.');}
+  if(r.status===401){signedIn(false);throw Error('Session expired or cookies blocked. Allow cookies here and open My Lights again.');}
   if(r.status===429)throw Error('Too many attempts. Please wait five minutes.');
-  if(r.status===403)throw Error('Check the home address, Wi-Fi and family PIN.');
+  if(r.status===403)throw Error(path==='join'?'Check your family PIN and trusted home address.':'Access refused. Reopen the home address on trusted Wi-Fi and sign in again.');
   if(!r.ok){
     if(r.status===409)throw Error((await r.json()).message);
     throw Error('Request could not be verified. Check your lights and refresh before continuing.');
@@ -31,9 +31,9 @@ function controls(){
   el('automatic').disabled ||= !current?.automatic;
   el('dim').disabled=el('brightness').disabled=locked||current?.mode!==1;
   const count=el('checks').querySelectorAll(':checked').length;
-  el('paint').disabled ||= !count || (count!==current?.areas?.length&&!current?.partial);
+  el('paint').disabled ||= current?.needsManual || !count || (count!==current?.areas?.length&&!current?.partial);
   el('refresh').disabled=el('leave').disabled=pending;
-  for(const b of document.querySelectorAll('[data-light]'))b.disabled=locked;
+  for(const b of document.querySelectorAll('[data-light]'))b.disabled=locked||!!current?.needsManual;
   for(const b of document.querySelectorAll('[data-preview]'))b.disabled=pending||!current?.ticket;
 }
 function run(fn){
@@ -41,8 +41,9 @@ function run(fn){
   pending=true;controls();
   return (async()=>{
     try{await fn();}
-    catch(e){current=null;el('status').textContent='Review needed';el('state').textContent='Status unknown';el('details').textContent='';
-      note(e instanceof TypeError?'Connection interrupted. Check the lights before refreshing.':e.message);}
+    catch(e){current=null;el('sample').close();el('help').textContent='';
+      el('status').textContent='Review needed';el('state').textContent='Status unknown';el('details').textContent='';
+      note(e instanceof TypeError?'Connection interrupted. Check the lights before refreshing.':e.message);el('notice').scrollIntoView({block:'nearest'});}
     finally{pending=false;controls();}
   })();
 }
@@ -53,7 +54,7 @@ function button(text,key,handler){
 function sample(item){
   run(async()=>{
     const source=item.number===undefined?{action:'preview',name:item.name}:{action:'preview_saved',number:item.number};
-    const {frame}=await post('do',{ticket:current.ticket,...source});
+    const {frame,ticket}=await post('do',{ticket:current.ticket,...source});
     el('caption').textContent=item.name;
     const ctx=el('strip').getContext('2d'),cols=Math.ceil(Math.sqrt(frame.length*3));
     ctx.clearRect(0,0,480,150);
@@ -62,9 +63,20 @@ function sample(item){
       ctx.beginPath();ctx.arc((i%cols+.5)*480/cols,(Math.floor(i/cols)+.5)*150/Math.ceil(frame.length/cols),
         Math.min(6,140/cols),0,Math.PI*2);ctx.fill();
     });
+    current.ticket=ticket;
+    const playable=item.number!==undefined||item.playable;
+    el('activate').hidden=!playable||current.locked;
+    el('preview-note').textContent=current.reason||item.limitation||(current.needsManual?'Close preview and tap Lights on first.':'Simulation only. Your lights have not changed.');
+    el('activate').onclick=()=>activate(item);
     el('sample').showModal();
-    await refresh();
   });
+}
+function activate(item){
+  const local=item.number===undefined;
+  send(local?'preset':'saved',local?{name:item.name}:{number:item.number},
+    'Use '+item.name+(local?'':' #'+item.number)+' on the real lights?'+
+    (item.partial?' Bulbs outside this design turn off.':'')+
+    (current.mode===2?' This leaves Native Timer until you return to it.':''));
 }
 function designs(items){
   const groups=new Map();
@@ -79,10 +91,10 @@ function designs(items){
     section.append(node('h2',k),grid);el('favorites').append(section);
     for(const p of groups.get(k)){
       const card=node('article','');
-      card.append(node('strong',p.name),button('Preview','preview',()=>sample(p)));
-      if(p.playable)card.append(button('Light up','light',()=>send('preset',{name:p.name},
-        'Light the house with '+p.name+'?'+(p.partial?' Bulbs outside this design turn off.':''))));
-      else card.append(node('small','Preview only'));
+      card.append(node('strong',p.name));
+      if(p.playable)card.append(button('Light up','light',()=>activate(p)));
+      else card.append(node('small',p.limitation));
+      card.append(button('Preview','preview',()=>sample(p)));
       grid.append(card);
     }
   }
@@ -93,9 +105,11 @@ async function refresh(force=false){
   current=r;
   el('status').textContent=r.status;
   el('state').textContent=r.ticket?['Lights off',r.current||'Lights on','Automatic schedule'][r.mode]:'Waiting for your lights';
-  el('details').textContent=!r.ticket?'Check Wi-Fi or ask the administrator to review setup.':
-    r.locked?'Administrator review required or weekly schedule running.':
-    'Last review · '+(r.mode===1&&r.brightness!==null?r.brightness+'% brightness':'Ready');
+  el('details').textContent=r.reason||(r.needsManual?'Effect details unavailable. Tap Lights on first, confirm Manual playback, then choose Light up.':null)||('Last review · '+(r.mode===1&&r.brightness!==null?r.brightness+'% brightness':'Ready'));
+  el('help').textContent=!r.ticket||r.locked?'':(r.mode===1?'Adjust Manual brightness below. ':
+    'Lights on resumes the last Manual effect. For a specific design choose Light up below. Adjust brightness in Manual. ')+
+    (r.automatic?'Native rules stay saved. Return to Native Timer to resume them.':
+    r.nativeCount?'Administrator must select Native ownership to resume the timer.':'No verified enabled native timer.');
   if(previous?.brightness!==r.brightness)el('brightness').value=r.brightness??50;
   el('brightness').oninput();
   if(JSON.stringify(r.areas)!==JSON.stringify(previous?.areas)){
@@ -113,7 +127,7 @@ async function refresh(force=false){
       const card=node('article',''),title=item.name+' · #'+item.number;
       card.append(node('strong',title));
       if(item.preview)card.append(button('Preview','preview',()=>sample(item)));
-      card.append(button('Light up','light',()=>send('saved',{number:item.number},'Use saved design '+title+' on the real lights?')));
+      card.append(button('Light up','light',()=>activate(item)));
       el('saved').append(card);
     }
   }
@@ -126,7 +140,8 @@ async function refresh(force=false){
 function send(action,params,message){
   if(!current?.ticket||pending||!confirm(message))return;
   run(async()=>{
-    note('Working…');
+    el('sample').close();
+    note('Working…');el('notice').scrollIntoView({block:'nearest'});
     const result=await post('do',{action,...params,confirm:true,ticket:current.ticket});
     note(result.message);
     await refresh();
@@ -153,6 +168,6 @@ el('save').onclick=()=>run(async()=>{
   note(result.message);el('name').value='';await refresh();
 });
 document.addEventListener('visibilitychange',()=>{
-  if(joined&&!document.hidden)run(refresh);
+  if(joined&&current&&!document.hidden&&!el('sample').open)run(refresh);
 });
-setInterval(()=>{if(joined&&!document.hidden&&!el('sample').open)run(refresh);},5000);
+setInterval(()=>{if(joined&&current&&!document.hidden&&!el('sample').open)run(refresh);},5000);

@@ -59,19 +59,23 @@
         <div class="row"><button id="edge-apply">Apply selected zones</button><button id="edge-dark">Turn selection off</button></div>
       </details>
     </fieldset>
-    <details><summary>Weekly schedules</summary>
+    <details><summary>Weekly schedules · runs on this host</summary>
+      <p class="live-warning" id="edge-handoff" role="status"></p>
+      <p>1. Choose a preset and check Enabled to include a window in the plan. Simulate and save while paused.</p>
       <p>Days mark the start of a window. Earlier end times continue overnight. Higher priority wins. Give overlapping windows different priorities. For one day, use the same first and last date. Annual windows repeat by month and day. At the end, lights turn off. No native schedules are changed.</p>
       <fieldset id="edge-schedule" disabled>
         <div class="row"><label>Owner<select id="edge-owner"><option value="native">Native / dashboard paused</option><option value="dashboard">Dashboard</option></select></label>
           <label>IANA time zone<input id="edge-tz" value="America/Chicago"></label></div>
         <label>Copy simulator schedule as disabled draft<input type="file" id="edge-draft" accept=".json"></label>
         <p>Save up to 32 windows. Review the time zone and simulate before arming. With native rules enabled, keep Native Timer ownership. This app cannot disable native rules.</p>
+        <button id="edge-evening" disabled>Add daily 5 PM – 11 PM</button>
         <div id="edge-rules"></div>
         <div class="row"><button id="edge-add">Add window</button><button id="edge-save">Save local plan</button>
           <button id="edge-arm" class="primary">Arm saved plan</button></div>
       </fieldset>
+      <p>2. Only after reviewing zero enabled native rules, use Off or Manual and resolve playback recovery on Dashboard. Select Dashboard ownership, save and confirm Arm. Pause stops future actions and leaves current lights unchanged.</p>
       <p id="edge-arm-help" role="status"></p>
-      <p>Keep Companion running. Closing this tab does not stop armed schedules. Restart pauses automation until you review and arm again.</p>
+      <p>Keep the host awake and the server running. No host means no scheduled changes, including Off. Closing this tab does not stop armed schedules. Restart pauses automation until you review and arm again.</p>
     </details>
   </div>
 </section>

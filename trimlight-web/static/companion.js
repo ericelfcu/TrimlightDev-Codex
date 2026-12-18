@@ -19,11 +19,16 @@
       body:JSON.stringify(action === 'info' ? {} : {session,...body})
     });
     const data = await reply.json().catch(() => ({}));
-    if (!reply.ok) throw Error(data.error || 'Access refused or unavailable. Reload Companion.');
+    if (!reply.ok) {
+      const hint=reply.status===401?'Session expired. Reload and sign in again.':
+        reply.status===403?'Access refused. Reopen the approved address in a regular browser with cookies enabled. Sign in and review again.':
+        'Host unavailable. Check the running server, then reload and review playback.';
+      throw Error(data.error || hint);
+    }
     return data;
   }
   function controls(ok) {
-    el('playback').disabled = el('schedule').disabled = !ok;
+    el('evening').disabled = el('playback').disabled = el('schedule').disabled = !ok;
     el('controls').disabled = !ok || (state.backup && !state.canRestore);
   }
   function mode(live) {
@@ -47,8 +52,10 @@
     el('pause').disabled=!linked; // Allow a local safety stop even after a failed read.
     el('actual').textContent='Playback unverified';el('note').textContent='Review the current state to continue.';
     el('status').textContent = 'Controls locked. Review current state before sending.';
-    show(error.message, true);
-    document.dispatchEvent(new CustomEvent('cc-error',{detail:error.message}));
+    const message=error instanceof TypeError?'Connection lost. Check the host and network. Review playback before another command.':error.message;
+    el('handoff').textContent='Host schedule status unknown. Review current state before continuing.';
+    show(message, true);
+    document.dispatchEvent(new CustomEvent('cc-error',{detail:message}));
     el('result').scrollIntoView({block:'nearest'});
   }
   async function run(fn) {
@@ -77,6 +84,13 @@
     el('send').disabled = !el('preset').value || !!library.limits?.[name];
     el('send').textContent = library.limits?.[name] ? 'Preview only' : 'Activate on lights';
     const blockers=[];
+    el('evening').disabled=!state.matched||state.armed||el('rules').children.length>=32;
+    el('handoff').textContent=!state.matched?'Controller approval required.':
+      state.daily!==0?'Host automation blocked · '+(state.daily===null?'Native rule count unknown.':state.daily+' native daily rule(s) enabled.')+
+        ' Keep Native ownership. You can save and simulate drafts. This app cannot disable native timers. Have them disabled independently and review again to verify zero. Switching Off alone does not disable rules.':
+      state.mode===2?'Zero enabled rules verified. Leave Native Timer before arming.':
+      'Zero enabled native rules verified · '+modes[state.mode]+' · '+state.note;
+    if(!state.matched)blockers.push('Review layout approval');
     if(dirty)blockers.push('Save changes first');
     if(state.plan.owner!=='dashboard')blockers.push('Native ownership selected');
     if(!state.plan.rules.some(r=>r.enabled))blockers.push('No enabled windows');
@@ -361,8 +375,24 @@
     }catch{show('Choose a valid simulator schedule file.',true);}
   };
   el('schedule').oninput=edited;
+  on('evening',()=>{
+    addRule({days:[0,1,2,3,4,5,6],enabled:true,start:'17:00',end:'23:00'});
+    edited();
+    el('rules').lastElementChild.querySelector('select').focus();
+  });
   on('add',()=>{addRule();edited();});
-  on('save',()=>send('save',{plan:draftPlan()},'Replace this controller’s local schedule?'));
+  on('save',async()=>{
+    const plan=draftPlan();
+    const response=await request('validate',{plan});
+    if(response.problem){
+      show(response.problem,true);
+      el('result').scrollIntoView({block:'nearest'});
+      return;
+    }
+    // Discard a validation result if inputs changed while it was pending.
+    if(JSON.stringify(plan)!==JSON.stringify(draftPlan()))return show('Draft changed. Save again.',true);
+    await send('save',{plan},'Replace this controller’s local schedule? Automation stays paused.');
+  });
   on('arm',()=>send('arm',{},'Take control from Native Timer for '+state.plan.zone+'? Only arm after checking native timers are disabled. This authorizes physical writes, including current windows and Off actions. Lights turn off at the end. Closing this tab will not pause automation.'));
   let watching=false;
   async function checkHousehold(){

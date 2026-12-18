@@ -21,11 +21,58 @@ def location():
     return root
 
 
+def existing(folder, settings):
+    """Select a verified existing root only. No setup, restore or sample fallback."""
+    filename = "manual-home.json"
+    prefs = lib.LibraryStore(folder)
+    prefs.check()
+    configured = os.environ.get("TRIMLIGHT_HOME_DATA")
+    saved = (folder / filename).exists() or (folder / filename).is_symlink()
+    if saved:
+        record = prefs._load(filename, 16384)
+        if record.get("version") != 1 or not isinstance(record.get("data"), str):
+            raise SystemExit("Invalid manual-home.json. Check the saved launch preference.")
+        path = record["data"]
+        if configured is not None and Path(configured) != Path(path):
+            raise SystemExit("TRIMLIGHT_HOME_DATA differs from the remembered folder. Check your account and path.")
+    else:
+        path = configured if configured is not None else input(
+            "Paste the existing household folder containing .simulator-data: ").strip().strip('"')
+    if not path or path.startswith(("//", chr(92)*2)) or not Path(path).is_absolute():
+        raise SystemExit("Use an absolute local path to the parent of .simulator-data.")
+    root = Path(path)
+    store = lib.LibraryStore(root / ".simulator-data")
+    try:
+        lib.LibraryStore(root).check()
+        store.check()
+        if not root.is_dir() or not store.directory.is_dir() or not any(store.directory.iterdir()):
+            raise SystemExit("No saved library at " + str(store.directory) +
+                             ". Check the domain account and original TRIMLIGHT_HOME_DATA folder.")
+        doc = store.read()["document"]
+    except (OSError, ValueError) as exc:
+        raise SystemExit("Cannot verify existing household. Check private folder permissions and library recovery.") from exc
+    layout = lib.revision(lib.zones(doc["zones"]))
+    if not any(pin.endswith(":"+layout) for pin in settings["pins"]):
+        raise SystemExit("No matching controller approval. Check the original Windows account and household folder.")
+    print("Household", root, len(doc["zones"]), "zones,", doc["zones"][-1]["End"], "bulbs,",
+          len(doc["presets"]), "local presets")
+    if not saved:
+        if input("Verify the folder and counts. Type START to remember this folder and launch: ") != "START":
+            raise SystemExit("Canceled. Nothing saved.")
+        control_center.save_private(folder, filename, dict(version=1, data=str(root)))
+    os.environ.setdefault("TRIMLIGHT_HOME_DATA", str(root))
+    return lib.data_root()
+
+
 def main(args):
     if not sys.stdin.isatty():
         raise SystemExit("Use a private interactive terminal.")
-    root = location()
     folder = Path.home()/".config"/"trimlight-control-center"
+    if args == ["existing"]:
+        settings = control_center.load(folder)
+        existing(folder, settings)
+        return family_host.launch(folder, settings)
+    root = location()
     if args == ["pair"]:
         import home_network as lan
         config = family_host.configuration(folder)

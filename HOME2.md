@@ -1,5 +1,33 @@
 # Trimlight Home 2.0 RC · installation and operations
 
+## Windows daily use and issue #11
+
+**One enabled native daily rule blocks physical host scheduling even when the lights are Off.** The app has no verified, approved way to disable that rule or coordinate two independent writers. Leave ownership on Native. You can still control lights manually, return to Native Timer, save local plans and project their behavior. No native schedule edits are sent.
+
+### Start the existing household
+
+1. Back up using the current working account and data path as described below. Keep the old program and data. Pause automation and stop the previous host before starting this one. Extract the Windows package in a separate private folder and run InstallHome.cmd there once. Use the same Windows account, including the domain. Leave existing background tasks alone and never run two hosts.
+2. Double-click **StartMyHome.cmd**. On first use it takes the current TRIMLIGHT_HOME_DATA if set. Otherwise paste the full original folder path that contains .simulator-data and any .companion-plans. In your working PowerShell window, display just that path with `$env:TRIMLIGHT_HOME_DATA`. Check the displayed path and counts against your records (for this household 18 zones, 387 bulbs and 11 local presets). Type START only if correct. Matching layout alone cannot distinguish two copies of a library.
+3. The shortcut remembers just the path in your private .config/trimlight-control-center/manual-home.json. It never sets up a new library. Missing data, conflicting paths and unapproved layouts stop startup. To correct a path, stop the host, move only manual-home.json aside and reopen the shortcut. TrimlightHome.cmd remains available for initial setup.
+4. Keep the window open. Use your existing password prompts and type ENABLE for simultaneous HTTPS admin when prompted. Use the displayed addresses. For the reported installation, open https://192.168.22.86:8443/ for administration and http://192.168.22.86:5088/ for Family on trusted home Wi-Fi. Keep the same browser profile and origin for photos. Never enter admin secrets on Family HTTP. Do not bypass certificate warnings.
+
+### Phone check
+
+* Use Chrome or Safari directly, allow cookies, open one Family tab and enter your family PIN if set. Tap Refresh. If an administrator disconnected, multiple controllers match, or approval is missing, resolve that once in Control Center. If automation is armed, the administrator must pause it before Family can take control.
+* Preview draws a simulated frame. **Light up** on a supported design or inside its preview requires confirmation and affects the house. If the controller lacks a readable starting effect, close Preview and explicitly use Lights on first. This resumes the last Manual effect, which may be dark. Check readback and then choose Light up. Adjust brightness in Manual. Lights off leaves the rules saved. Return to Native Timer resumes the controller routine when Native ownership and enabled rules are verified.
+* After a confirmed command check both readback and the actual lights. On error, check lights and tap Refresh. Never repeat an uncertain action blindly. A stale review requires fresh confirmation. For locked playback, an administrator must review Dashboard → Playback recovery and reconcile the prior state. Report the ACT stage only. If access expires reopen the exact address and sign in again. Keep one host running on the approved network.
+
+### Administrator schedule check
+
+1. Review current state. Open Schedules → Weekly schedules. Select Native ownership while native rules remain enabled. Choose the local time zone, e.g. America/Chicago. Add daily 5 PM – 11 PM and select a supported preset or reviewed controller effect. Enabled includes it in the draft. Uncheck days to narrow the week. Add other windows as needed. Use different priorities for overlaps. Higher wins.
+2. Simulate weekly draft to see the eight-day projection. Save local plan and review the next action. Saving leaves physical automation paused. The separate test windows and simulator timers never run the house.
+3. If the official app is unavailable, ask Trimlight support for a supported independent way to disable the native rules. Until then stop here. After independent disablement, review again for zero enabled rules, Off or Manual mode, approved layout and no outstanding playback snapshot. Resolve recovery deliberately. Choose Dashboard ownership, save, then explicitly Arm. This may immediately apply an active window. Keep Windows awake. Pause stops future actions without changing current playback. Restart always requires review and rearming. If the host goes down it cannot send Off or notify a disconnected phone. Treat a disconnected page as stale.
+
+### What was reproduced
+
+The original preview only drew a frame and closed. It gave no direct activation choice. A missing starting effect can block a combined transition before dispatch, and generic errors hid the stage. A saved weekly plan with a native rule cannot arm. The old launcher could default to a different folder when launched outside the configured shell. Tests reproduce these conditions with synthetic data. The original phone failure and the browser-specific admin refusal have no captured request or controller trace, so their exact causes remain unknown.
+
+
 This guide supersedes the separate launch instructions in the earlier guides. Use **one host per controller**. Do not run another desktop, Pi, CLI or preview server against the same installation. The integrated server reserves loopback 5003 before discovery, uses one command lock and one scheduler, and reserves the selected private address on 5088 for Family. Another host on a different computer cannot be excluded by a local port lock. Check the controller before every handoff.
 
 ## Preserve the installation first
