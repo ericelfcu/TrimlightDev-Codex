@@ -1,0 +1,121 @@
+<link rel="stylesheet" href="{{ asset_base }}center.css">
+<div id="cc">
+  <aside>
+    <a class="brand" href="#home"><i aria-hidden="true"></i>Trimlight<span>Control Center</span></a>
+    <nav aria-label="Main navigation">
+      <a href="#home">Dashboard</a><a href="#zones">Zone Manager</a><a href="#designs">Preset Library</a>
+      <a href="#studio">Animation Studio</a><a href="#plans">Schedules</a><a href="#preview">Preview</a><a href="#settings">Settings</a>
+    </nav>
+    <small>TRIMLIGHT HOME · 2.0</small>
+  </aside>
+  <main>
+    <div class="cc-row"><h1 id="cc-title">Dashboard</h1><span id="cc-connection">Preview only</span></div>
+    <output id="cc-notice" role="status"></output>
+    <section id="home">
+      <div class="cc-grid">
+        <article><small>INSTALLATION</small><strong id="cc-total">Reading layout…</strong><a href="#zones">Manage zones</a></article>
+        <article><small>PHYSICAL PLAYBACK</small><strong id="cc-current">Not connected</strong><span id="cc-match">Review the lights before changing them.</span></article>
+        <article><small>NEXT WINDOW</small><strong id="cc-next">No local plan loaded</strong><a href="#plans">View schedules</a></article>
+      </div>
+      <div id="cc-live"></div>
+      <div class="cc-row"><h2 id="cc-quick-title">Favorites</h2><a href="#designs">All presets →</a></div>
+      <p id="cc-hint"></p>
+      <div id="cc-favorites" class="cc-grid"></div>
+      <article><h2>Recent activity</h2><ol id="cc-events"></ol></article>
+    </section>
+    <section id="designs" hidden>
+      <div class="cc-row"><input id="cc-search" type="search" aria-label="Search presets" placeholder="Search names, categories, tags…">
+        <select id="cc-filter" aria-label="Filter presets"><option>All</option><option>Favorites</option><option>Static</option><option>Animated</option></select>
+        <select id="cc-source" aria-label="Preset source"><option>All sources</option><option>Local</option><option>Controller</option></select>
+        <select id="cc-category-filter" aria-label="Preset category"><option value="">All categories</option></select>
+        <select id="cc-sort" aria-label="Sort presets"><option value="source">Local first</option><option value="asc">Name A–Z</option><option value="desc">Name Z–A</option></select>
+        <button id="cc-review">Review controller</button><button id="cc-new">New preset</button></div>
+      <p id="cc-sources"></p>
+      <div id="cc-cards" class="cc-grid"></div>
+
+      <details id="cc-shortcuts"><summary>Simulator shortcuts and Christmas editor</summary></details>
+    </section>
+    <section id="zones" hidden>
+      <article><div class="cc-row"><h2>Logical zones</h2><button id="cc-to-map">Map house photos ↓</button></div>
+        <p>Group physical bulb numbers without changing wiring. Use ranges like 1-12, 27-32. Cover every bulb exactly once. Saved designs keep their original numbers.</p>
+        <div id="cc-bands"></div><div id="cc-groups"></div>
+        <div class="cc-row"><button id="cc-add">Add zone</button><button id="cc-merge">Merge selected</button>
+        <button id="cc-undo">Undo</button><button id="cc-revert">Reset draft</button><button id="cc-save-map">Review and save map</button></div>
+        <output id="cc-impact" role="status"></output>
+        <div class="cc-row"><button id="cc-use">Design for selection</button><button id="cc-map-export">Export map</button>
+          <label>Import map<input type="file" accept=".json" id="cc-map-import"></label></div>
+      </article>
+      <div id="cc-mapping"></div>
+      <div id="cc-physical"></div>
+      <details id="cc-zone-tools"><summary>Simulated wiring controls</summary></details>
+    </section>
+    <section id="studio" hidden>
+      <div class="cc-row"><a href="#designs">← Preset Library</a><span>Edits and previews never send lighting commands</span></div>
+      <div id="cc-studio"></div><details id="cc-catalog"><summary>Animation catalog · 197 modes and preview controls</summary></details>
+    </section>
+    <section id="plans" hidden>
+      <article><h2>Weekly lighting</h2><p id="cc-owner">Connect to review your local plan. Native timers are read-only. Try local windows in the simulator below.</p>
+        <p>Target zones by selecting a saved preset with fixed bulb ranges. The rest of the house turns off. Give overlapping windows different priorities. Highest wins.</p></article>
+      <p id="cc-plan-next"></p><div id="cc-weekly"></div>
+      <details><summary>Recent schedule attempts and results</summary><ol id="cc-executions"></ol></details>
+      <article id="cc-test-week">
+        <h2>Simulate eight days</h2>
+        <p>Test local windows without connecting, saving or arming. Choose a starting date. Earlier end times cross midnight. Days refer to the start of each window.</p>
+        <div class="cc-row"><label>First day<input type="date" id="cc-date"></label>
+        <label>Time zone<input id="cc-timezone" value="America/Chicago"></label></div>
+        <div id="cc-windows"></div>
+        <div class="cc-row"><button id="cc-add-window">Add test window</button>
+        <button id="cc-forecast" class="go">Simulate windows</button></div>
+        <output role="status" id="cc-week-result"></output><ol id="cc-agenda"></ol>
+      </article>
+      <details id="cc-timers" open><summary>Simulator only · test daily timers</summary></details>
+    </section>
+    <section id="preview" hidden><details><summary>Test one simulated bulb</summary>
+      <p>All other simulated bulbs go dark. Restore original returns to the first saved simulation.</p>
+      <div class="cc-row"><label>Bulb number <input id="cc-bulb" type="number" min="1" value="1" required></label>
+      <output id="cc-run-name"></output><label>Color <input id="cc-lamp" type="color" value="#ff0000"></label>
+      <button id="cc-isolate" disabled>Preview one bulb</button></div></details>
+      <div id="cc-simulator"></div><details id="cc-sim-status"><summary>Simulator details</summary></details></section>
+    <section id="settings" hidden>
+      <article><h2>Access &amp; approval</h2><p id="cc-access"></p><p>Controller enrollment, login secrets and physical layout approval are restricted to the host computer. Use Control Center setup there. Never paste credentials into an import.</p>
+      <p id="cc-diagnostic"></p><button id="cc-rollback">Review previous library version</button></article>
+      <div id="cc-files"></div>
+    </section>
+    <article id="cc-photo" hidden><h2>House photos · simulated lighting</h2><div class="cc-row" id="cc-photo-tools"></div>
+      <p>Simulation only. Select a saved photograph here. Use Zone Manager to edit its paths.</p>
+      <output id="cc-photo-dirty" role="status"></output>
+      <div class="cc-row"><label>Photograph to display<select id="cc-views"></select></label>
+        <label>Zoom<input id="cc-zoom" type="range" min="1" max="8" step=".25" value="1"></label>
+        <label><input id="cc-numbers" type="checkbox"> Bulb numbers</label>
+        <output id="cc-coverage"></output></div>
+      <div id="cc-photo-edit">
+        <fieldset><legend>Create a new view</legend>
+          <div class="cc-row"><label>New view name<input list="cc-names" id="cc-new-name" maxlength="64" value="Front"></label>
+          <datalist id="cc-names"><option>Front</option><option>North Side</option><option>South Side</option><option>Back</option><option>Garage Detail</option></datalist>
+          <label>Choose a new photograph<input id="cc-image" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
+        </fieldset>
+        <fieldset id="cc-modify" disabled><legend id="cc-selected-title">Edit selected view</legend>
+          <p id="cc-attach" hidden>These paths have no image. Check the original framing before attaching the matching photograph below. Create a new view for any other image.</p>
+          <div class="cc-row"><label>View name<input id="cc-view-name" maxlength="64"></label>
+          <button id="cc-rename-photo">Rename view</button>
+          <label>Replace or attach photo, keeping paths<input id="cc-replace-photo" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
+          <div class="cc-row"><label>Zone to draw on this photo<select id="cc-path"></select></label>
+          <button id="cc-undo-path">Undo path edit</button><button id="cc-clear-path">Clear path</button></div>
+          <p>Tap from lowest to highest bulb number. Add a point at each corner. Zoom and scroll for detail.</p>
+          <details id="cc-keyboard"><summary>Place a point with the keyboard</summary>
+          <div class="cc-row"><label>From left (%)<input id="cc-x" type="number" min="0" max="100" step="0.01" value="50"></label>
+          <label>From top (%)<input id="cc-y" type="number" min="0" max="100" step="0.01" value="50"></label>
+          <button id="cc-add-point">Add point</button></div></details>
+        </fieldset>
+        <div class="cc-row"><button id="cc-save-photos" class="go">Save views</button><button id="cc-reset-photos">Reset photo draft</button></div>
+        <details><summary>Private backup and photo removal</summary>
+          <p>Photos stay in this browser. Export before changing devices or clearing site data.</p>
+          <button id="cc-export-photos">Export views</button>
+          <label>Import backup<input id="cc-import-photos" type="file" accept=".json"></label>
+          <button id="cc-previous-photos">Review previous views</button><button id="cc-delete-photo">Remove photo</button></details>
+      </div>
+      <output id="cc-photo-status" role="status"></output>
+      <div class="photo-scroll"><canvas id="cc-canvas" hidden aria-label="Simulated bulbs over house photo"></canvas></div>
+    </article>
+  </main>
+</div>

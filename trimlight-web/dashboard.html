@@ -7,6 +7,7 @@
     <title>Trimlight Control</title>
     <link rel="stylesheet" href="{{ asset_base }}dashboard.css">
     {% if simulation %}
+    {% if ingress_base %}<meta name="ingress-base" content="{{ ingress_base }}">{% endif %}
     {% if companion_origin %}<meta name="companion-origin" content="{{ companion_origin }}">{% endif %}
     <meta name="csrf-token" content="{{ csrf }}">
     <link rel="stylesheet" href="{{ asset_base }}simulator.css">
@@ -220,7 +221,7 @@
 
     <div class="card">
         <h2>Zone Controls</h2>
-        <p class="subtitle">Control individual sections of your 387 lights.</p>
+        <p class="subtitle">Control individual sections of your lights.</p>
 
         <button class="preset timer-button"
                 id="toggle-zones"

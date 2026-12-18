@@ -23,6 +23,21 @@ PASSWORD = "mobileFixture" * 3
 
 
 class MobileTests(unittest.TestCase):
+    def test_household_changes_and_network_drift(self):
+        phone=self.login()
+        self.access.network_guard=Mock(return_value=True)
+        version=phone.get("/edge/changes",base_url=self.base).json
+        self.connect()
+        updated=phone.get("/edge/changes",base_url=self.base).json
+        self.assertNotEqual(version["session"],updated["session"])
+        self.assertEqual(updated["revision"],self.app.extensions["companion"].adapter().revision)
+        self.access.network_guard.return_value=False
+        self.post(phone,"info",403)
+        self.access.network_guard.assert_called_with(force=True)
+        self.assertEqual(phone.get("/edge/changes",base_url=self.base).status_code,403)
+        self.assertEqual(self.pc.get("/edge/changes",base_url=fixtures.ORIGIN).status_code,200)
+        self.assertFalse(self.api.writes)
+
     def setUp(self):
         self.original = os.environ
         env = patch.object(os, "environ", fixtures.ENV.copy())
@@ -42,7 +57,7 @@ class MobileTests(unittest.TestCase):
         self.access = MobileAccess(HOST, [PHONE], PASSWORD)
         self.origin = self.access.origin
         self.base = self.origin.replace("https:", "http:")
-        self.app = create_companion(api=self.api, mobile=self.access, store=self.store,
+        self.app = create_companion(api=self.api, mobile=self.access, store=self.store, center=True,
                                     plans=Plans(root / "plans"), pause=lambda _: None)
         self.app.testing = True
         self.pc = self.app.test_client()
@@ -261,14 +276,22 @@ class MobileTests(unittest.TestCase):
                 page.click("#edge-discover")
                 page.click("#edge-connect")
                 expect(page.locator("#edge-actual")).to_contain_text("Native timer")
-                page.locator("#edge summary").nth(1).click()
+                page.click('nav a[href="#zones"]')
+                expect(page.locator('#cc-groups > div')).to_have_count(18)
                 expect(page.locator("#edge-zones input[type=checkbox]")).to_have_count(18)
                 for width in (320, 390, 768, 1024):
                     page.set_viewport_size({"width":width, "height":812})
                     self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
                     self.assertTrue(page.locator("#edge").evaluate(
                         "e=>e.scrollWidth<=e.clientWidth+1 && e.getBoundingClientRect().right<=innerWidth+1"))
+                for width in (375, 768):
+                    page.set_viewport_size({"width":width, "height":812})
+                    for view in ("designs","studio","plans","preview","settings","zones","home"):
+                        page.click('nav a[href="#'+view+'"]')
+                        expect(page.locator("#"+view)).to_be_visible()
+                        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width, view)
                 page.set_viewport_size({"width":375, "height":812})
+                page.click('nav a[href="#home"]')
                 page.select_option("#edge-preset", label="CandyCane")
                 page.once("dialog", lambda d: d.dismiss())
                 page.click("#edge-send")
@@ -280,13 +303,31 @@ class MobileTests(unittest.TestCase):
                 expect(page.locator("#edge-actual")).to_contain_text("Manual")
                 page.click("#edge-off")
                 expect(page.locator("#edge-actual")).to_contain_text("Off")
+                page.click('nav a[href="#zones"]')
                 page.locator("#edge-zones input[type=checkbox]").last.check()
                 page.click("#edge-apply")
                 expect(page.locator("#edge-actual")).to_contain_text("Manual")
                 self.assertEqual(fixtures.static_frame(self.api.data["currentEffect"])[-10:], [0x007aff]*10)
+                page.click('nav a[href="#home"]')
                 page.click("#edge-restore")
                 expect(page.locator("#edge-actual")).to_contain_text("Native timer")
                 self.assertEqual(self.api.data["daily"], [dict(enable=True)])
+                before = len(self.api.writes)
+                page.click('nav a[href="#designs"]')
+                page.click("#cc-new")
+                page.fill("#lib-name","Mobile")
+                page.click("#lib-save")
+                expect(page.locator("#lib-message")).to_contain_text("Saved locally")
+                page.click('nav a[href="#designs"]')
+                page.fill("#cc-search","Mobile")
+                page.locator("#cc-cards button",has_text="Edit").click()
+                page.select_option("#lib-base select","2")
+                page.click("#lib-preview")
+                expect(page.locator("#sim-map i")).to_have_count(387)
+                page.click("#lib-save")
+                expect(page.locator("#lib-message")).to_contain_text("Saved locally")
+                page.click('nav a[href="#home"]')
+                self.assertEqual(len(self.api.writes),before)
                 page.click("#edge-logout")
                 expect(page.locator("input[name=password]")).to_be_visible()
                 self.assertFalse(failures, failures)

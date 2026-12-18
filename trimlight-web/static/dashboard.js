@@ -1,9 +1,12 @@
 // An offline page can only use its own API, even if an old tab survives a restart.
-const isSimulation = document.currentScript.getAttribute("src") === "/offline/assets/dashboard.js";
+const ingressBase = document.querySelector('meta[name="ingress-base"]')?.content || '';
+if (ingressBase && (location.protocol !== 'https:' || location.pathname !== ingressBase+'/' ||
+    !/^\/api\/hassio_ingress\/[a-zA-Z0-9_-]{16,256}$/.test(ingressBase))) throw Error('Invalid Ingress path');
+const isSimulation = document.currentScript.getAttribute("src") === ingressBase + "/offline/assets/dashboard.js";
 const apiBase = document.body.dataset.apiBase;
 const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
 if (isSimulation) {
-    if (document.body.dataset.mode !== "offline" || !csrf || apiBase !== "/offline/api/") {
+    if (document.body.dataset.mode !== "offline" || !csrf || apiBase !== ingressBase + "/offline/api/") {
         throw new Error("Invalid simulator configuration");
     }
 } else if (document.currentScript.getAttribute("src") !== "/static/dashboard.js" ||
@@ -194,7 +197,7 @@ function toggleZones() {
 
     panel.hidden = !panel.hidden;
     button.textContent = panel.hidden
-        ? "Show All 18 Zones"
+        ? (isSimulation ? "Show all zones" : "Show All 18 Zones")
         : "Hide Zones";
 
     if (!panel.hidden) {
@@ -225,7 +228,7 @@ async function initializeZoneMode() {
             "reported colors? This may replace a running animation.";
     } else {
         description =
-            "Enter static Zone Control Mode and turn off all 18 zones?";
+            "Enter static Zone Control Mode and turn off all zones?";
     }
 
     try {
@@ -434,13 +437,13 @@ async function loadZones() {
             );
         }
 
-        if (!Array.isArray(data.zones) || data.zones.length !== 18) {
-            throw new Error("Expected 18 zones");
+        if (!Array.isArray(data.zones) || (!isSimulation && data.zones.length !== 18) || !data.zones.length) {
+            throw new Error(isSimulation ? "Check the local wiring layout." : "Expected 18 zones");
         }
 
         const animated = state.controlType === "animated";
 
-        if (!Array.isArray(state.colors) || state.colors.length !== 18) {
+        if (!Array.isArray(state.colors) || state.colors.length !== data.zones.length) {
             throw new Error("Invalid zone colors");
         }
 
@@ -448,7 +451,7 @@ async function loadZones() {
             ? state.disabledZones
             : state.colors.map(color => color.toUpperCase() === "#000000");
 
-        if (!Array.isArray(disabledZones) || disabledZones.length !== 18) {
+        if (!Array.isArray(disabledZones) || disabledZones.length !== data.zones.length) {
             throw new Error("Invalid zone status");
         }
 
@@ -629,6 +632,7 @@ async function loadZones() {
 
             card.append(header, editor);
             container.appendChild(card);
+
         }
 
     } catch (error) {
@@ -704,6 +708,10 @@ async function saveChristmasAnimation() {
         "christmas-animation-message"
     );
 
+    if (window.centerEditor?.unsaved) {
+        message.textContent = "Save your Studio draft before changing Christmas settings.";
+        return;
+    }
     const mode = Number(document.getElementById(
         "christmas-animation-mode"
     ).value);
@@ -747,6 +755,10 @@ async function saveChristmasAnimation() {
 
         if (isSimulation) {
             document.getElementById("christmas-animation-editor").dataset.revision = data.revision;
+            if (window.ccLibrary && !window.centerEditor?.unsaved) {
+                await window.ccLibrary.load(window.ccLibrary.name);
+                await Promise.all([refreshSchedules(), loadAnimationLibrary()]);
+            }
         }
         message.textContent =
             "Saved. Activate Christmas when ready.";
@@ -868,6 +880,18 @@ async function refreshSchedules() {
             });
 
             card.append(header, effect, time, repeat, editButton);
+            if (isSimulation && schedule.repetition && document.getElementById('cc')) {
+                const item=data.effects.find(e=>e.id===schedule.effectId);
+                if(!item || !/^[a-f0-9]{32}$/.test(item.identity)){container.appendChild(card);continue;}
+                const time=t=>[t.hours,t.minutes].map(v=>String(v).padStart(2,'0')).join(':');
+                const draft={version:1,name:item.name,identity:item.identity,start:time(schedule.start),
+                    end:time(schedule.end),repetition:schedule.repetition};
+                const link=document.createElement('a');
+                link.textContent='Export disabled draft for Control Center';
+                link.download='schedule.json';
+                link.href='data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(draft));
+                card.append(link);
+            }
             container.appendChild(card);
         }
 

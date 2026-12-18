@@ -43,3 +43,55 @@ jobs:
                   print(f"::error title=Offline test failure::{test.id()} {detail}")
               print(f"::notice::{result.testsRun} tests, {len(result.skipped)} skipped")
               sys.exit(not result.wasSuccessful() or bool(result.skipped) or not result.testsRun)
+      - name: Build allowlisted household package
+        run: python build_home.py
+      - name: Keep review package
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Trimlight-Home-Windows-and-Pi
+          path: Trimlight-Home-*.zip
+          if-no-files-found: error
+          retention-days: 14
+  managed-home:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build native ARM64 Home Assistant image
+        run: |
+          docker build --platform linux/arm64 -t trimlight-home:test ha_home
+          test "$(docker image inspect --format '{{.Architecture}}' trimlight-home:test)" = arm64
+      - name: Test Ingress and migration with no external network
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp \
+            -v "$PWD/test_ha_home.py:/app/test_ha_home.py:ro" \
+            -v "$PWD/test_trimlight_companion.py:/app/test_trimlight_companion.py:ro" \
+            trimlight-home:test python -B -m unittest -v test_ha_home.AppTests
+  family-webkit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TRIMLIGHT_OFFLINE: "1"
+      TRIMLIGHT_WEBKIT: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r requirements-companion.txt "playwright>=1.50,<2"
+      - run: python -m playwright install --with-deps webkit
+      - name: Check phone flow with WebKit and synthetic controller
+        shell: python {0}
+        run: |
+          import sys, unittest
+          sys.path.insert(0, ".")
+          suite = unittest.defaultTestLoader.loadTestsFromName("test_trimlight_home.HomeTests.test_phone_pin_manual_preview_and_failure")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          for test, trace in result.errors + result.failures:
+              print("::error::" + trace[-1500:].replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D"))
+          sys.exit(not result.wasSuccessful() or bool(result.skipped) or result.testsRun != 1)

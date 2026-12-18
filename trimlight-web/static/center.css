@@ -1,0 +1,96 @@
+body:has(#cc){margin:0;padding:0;background:#0b1220;color:#e9f1fb;font:16px/1.45 system-ui;color-scheme:dark}
+#cc,#cc *{box-sizing:border-box}
+#cc{--accent:#67e7ca;--line:#2a3b52;--paper:#141f30;display:grid;grid-template-columns:224px minmax(0,1fr);min-height:100vh}
+#cc [hidden]{display:none!important}
+#cc aside{background:#101929;padding:32px 18px;border-right:1px solid var(--line)}
+#cc .brand{display:grid;grid-template-columns:44px 1fr;align-items:center;color:white;font-weight:750;font-size:22px;line-height:1.15;margin:0 4px 36px}
+#cc .brand i{grid-row:span 2;width:32px;height:32px;border-radius:50%;background:conic-gradient(#ffcf78,#ec6f98,#9387ff,#50deb6,#ffcf78);box-shadow:0 0 22px #7be3d126}
+#cc .brand span{font-size:14px;font-weight:500;color:#b0bfd2}
+#cc a{color:var(--accent);text-decoration:none}
+#cc nav{display:grid;gap:6px;margin-bottom:44px;position:sticky;top:18px}
+#cc nav a{padding:12px;border-radius:10px;color:#c5d2e4;white-space:nowrap}
+#cc nav a[aria-current]{background:#16423f;color:#94ffe2;font-weight:650}
+#cc main{width:100%;max-width:1360px;margin:auto;margin-top:0;padding:28px clamp(14px,3vw,48px);min-width:0}
+#cc h1,#cc h2,#cc p{margin:0 0 10px}
+#cc h1{font-size:clamp(26px,4vw,36px);color:white;letter-spacing:-.04em}
+#cc h2{font-size:20px}
+#cc :is(p,small,li,label){color:#b6c7dd}
+#cc small{font-size:12px;letter-spacing:.06em}
+#cc article,#cc main>section>details,#cc .card{padding:20px;border-radius:16px;background:var(--paper);border:1px solid var(--line);margin-bottom:16px;overflow-wrap:anywhere}
+#cc article strong{display:block;font-size:19px;margin:8px 0}
+#cc .cc-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));margin-bottom:18px}
+#cc .cc-grid article{margin:0;min-width:0}
+#cc .cc-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:10px 0 18px}
+#cc #cc-title{margin:0 auto 0 0}
+#cc-connection{border:1px solid #2e7569;color:#83efd8;background:#133936;padding:7px 13px;border-radius:22px}
+#cc-connection.live{background:#472f14;color:#ffcb7d;border-color:#89572a}
+#cc :is(input,button,select){font:inherit;max-width:100%;min-width:0;min-height:44px}
+#cc :is(article,.cc-row) :is(button,input,select){padding:9px 12px;border:1px solid #415675;border-radius:9px;background:#1b2e46;color:white}
+#cc button,#cc summary{cursor:pointer}
+#cc summary{padding:6px 0;font-weight:600}
+#cc :is(button,a):hover{filter:brightness(1.22)}
+#cc :disabled{cursor:default;opacity:.65}
+#cc fieldset:disabled{opacity:1}
+#cc button.go,#cc #cc-new,#cc #cc-save-map{background:var(--accent);color:#07201e;border:none;font-weight:650}
+#cc button.physical{border-color:#d9934a;color:#ffcc92}
+#cc #cc-search{flex:1 1 210px}
+#cc .strand,#cc-bands{display:flex;gap:4px;overflow:hidden;padding:10px 0}
+#cc .strand i{width:12px;height:12px;flex:none;border-radius:50%;box-shadow:0 0 10px currentColor;background:currentColor}
+#cc-bands i{height:14px;border-radius:4px}
+#cc output:not(:empty){display:block;overflow-wrap:anywhere}
+#cc-notice:not(:empty),#cc-impact{padding:12px 0;color:#ffd591}
+#cc-groups>div{display:grid;grid-template-columns:auto 1fr 1fr 1fr;gap:10px;border-bottom:1px solid var(--line);padding:14px 0;align-items:end}
+#cc-groups label{display:grid;min-width:0;font-size:14px}
+#cc-groups .cc-row{grid-column:2/-1;margin:0}
+#cc #cc-canvas{display:block;width:100%;touch-action:manipulation;border-radius:12px}
+#cc #sim-tag{position:static}
+#cc #edge{margin-top:12px}
+#cc :focus-visible{outline:3px solid #86eff5;outline-offset:3px}
+#cc .cc-extra{margin:10px 0}
+#cc #lib-targets label{display:flex;align-items:center;gap:6px}
+#cc #lib-targets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))}
+#cc #edge[data-live=yes] small{color:#ffca8b}
+#cc #cc-events{padding-left:20px}
+#cc #cc-events li{margin:8px 0}
+@media(max-width:850px){
+ #cc{display:block}
+ #cc aside{padding:10px 12px;position:sticky;top:0;z-index:35;border-bottom:1px solid var(--line)}
+ #cc .brand{display:flex;font-size:18px;gap:8px;margin:0 0 6px}
+ #cc .brand i{width:21px;height:21px}
+ #cc nav{display:flex;overflow:auto;margin:0;position:static}
+ #cc nav a{font-size:15px;padding:12px 10px}
+ #cc aside small{display:none}
+ #cc main{padding:10px}
+ #cc article,#cc .card,#cc main>section>details{padding:13px}
+ #cc-groups>div{grid-template-columns:auto 1fr}
+ #cc-groups label{grid-column:2}
+ #cc [id]{scroll-margin-top:110px}
+ #cc :is(input,select,button){font-size:16px!important}
+}
+#cc .cc-row>*{max-width:100%;min-width:0;overflow-wrap:anywhere}
+#cc input[type=file]{display:block;width:100%}
+#cc-events:empty::before{content:"No recent controller activity";color:#b6c7dd}
+#cc [aria-invalid=true]{outline:2px solid #ff9a88}
+#cc #cc-favorites{margin-bottom:20px}
+#cc .strand{padding-inline:5px}
+#cc .photo-scroll{overflow:auto;max-height:72vh;overscroll-behavior:contain}
+#cc #cc-canvas{max-width:none;cursor:crosshair}
+#cc #cc-photo-status{color:#ffda95;margin:10px 0}
+#cc #cc-photo{min-width:0}
+#cc #cc-photo-tools{background:var(--paper);padding:8px 0;position:sticky;top:0;z-index:3}
+#cc #cc-photo-tools label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#cc #cc-agenda li{margin-bottom:8px;overflow-wrap:anywhere}
+#cc #cc-test-week label{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#cc #cc-windows>.cc-row{padding:10px 0;border-bottom:1px solid var(--line)}
+#cc #cc-sources{color:var(--accent)}
+#cc #lib-sections .lib-zone{border-left:3px solid var(--accent)}
+#cc #cc-photo-status:not(:empty){padding:8px 0}
+@media(max-width:850px){#cc #cc-photo-tools{position:static}}
+#cc-photo fieldset{min-width:0;border:1px solid var(--line);border-radius:12px;margin:14px 0;padding:14px}
+#cc-photo legend{font-weight:650;color:var(--accent);overflow-wrap:anywhere}
+#cc #cc-photo-dirty:not(:empty),#cc #cc-attach{background:#463117;color:#ffe1ad;padding:12px;border-radius:8px}
+#cc #cc-photo label{display:grid;gap:4px}
+#cc #cc-photo .cc-row{align-items:end}
+#cc #cc-photo .cc-row>label{flex:1 1 180px}
+#cc #cc-photo .cc-row>label:has(input[type=checkbox]){display:flex;align-items:center}
+#cc #cc-photo input[type=checkbox]{width:22px}

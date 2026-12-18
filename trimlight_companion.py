@@ -1,4 +1,5 @@
 """Opt-in dashboard integration. No credential reads, network or timers on import."""
+from collections import deque
 from datetime import datetime, timezone
 import os
 import re
@@ -41,7 +42,63 @@ def native_effects(data):
     return result
 
 
+def scheduled_target(record, rule, data):
+    identity = rule["identity"]
+    if identity == "off":
+        return dict(mode=0,effect=None), None
+    if identity.startswith("native:"):
+        _, number, digest = identity.split(":")
+        number = int(number)
+        saved = native_effects(data).get(number)
+        check(saved and lib.revision(saved) == digest,
+              "Controller preset changed. Select its reviewed definition again.")
+        return manual(clean_effect(saved)), number
+    effect = preset(record,identity)
+    if "brightness" in rule:
+        effect = clean_effect(dict(effect,brightness=rule["brightness"]))
+    return manual(effect), None
+
+
+def native_entry(number, saved, layout):
+    """Project a reviewed device/get entry, without exposing arbitrary API fields."""
+    name = saved.get("name")
+    entry = dict(id=number, name=name if isinstance(name,str) else str(number),
+                 playable=False, local=None)
+    try:
+        effect = clean_effect(saved)
+    except (ValueError, EdgeError):
+        missing = [k for k in ("category","mode","speed","brightness") if k not in saved]
+        if saved.get("category")==0:
+            missing.extend(k for k in ("pixelLen","reverse") if k not in saved)
+        elif saved.get("category")==1 and not saved.get("pixels"):
+            missing.append("pixels")
+        entry["reason"] = ("Missing " + ", ".join(missing) if missing else
+                           "Unsupported mode, animation settings or incomplete color segments")
+        return entry
+    entry["playable"] = True
+    entry["scheduleID"] = f"native:{number}:{lib.revision(saved)}"
+    # Unknown settings cannot be assumed to be metadata for an editable copy.
+    if saved.keys() - effect.keys() - {"id", "name"}:
+        return entry
+    local = dict(Mode=effect["mode"], Speed=effect["speed"], Brightness=effect["brightness"])
+    if effect["category"] == 0:
+        local.update(Type="Builtin", PixelLen=effect["pixelLen"], Reverse=effect["reverse"])
+    else:
+        if any(p.keys() - {"index","color","count","disable"} for p in saved["pixels"]):
+            return entry
+        pixels = effect["pixels"]
+        local.update(Type="Pattern", Colors=[f'#{p["color"]:06X}' for p in pixels])
+        if all(p["count"] == pixels[0]["count"] and not p["disable"] for p in pixels):
+            local["BulbsPerColor"] = pixels[0]["count"]
+        else:
+            local["Segments"] = [[p["count"],p["disable"]] for p in pixels]
+    if compile_live(local, layout) == effect:
+        entry["local"] = local
+    return entry
+
+
 FIELDS = {
+    "validate": ("plan",),
     "info": (), "discover": (), "connect": ("key",), "disconnect": (), "status": (),
     "pause": (), "arm": (), "save": ("plan",), "restore": (), "forget": (), "resume": (),
     "mode": ("mode",), "preset": ("identity",), "native": ("id",),
@@ -54,12 +111,15 @@ class Companion:
     def __init__(self, controller, plans):
         self.edge = controller
         self.plans = plans
+        self.manual_disconnect = False
         self.session = secrets.token_hex(16)
         self.armed = None
         self.backup = self.last = self.original_settings = None
         self.note = "Automation paused."
         self.disabled = False
+        self.trusted = None
         self.generation = 0
+        self.history = deque(maxlen=32)
 
     def available(self):
         if offline() or os.environ.get("TRIMLIGHT_LIVE") != "1":
@@ -73,13 +133,20 @@ class Companion:
         def rejected(error):
             return jsonify(error=str(error)), 409
 
+        @app.get("/edge/changes")
+        def changes():
+            with lock:
+                sim = adapter()
+                return jsonify(generation=self.generation, revision=sim.revision if sim else None,
+                               session=self.session)
+
         @app.post("/edge/api/<operation>")
         def operation(operation):
             data = request_object()
             fields = FIELDS[operation]
             if operation != "info":
                 fields += ("session",)
-            if operation not in ("info","discover","connect","disconnect","status","pause"):
+            if operation not in ("info","discover","connect","disconnect","status","pause","validate"):
                 fields += ("state","revision","planRevision","confirm")
             if operation == "disconnect" and self.shared:
                 fields += ("generation",)
@@ -87,7 +154,7 @@ class Companion:
             if "confirm" in fields:
                 check(data["confirm"] is True, "Review and confirm the operation.")
             with lock:
-                if self.shared:
+                if self.mobile:
                     self.mobile.recheck()
                 check(self.available(), "Live access disabled.")
                 if operation != "info":
@@ -95,6 +162,7 @@ class Companion:
                 if operation == "disconnect":
                     if self.shared:
                         check(data["generation"] == self.generation, "State changed. Review before disconnecting.")
+                    self.manual_disconnect = True
                     self.pause("Disconnected. No lighting change sent.")
                     self.edge.selected = None
                     self.session = secrets.token_hex(16)
@@ -105,7 +173,8 @@ class Companion:
                     return jsonify(message=self.note)
                 sim = adapter()
                 if operation == "info":
-                    return jsonify(session=self.session, key=self.edge.selected, armed=bool(self.armed),
+                    return jsonify(family=getattr(self,"family_url",None),session=self.session, key=self.edge.selected, armed=bool(self.armed),
+                                   shared=self.shared, generation=self.generation, backup=self.backup is not None,
                                    recovery=sim is None, note=self.note)
                 check(sim is not None, "Recover the local library first.")
                 if operation == "discover":
@@ -121,11 +190,36 @@ class Companion:
                         raise
                     self.session = secrets.token_hex(16)
                     return jsonify(**dict(result, session=self.session))
+                if operation == "validate":
+                    try:
+                        automation.validate(data["plan"])
+                    except EdgeError as error:
+                        return jsonify(problem=str(error))
+                    return jsonify(problem=None)
                 if operation == "status":
                     return jsonify(**self.status(sim))
                 with storage.exclusive(store.directory):
                     store.verify(sim.record)
-                    return jsonify(**self.execute(sim, operation, data))
+                    try:
+                        result = self.execute(sim, operation, data)
+                    except ActivationError as error:
+                        self.record(str(error))
+                        raise
+                    self.record(operation + " · " + result["message"])
+                    return jsonify(**result)
+
+    def record(self, message):
+        self.history.appendleft(dict(time=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                     message=message))
+
+    def limits(self, sim):
+        blocked = {}
+        for name, raw in sim.document["presets"].items():
+            try:
+                compile_live(raw, sim.zones)
+            except (EdgeError, ValueError):
+                blocked[name] = "Preview only · motion with partial coverage or more than 30 segments"
+        return blocked
 
     def remember(self, actual, data):
         if self.backup is None:
@@ -145,10 +239,47 @@ class Companion:
         row, data = self.edge.read()
         plan = self.plans.read(self.edge.selected)
         actual = playback(data)
+        # Mirror ACT-01 without sending a mode switch. A separate authorized
+        # Manual action can establish a readable baseline on some controllers.
+        needs_manual = False
+        if actual["mode"] != 1:
+            try:
+                clean_effect(data.get("currentEffect"))
+                needs_manual = not all(isinstance(data.get(k), list) for k in ("daily", "effects"))
+            except (ValueError, EdgeError):
+                needs_manual = True
         native = native_effects(data)
-        return dict(session=self.session, key=self.edge.selected, name=row["name"], firmware=row["firmware"],
+        rows = data.get("effects")
+        references = []
+        for i, effect in enumerate(rows if isinstance(rows,list) else []):
+            saved = effect if isinstance(effect,dict) else {}
+            uid = saved.get("id")
+            if type(uid) is int and uid in native:
+                continue
+            references.append(dict(name=saved.get("name") if isinstance(saved.get("name"),str)
+                                   else f"Unnamed entry {i+1}",
+                                   id=uid if type(uid) in (str,int) else None,
+                                   playable=False,local=None,reference=True,
+                                   reason="Missing ID or unsupported ID format or range"))
+
+        matches = []
+        if actual["mode"] == 1:
+            for name, raw in sim.document["presets"].items():
+                try:
+                    if compile_live(raw, sim.zones) == actual["effect"]:
+                        matches.append(name)
+                except (EdgeError, ValueError):
+                    pass
+        upcoming = automation.next_change(plan, datetime.now(timezone.utc))
+        try:
+            executions = self.plans.recent(self.edge.selected)
+        except (OSError,ValueError,EdgeError):
+            executions = None
+        return dict(matches=matches, needsManual=needs_manual, upcoming=upcoming, history=list(self.history), executions=executions,
+                    session=self.session, key=self.edge.selected, name=row["name"], firmware=row["firmware"],
                     state=self.review_token(data), generation=self.generation, shared=self.shared, mode=actual["mode"], effect=actual["effect"],
-                    native=[dict(id=i, name=str(e.get("name", i))[:80]) for i,e in native.items()],
+                    native=[native_entry(i, e, sim.zones) for i,e in native.items()],
+                    references=references, reported=len(rows) if isinstance(rows,list) else None,
                     daily=active_native(data), plan=plan, planRevision=lib.revision(plan), note=self.note,
                     revision=sim.revision, armed=bool(self.armed), backup=self.backup is not None,
                     canResume=self.can_resume(data),
@@ -160,6 +291,7 @@ class Companion:
         self.generation += 1
         self.armed = None
         self.note = note
+        self.record(note)
 
     def execute(self, sim, op, body):
         check(not self.armed, "Pause dashboard schedules before a manual command.")
@@ -191,7 +323,7 @@ class Companion:
                 plan = automation.validate(body["plan"])
             for rule in plan["rules"]:
                 if rule["enabled"]:
-                    preset(sim.record, rule["identity"])
+                    scheduled_target(sim.record, rule, data)
             if op == "save":
                 self.plans.save(key, plan, body["planRevision"])
                 return dict(message="Local plan saved. Automation remains paused.")
@@ -199,6 +331,7 @@ class Companion:
                   "Save dashboard ownership and at least one enabled rule first.")
             check(self.backup is None, "Restore or discard the playback snapshot before arming.")
             self.safe_owner(data)
+            check(not self.trusted or self.trusted(force=True),"Home network changed. Review before arming.")
             self.armed = dict(revision=sim.revision, plan=body["planRevision"],
                               state=state_hash(data), occurrence=None)
             self.note = "Armed. Checking weekly windows every 30 seconds."
@@ -220,7 +353,10 @@ class Companion:
             native = bounded(body["id"], 255)
             saved = native_effects(data).get(native)
             check(saved is not None, "Native effect missing.")
-            target = manual(clean_effect(saved))
+            try:
+                target = manual(clean_effect(saved))
+            except (EdgeError, ValueError):
+                raise EdgeError("Controller preset definition incomplete or unsupported. No command sent.") from None
         elif op == "zones":
             target = manual(paint(actual, sim.zones, body["changes"]))
         elif op == "brightness":
@@ -268,6 +404,7 @@ class Companion:
 
     def schedule(self, now):
         arm = self.armed
+        check(not self.trusted or self.trusted(force=True),"Home network changed. Automation paused.")
         record = self.store.read()
         plan = self.plans.read(self.edge.selected)
         check(lib.revision(record) == arm["revision"] and lib.revision(plan) == arm["plan"],
@@ -275,6 +412,8 @@ class Companion:
         try:
             row, data = self.edge.read()
         except EdgeError:
+            if not self.note.startswith("Disconnected"):
+                self.record("Disconnected · automation suspended. Read checks only.")
             self.note = "Disconnected. Retrying reads only until identity and state match."
             return
         self.safe_owner(data)
@@ -284,11 +423,23 @@ class Companion:
         if current == arm["occurrence"]:
             return
         if current:
-            target = manual(preset(record, plan["rules"][current[0]]["identity"]))
+            target, native = scheduled_target(record,plan["rules"][current[0]],data)
         else:
-            target = dict(mode=0, effect=None)
+            target, native = dict(mode=0, effect=None), None
+        actual = playback(data)
         self.generation += 1
-        result = self.edge.apply(row, data, target)
+        action = "window "+str(current[0]+1) if current and target["mode"] else "Off"
+        self.plans.log(self.edge.selected,"Checking "+action+" · if interrupted, review playback")
+        try:
+            result = self.edge.apply(row, data, target, native)
+        except ActivationError as error:
+            if error.attempted:
+                self.last = None
+                self.remember(actual, data)
+            self.plans.log(self.edge.selected,"Failed "+action+" · review controller before rearming")
+            raise
+        self.plans.log(self.edge.selected,"Readback verified · "+action)
+        self.record("Schedule · verified " + action)
         arm.update(state=state_hash(result), occurrence=current)
 
     def run(self):
@@ -297,7 +448,7 @@ class Companion:
             self.tick()
 
 
-def create_companion(*, store=None, plans=None, api=None, pause=None, mobile=None):
+def create_companion(*, store=None, plans=None, api=None, pause=None, mobile=None, center=False):
     enabled()
     pins = {}
     for pair in os.environ.get("TRIMLIGHT_EDGE_PINS", "").split():
@@ -310,7 +461,7 @@ def create_companion(*, store=None, plans=None, api=None, pause=None, mobile=Non
         edge.pause = pause
     service = Companion(edge, plans or automation.Plans())
     service.mobile = mobile
-    service.shared = mobile is not None
-    app = _dashboard(store, service, mobile)
+    service.shared = mobile is not None or center
+    app = _dashboard(store, service, mobile, center)
     app.extensions["companion"] = service
     return app

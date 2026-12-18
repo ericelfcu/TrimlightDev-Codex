@@ -1,0 +1,40 @@
+[Unit]
+Description=Trimlight Home household lighting
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+User=trimlight
+Group=trimlight
+WorkingDirectory=/opt/trimlight/current
+Environment=HOME=/var/lib/trimlight
+Environment=TRIMLIGHT_HOME_DATA=/var/lib/trimlight/house
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+StateDirectory=trimlight
+StateDirectoryMode=0700
+LoadCredential=administrator:/etc/trimlight/administrator
+ExecStart=/opt/trimlight/current/.venv/bin/python -B home_service.py run
+ExecStartPost=/opt/trimlight/current/.venv/bin/python -B home_service.py ready
+ExecStop=/opt/trimlight/current/.venv/bin/python -B home_service.py stop
+TimeoutStartSec=100
+Restart=on-failure
+RestartSec=45
+TimeoutStopSec=60
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

@@ -1,5 +1,7 @@
 # Trimlight Companion — controlled live operation
 
+Use the [Control Center launcher](CONTROL_CENTER.md#installation) for v1.0. The manual launcher instructions below remain available.
+
 The opt-in Companion serves one installation on **http://127.0.0.1:5003/**.
 The original [offline launcher](OFFLINE.md) on port 5002 has no Edge routes.
 Use a separate terminal for Companion. Never change the simulator's offline
@@ -74,7 +76,7 @@ launchers on loopback. Never forward their ports or publish a tunnel.
 ## Controlled connection and lighting test
 
 1. Open the loopback address above. Check the local wiring order, names and
-   counts. This release supports the Phase 3 geometry of 18 contiguous zones
+   counts. The original installation has 18 contiguous zones
    and 387 bulbs. Names and boundaries come from your library. Never approve
    a sample layout unless independently verified. Another installation needs
    its own account, checkout, local library, credentials and controller pins.
@@ -301,3 +303,24 @@ Install the test dependencies listed in the CI workflow, including Chromium,
 and run `python -m unittest discover -v`. Tests use a fake Edge, temporary
 libraries and plans, an intercepted browser and synthetic credentials.
 Never run an unattended hardware smoke test. CI has no live secrets.
+
+### Controller presets in the unified library
+
+Connection and read-only state review use the existing device/get effects
+list. There is no independently verified single-effect definition fetch in
+this integration. device/effect/view is a lighting command. It is used only
+for confirmed activation by saved ID, never to fill missing fields.
+
+The library keeps native IDs separate from local identities. Local copies
+require a validated definition that compiles back to the same normalized
+playback parameters. Built-ins retain mode, speed, brightness, pixel length
+and direction. Custom patterns keep their ordered colors and bulb grouping.
+Variable lengths or disabled groups use v2 Segments, one [count, disabled]
+pair per color. In Studio, 3, x2, 4 means three bulbs, two disabled bulbs,
+then four bulbs. Only trailing zero-count padding is normalized away.
+
+An unsupported field prevents copying. An incomplete or unsupported playback
+definition also blocks activation when readback cannot be verified. No colors
+or timing are inferred from names or current playback. Availability depends
+on the actual per-entry response. No claim is made that all firmware versions
+return full saved definitions or that factory and user designs are distinguishable.

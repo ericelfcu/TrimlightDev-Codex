@@ -218,15 +218,15 @@ def scale(rgb, brightness):
     return sum((((rgb >> shift) & 255) * brightness // 255) << shift for shift in (16, 8, 0))
 
 
-def static_frame(effect):
+def static_frame(effect, size=BULBS):
     check(effect["category"] == 1 and effect["mode"] == 0, "Partial changes require static lighting.")
     colors = expand(effect)
-    return [scale(colors[i % len(colors)], effect["brightness"]) for i in range(BULBS)]
+    return [scale(colors[i % len(colors)], effect["brightness"]) for i in range(size)]
 
 
-def encode_frame(frame):
+def encode_frame(frame, size=BULBS):
     """Lossless run encoding only. Do not approximate a pattern that won't fit."""
-    check(len(frame) == BULBS, "Incorrect physical bulb count.")
+    check(len(frame) == size, "Incorrect physical bulb count.")
     result = pattern([])
     runs = result["pixels"]
     for value in frame:
@@ -239,21 +239,26 @@ def encode_frame(frame):
 
 def compile_live(raw, layout):
     effect = lib.compile_preset(raw, layout)
-    if not effect.get("overrides"):
+    size = layout[-1]["End"]
+    if not effect.get("overrides") and not effect.get("targets"):
         return clean_effect(effect)
-    frame = static_frame(effect)
-    for region in effect["overrides"]:
+    frame = static_frame(effect, size)
+    for region in effect.get("overrides", ()):
         start, count = region["start"], region["count"]
-        frame[start:start + count] = static_frame(region["effect"])[:count]
-    return encode_frame(frame)
+        frame[start:start + count] = static_frame(region["effect"], count)
+    if "targets" in effect:
+        selected = lib.bulbs_in(effect["targets"], size)
+        frame = [c if i in selected else 0 for i, c in enumerate(frame, 1)]
+    return encode_frame(frame, size)
 
 
 def paint(actual, layout, changes):
     check(isinstance(changes, list) and 1 <= len(changes) <= len(layout), "Select at least one zone.")
-    frame = [0] * BULBS
+    size = layout[-1]["End"]
+    frame = [0] * size
     if len(changes) != len(layout) and actual["mode"] != 0:
         check(actual["mode"] == 1, "Partial changes require static Manual mode or Off.")
-        frame = static_frame(actual["effect"])
+        frame = static_frame(actual["effect"], size)
     seen = set()
     for item in changes:
         check(isinstance(item, dict) and set(item) == {"zone", "color", "brightness"}, "Invalid zone settings.")
@@ -263,7 +268,7 @@ def paint(actual, layout, changes):
         row = layout[n - 1]
         value = scale(lib.color(item["color"]), bounded(item["brightness"], 255))
         frame[row["Start"]-1:row["End"]] = [value] * row["Count"]
-    return encode_frame(frame)
+    return encode_frame(frame, size)
 
 
 def active_native(data):

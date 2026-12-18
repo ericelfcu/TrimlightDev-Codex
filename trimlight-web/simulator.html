@@ -2,7 +2,7 @@
 <div id="sim-pending" role="status"></div>
 <div id="sim-error" role="alert"></div></div>
 <section id="sim" aria-label="Lighting simulator">
-<h2>18 zones · 387 bulbs</h2>
+<h2>Lighting layout</h2>
 <p>Bulbs in wiring order. Select a zone to highlight it. Motion is approximate. Saved presets and house settings survive playback resets and restarts.</p>
 <div class="tools">
 <button data-mode="0">Off</button><button data-mode="1">Manual</button>
@@ -33,7 +33,7 @@
 </div>
 <p>Choose Timer to test the schedules below. The clock starts paused. Animation playback is independent.</p>
 </section>
-<link rel="stylesheet" href="/offline/assets/library.css">
+<link rel="stylesheet" href="{{ asset_base }}library.css">
 <section id="library" class="card" aria-labelledby="lib-title">
   <div class="lib-head"><h2 id="lib-title">Preset studio</h2><small id="lib-source">Local simulator</small></div>
   <p id="lib-message" role="status">Loading library…</p>
@@ -50,12 +50,24 @@
     <div class="lib-grid">
       <label>Preset name<input id="lib-name" maxlength="64"></label>
       <label>Description<input id="lib-description" maxlength="512"></label>
-      <label>Layout<select id="lib-type"><option value="Pattern">Repeating pattern</option><option value="Zones">Color per zone</option></select></label>
+      <label>Layout<select id="lib-type"><option value="Pattern">Repeating pattern</option><option value="Zones">Color per zone</option><option value="Builtin">Built-in animation</option></select></label>
     </div>
+    <div id="lib-builtin-fields" class="lib-grid" hidden>
+      <label>Animation<select id="lib-builtin"></select></label>
+      <label>Pixel length<input type="number" min="1" max="90" id="lib-length" value="10"></label>
+      <label>Reverse direction<input type="checkbox" id="lib-reverse"></label>
+      <span>Whole house only. Preview illustrates movement, not firmware colors.</span>
+    </div>
+    <p>Chase moves your sequence in the named direction. Breath fades brightness, Stars twinkles individual lights, Strobe flashes and Solid Fade blends colors. Built-in animations use illustrative colors.</p>
     <div id="lib-base" class="lib-grid"></div>
     <details>
       <summary>Zone colors and independent effects</summary>
       <p>Set a base color per zone in the zone layout. Enable an override to run a separate effect inside that zone. Use two or more colors to see chase motion.</p>
+      <h3>Logical zone animations</h3>
+      <p>These settings follow fixed bulb numbers. Each range starts its sequence at the first bulb and takes priority over wiring overrides. Mixed motion is simulation only.</p>
+      <div class="lib-bar"><select id="lib-section" aria-label="Logical zone"></select><button id="lib-add-section">Add zone effect</button></div>
+      <div id="lib-sections"></div>
+      <h3>Wiring run overrides</h3>
       <div id="lib-overrides"></div>
     </details>
     <div class="lib-bar">
@@ -64,14 +76,14 @@
       <span>Preview leaves saved settings unchanged.</span>
     </div>
     <details>
-      <summary>House configuration · 18 zones</summary>
-      <p>Edit names and bulb counts. Ranges follow wiring order and must total 387. Reset playback before changing an active zone layout.</p>
+      <summary>House configuration</summary>
+      <p>Edit names and bulb counts. Ranges follow wiring order and must retain the installation total. Reset playback before changing an active zone layout.</p>
       <div id="lib-house"></div>
       <div class="lib-bar"><output id="lib-total"></output><button id="lib-layout">Save zones</button></div>
     </details>
     <details>
       <summary>Import, export and backups</summary>
-      <p>Choose lighting-only JSON files. Do not include credentials. House import replaces the zone layout and six named presets, retaining other presets. Library import replaces all definitions. Each change keeps one previous version.</p>
+      <p>Choose lighting-only JSON files. Do not include credentials. House import replaces the zone layout and incoming named presets, retaining other presets. Library import replaces all definitions. Each change keeps one previous version.</p>
       <div class="lib-bar">
         <label>zones.json<input id="lib-zones" type="file" accept=".json"></label>
         <label>presets.json<input id="lib-presets" type="file" accept=".json"></label>
@@ -86,4 +98,4 @@
     </details>
   </fieldset>
 </section>
-<script defer src="/offline/assets/library.js"></script>
+<script defer src="{{ asset_base }}library.js"></script>

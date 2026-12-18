@@ -30,3 +30,7 @@ animation-preview-session*.json
 /.library-*/
 /.trimlight-storage.lock
 /.companion-plans/
+
+# Private Control Center exports
+*.tlbackup
+/Trimlight-Home-*.zip

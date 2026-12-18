@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{ csrf }}">
+<title>Trimlight Home setup</title>
+<link rel="stylesheet" href="setup.css"><script defer src="setup.js"></script>
+</head>
+<body>
+<main>
+<small>HOME ASSISTANT · ADMINISTRATOR</small>
+<h1>Trimlight Home</h1>
+{% if ready %}
+<a href="{{ prefix }}/">Open Control Center →</a>
+<section><h2>Household backup</h2>
+<p>Includes preset and zone history and all local schedule plans. Export photos separately from Zone Manager. Use a full encrypted Home Assistant backup for credentials and approvals.</p>
+<button id="backup">Download verified archive</button></section>
+{% if family %}
+<section><h2>Family Home</h2>
+{% if pin %}<a href="{{ prefix }}/house/">Open Family Home →</a>
+{% else %}<p>Only listed household accounts can join. Set a shared PIN, then restart this app.</p>
+<label>Family PIN (6–12 digits)<input type="password" id="pin" inputmode="numeric" autocomplete="off"></label>
+<label>Repeat PIN<input type="password" id="repeat" inputmode="numeric" autocomplete="off"></label>
+<button id="savepin">Save PIN</button>{% endif %}</section>
+{% endif %}
+<section><h2>Physical controller</h2>
+{% if approved %}<p>Controller approval saved. Automation stays paused after every restart. Review native timers before considering dashboard ownership.</p>
+{% elif enrolled %}
+<p>Stop the Windows host first. Compare the controller name and every bulb range. Approval permits future physical controls. No timer edits or lighting actions are sent by setup.</p>
+<button id="discover">Read available controllers</button>
+<ol id="zones"></ol><div id="devices"></div>
+{% else %}
+<p>Optional. You can preview and edit without connecting. Only enroll on your trusted Home Assistant HTTPS address. Do not put secrets in app options or logs.</p>
+<label>Client ID<input id="client" type="password" autocomplete="off"></label>
+<label>Client secret<input id="secret" type="password" autocomplete="off"></label>
+<button id="enroll">Store account on this host</button>
+{% endif %}
+</section>
+{% else %}
+<section><h2>Bring your home from Windows</h2>
+<p>Choose the verified .tlbackup file. Review the counts before importing. Existing Windows files stay in place. Photos require a separate transfer.</p>
+<label>Household archive<input id="archive" type="file" accept=".tlbackup"></label>
+<button id="inspect">Review archive</button>
+<p id="summary"></p><button id="restore" hidden>Import this household</button>
+</section>
+{% endif %}
+<output role="status" id="notice"></output>
+</main></body></html>

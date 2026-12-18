@@ -177,6 +177,57 @@ class CompilerTests(unittest.TestCase):
 
 
 class CompanionTests(unittest.TestCase):
+    def test_schedule_stops_on_lost_home_network(self):
+        self.connect()
+        self.send("save",plan=self.plan())
+        self.service.trusted=Mock(side_effect=[True,False])
+        self.send("arm")
+        self.service.tick(datetime(2026,1,5,7,tzinfo=timezone.utc))
+        self.assertFalse(self.api.writes)
+        self.assertIsNone(self.service.armed)
+        self.assertIn("network changed",self.service.note)
+
+    def test_native_schedule_identity_and_off_priority(self):
+        state=self.connect()
+        native=state["native"][0]["scheduleID"]
+        plan=self.plan()
+        base=plan["rules"][0]
+        plan["rules"]=[dict(base,identity=native),
+                       dict(base,identity="off",priority=1,start="23:00",end="23:59")]
+        self.send("save",plan=plan)
+        self.send("arm")
+        self.service.tick(datetime(2026,1,5,4,tzinfo=timezone.utc))
+        self.assertIn(("view",7),self.api.writes)
+        self.service.tick(datetime(2026,1,5,5,tzinfo=timezone.utc))
+        self.assertEqual(self.api.writes[-1],("mode",0))
+        self.post("pause")
+        self.api.data["effects"][0]["name"]="Replacement"
+        self.send("arm",409)
+        self.assertFalse(self.service.armed)
+
+    def test_holiday_schedule_persistence_and_priority(self):
+        self.connect()
+        plan=self.plan()
+        rule=plan["rules"][0]
+        plan["rules"]=[dict(rule,first="2026-12-24",last="2027-01-01",annual=True,
+                            days=list(range(7)),priority=i,brightness=100+i) for i in range(24)]
+        self.send("save",plan=plan)
+        self.start()
+        self.assertEqual(self.connect()["plan"],plan)
+        now=datetime(2029,1,2,7,tzinfo=timezone.utc)
+        self.service.tick(now)
+        self.assertFalse(self.api.writes)
+        self.send("arm")
+        self.service.tick(now)
+        self.assertEqual(self.api.writes[-1][1]["brightness"],123)
+        self.service.tick(now)
+        self.assertEqual(len(self.api.writes),2)
+        self.service.tick(now.replace(hour=8))
+        self.assertEqual(self.api.writes[-1],("mode",0))
+        self.start()
+        self.assertIn("verified · Off",self.connect()["executions"][0]["message"])
+        self.assertFalse(self.service.armed)
+
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -224,6 +275,52 @@ class CompanionTests(unittest.TestCase):
         res=self.client.post("/offline/api/library/"+op,base_url=ORIGIN,
                              json=dict(revision=lib.revision(self.store.read()),**body))
         self.assertEqual(res.status_code,200,res.data)
+
+    def test_native_collection_roundtrip_and_unsupported(self):
+        name = "Christmas " + "A"*85
+        custom = dict(pattern([255,0xff0000],brightness=22,mode=4,speed=10),id=0,name=name)
+        for pixel in custom["pixels"]:
+            pixel["count"] = 3
+        builtin = dict(category=0,mode=179,pixelLen=6,reverse=False,speed=0,brightness=41,id=255,name=name)
+        unknown = dict(custom,id=12,futureParameter="omit")
+        missing = dict(custom,id=13)
+        del missing["speed"]
+        self.api.data["effects"] = [custom,builtin,unknown,missing]
+        reviewed = self.connect()
+        entries = reviewed["native"]
+        self.assertEqual([entry["id"] for entry in entries],[0,255,12,13])
+        self.assertTrue(all(entry["name"] == name for entry in entries))
+        for entry,source in zip(entries,[custom,builtin]):
+            self.assertEqual(compile_live(entry["local"],lib.samples()["zones"]),clean_effect(source))
+        self.assertEqual(entries[0]["local"]["BulbsPerColor"],3)
+        self.assertTrue(entries[2]["playable"])
+        self.assertIsNone(entries[2]["local"])
+        self.assertNotIn("futureParameter",json.dumps(entries))
+        self.assertFalse(entries[3]["playable"])
+        self.assertIsNone(entries[3]["local"])
+        self.send("native",409,id=13,actual=reviewed)
+        self.assertFalse(self.api.writes)
+
+    def test_native_count_discrepancy(self):
+        self.api.data["effects"]=[dict(pattern([1]),id=i,name="Winter") for i in range(23)]
+        self.api.data["effects"].append(dict(id="23",name="Winter"))
+        result=self.connect()
+        self.assertEqual(result["reported"],24)
+        self.assertEqual(len(result["native"]),23)
+        self.assertEqual(result["references"][0]["id"],"23")
+        self.assertFalse(result["references"][0]["playable"])
+        self.assertFalse(self.api.writes)
+
+    def test_native_changed_between_review_and_activation(self):
+        reviewed = self.connect()
+        self.api.data["effects"][0]["pixels"][0]["color"] = 99
+        self.send("native",409,id=7,actual=reviewed)
+        self.assertFalse(self.api.writes)
+        updated = self.post("status")
+        self.assertEqual(updated["native"][0]["local"]["Colors"],["#000063"])
+        self.api.data["effects"] *= 2
+        self.post("status",409)
+        self.assertFalse(self.api.writes)
 
     def test_no_startup_access_session_and_security(self):
         self.service.tick()

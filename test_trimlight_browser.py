@@ -87,7 +87,36 @@ class BrowserTests(unittest.TestCase):
 
         self.run_dashboard(check)
 
-    def run_dashboard(self, scenario=None):
+    def test_center_preview_without_transport(self):
+        from playwright.sync_api import expect
+        def check(page, new_tab, expected_errors):
+            expect(page.locator("#edge")).to_have_count(0)
+            page.click('nav a[href="#designs"]')
+            page.click("#cc-new")
+            page.fill("#lib-name","North")
+            page.select_option("#lib-type","Builtin")
+            page.select_option("#lib-builtin","179")
+            page.check("#lib-reverse")
+            page.click("#lib-preview")
+            expect(page.locator("#sim-restore")).to_be_enabled()
+            page.click("#lib-save")
+            expect(page.locator("#lib-message")).to_contain_text("Saved locally")
+            second = new_tab()
+            second.click('nav a[href="#studio"]')
+            second.select_option("#lib-list","North")
+            expect(second.locator("#lib-reverse")).to_be_checked()
+            expect(second.locator("#lib-builtin")).to_have_value("179")
+            second.select_option("#lib-type","Pattern")
+            second.select_option("#lib-base select","3")
+            second.click("#lib-save")
+            expect(second.locator("#lib-message")).to_contain_text("Saved locally")
+            second.click('nav a[href="#designs"]')
+            second.select_option("#cc-filter","Animated")
+            expect(second.locator("#cc-cards")).to_contain_text("North")
+            expect(second.locator("#cc-cards button.physical")).to_have_count(0)
+        self.run_dashboard(check,center=True)
+
+    def run_dashboard(self, scenario=None, *, center=False):
         from playwright.sync_api import sync_playwright, expect
 
         temp = TemporaryDirectory()
@@ -96,7 +125,7 @@ class BrowserTests(unittest.TestCase):
 
         def restart():
             with patch.object(os, "environ", ENV.copy()):
-                return create_dashboard(store=LibraryStore(root)).test_client()
+                return create_dashboard(store=LibraryStore(root),center=center).test_client()
 
         client = restart()
         real_open, real_io = os.open, io.open

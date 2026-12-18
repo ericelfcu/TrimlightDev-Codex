@@ -1,5 +1,6 @@
 """Explicit home-network launcher. Never imported by the standard launchers."""
 import argparse
+from contextlib import contextmanager
 from getpass import getpass
 import os
 from pathlib import Path
@@ -11,17 +12,13 @@ from trimlight_edge import enabled
 from trimlight_mobile import MobileAccess
 
 
-def launch(access, executable):
-    from waitress import create_server
-
+@contextmanager
+def gateway(access, executable):
+    access.check_network()
     binary = Path(executable)
-    if not binary.is_absolute() or not binary.is_file():
+    if (str(executable).replace(chr(92), "/").startswith("//")
+            or not binary.is_absolute() or not binary.is_file()):
         raise ValueError("Supply the absolute path to the trusted Caddy executable.")
-    app = create_companion(mobile=access)
-    # Reserve the loopback backend before starting the only LAN listener.
-    server = create_server(app, host="127.0.0.1", port=5003, threads=6,
-                           clear_untrusted_proxy_headers=True, expose_tracebacks=False,
-                           max_request_body_size=65536, max_request_header_size=16384)
     # Pass neither API keys nor dashboard passwords to the proxy. Never put
     # the per-process gateway marker on disk, in argv, or in proxy logs.
     allowed = {"SYSTEMROOT", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
@@ -39,18 +36,31 @@ def launch(access, executable):
                 pass
             else:
                 raise RuntimeError("Caddy failed to start. Check the IP, Caddy version and port.")
+            yield proxy
+        finally:
+            if proxy.poll() is None:
+                proxy.terminate()
+
+
+
+def launch(access, executable):
+    from waitress import create_server
+
+    app = create_companion(mobile=access, center=True)
+    # Reserve the loopback backend before starting the only LAN listener.
+    server = create_server(app, host="127.0.0.1", port=5003, threads=6,
+                           clear_untrusted_proxy_headers=True, expose_tracebacks=False,
+                           max_request_body_size=65536, max_request_header_size=16384)
+    try:
+        with gateway(access, executable) as proxy:
             threading.Thread(target=server.run, daemon=True).start()
             threading.Thread(target=app.extensions["companion"].run, daemon=True).start()
             print("Phone address:", access.origin + "/")
             print("PC address: http://127.0.0.1:5003/   Stop both with Ctrl+C.")
             proxy.wait()
             raise RuntimeError("Caddy stopped. Restart to restore mobile access.")
-        finally:
-            if proxy.poll() is None:
-                proxy.terminate()
-            server.close()
-
-
+    finally:
+        server.close()
 def main():
     parser = argparse.ArgumentParser(description="Enable private Wi-Fi access for this run only.")
     parser.add_argument("--enable-mobile", action="store_true", required=True)

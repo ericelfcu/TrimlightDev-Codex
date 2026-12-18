@@ -183,21 +183,26 @@ class Controller:
     def _current(self):
         return self._manual if self._switch == 1 else self._scheduled
 
-    def frame(self, tick=0):
+    def frame(self, tick=0, size=BULBS, *, catalog=False):
         """Return packed RGB values in wiring order at an explicit animation tick."""
         if type(tick) is not int or tick < 0:
             raise ValueError("Expected a nonnegative integer tick")
         effect = self._current()
         if not effect:
-            return [0] * BULBS
-        frame = self._render(effect, tick, BULBS)
+            return [0] * size
+        frame = self._render(effect, tick, size, catalog)
         for region in effect.get("overrides", ()):
             start, count = region["start"], region["count"]
-            frame[start:start+count] = self._render(region["effect"], tick, count)
+            frame[start:start+count] = self._render(region["effect"], tick, count, catalog)
+        if "targets" in effect:
+            selected = [0] * size
+            for first, last in effect["targets"]:
+                selected[first-1:last] = frame[first-1:last]
+            return selected
         return frame
 
     @staticmethod
-    def _render(effect, tick, size):
+    def _render(effect, tick, size, catalog=False):
         colors = expand(effect)
         brightness = effect["brightness"]
         offset = 0
@@ -205,6 +210,28 @@ class Controller:
             phase = tick * (effect["speed"] + 1) // 128
             if effect["category"] == 0:
                 offset = -phase if effect.get("reverse", False) else phase
+            elif catalog:
+                # Deterministic local illustrations keyed to the packaged
+                # mode names. The device's timing curve is not known.
+                mode = effect["mode"]
+                if mode == 6:
+                    brightness = brightness * abs(24 - phase % 48) // 24
+                elif mode == 15:
+                    brightness = brightness if phase % 4 < 2 else 0
+                elif mode == 16:
+                    first = (phase // 16) % len(colors)
+                    a, b = colors[first], colors[(first+1) % len(colors)]
+                    f = phase % 16
+                    colors = [sum(((((a>>s)&255)*(16-f) + ((b>>s)&255)*f)//16)<<s for s in (0,8,16))]
+                elif mode == 5:
+                    colors = [colors[i % len(colors)] if ((i*37 + phase*17) % 31) < 8 else 0
+                              for i in range(size)]
+                else:
+                    offset = -phase if mode in (2,8,12) else phase
+                    if mode in (3,4,9,10,13,14):
+                        direction = -1 if mode in (4,10,14) else 1
+                        colors = [colors[(abs(i-size//2)-phase*direction) % len(colors)] for i in range(size)]
+                        offset = 0
             elif effect["mode"] == 2:
                 brightness = brightness * abs(phase % 510 - 255) // 255
             else:
