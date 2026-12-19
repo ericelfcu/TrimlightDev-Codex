@@ -4,12 +4,12 @@ from pathlib import Path
 import signal
 import threading
 
-from .platform import open_engine, enroll, migrate
+from .platform import open_engine, enroll, migrate, backup, restore_household
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["serve","enroll","migrate","status","admin"])
+    parser.add_argument("action", choices=["serve","enroll","migrate","status","admin","backup","restore-household"])
     parser.add_argument("--root",type=Path,default=Path.home()/".trimlight-v2")
     parser.add_argument("--mode",choices=["practice","observe","control"],default="practice")
     parser.add_argument("--archive",type=Path)
@@ -20,6 +20,10 @@ def main():
     engine=open_engine(args.root,args.mode)
     if args.action == "migrate":
         return migrate(engine,args.archive,args.plan)
+    if args.action == "backup":
+        return backup(engine,args.archive)
+    if args.action == "restore-household":
+        return restore_household(engine,args.archive)
     if args.action == "status":
         with engine.session() as state:
             print("Scheduling:",state["authority"],"Recent:",state["history"][:5])

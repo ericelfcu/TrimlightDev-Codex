@@ -100,3 +100,47 @@ class ClockTests(unittest.TestCase):
             self.assertFalse(s["authority"])
         with self.assertRaises(ValueError):
             migrate(self.engine,file,SIM)
+
+    def test_trusted_backup_never_resumes(self):
+        from v2.platform import backup,restore_household
+        self.start()
+        self.engine.tick()
+        file=self.root/"v2.archive"
+        backup(self.engine,file)
+        with self.assertRaises(FileExistsError):
+            backup(self.engine,file)
+        other=Engine(self.root/"other",Simulator())
+        restore_household(other,file)
+        with other.session() as s:
+            self.assertEqual(s["record"],self.record)
+            self.assertFalse(s["authority"])
+            self.assertIsNone(s["review"])
+        with self.assertRaises(ValueError):
+            restore_household(other,file)
+
+    def test_read_budget(self):
+        self.start()
+        self.sim.read=Mock(side_effect=TimeoutError())
+        self.engine.tick()
+        self.assertEqual(self.sim.read.call_count,3)
+
+    def test_fake_edge(self):
+        from test_trimlight_companion import Fake,KEY
+        from v2.platform import Physical
+        api=Fake()
+        api.data.update(daily=[dict(id=i,enable=False) for i in range(2)],calendar=[])
+        edge=Physical(api,True)
+        edge.pause=lambda _:None
+        engine=Engine(self.root,edge,lambda:self.t)
+        with engine.session() as s:
+            s.update(record=self.record,pin=KEY,plan=self.plan,review=digest(api.data))
+            engine.save(s)
+        with engine.session() as s:
+            engine.approve(s)
+        self.t+=timedelta(seconds=5)
+        engine.tick()
+        engine.tick()
+        self.assertEqual([item[0] for item in api.writes],["mode","preview"])
+        self.t+=timedelta(hours=4)
+        engine.tick()
+        self.assertEqual(api.writes[-1],("mode",0))

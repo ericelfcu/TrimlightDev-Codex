@@ -139,10 +139,13 @@ def command(e,s,b,user,mode):
         if s["authority"] or s["pending"]:
             abort(409)
         r=s["record"]
+        doc_groups=r["document"].get("groups") or lib.initial_groups(lib.zones(r["document"]["zones"]))
         r["document"]=lib.change(r["document"],"project",dict(groups=b["groups"],
                                    motions=r["document"].get("motions",{})))
         # Physical preset segments stay fixed even when logical groups change.
-        s["designs"]={}
+        if any(a["ranges"]!=b["ranges"] for a,b in zip(
+                doc_groups,b["groups"])) or len(doc_groups)!=len(b["groups"]):
+            abort(409)
     elif op=="favorite":
         identity=b["identity"]
         if identity not in s["record"]["identities"].values():
@@ -153,7 +156,19 @@ def command(e,s,b,user,mode):
         if b.get("confirm") is not True or mode=="observe" or s["pending"]:
             abort(403)
         row,data=e.review(s,True)
-        target,native=scheduled_target(s["record"],dict(identity=b["identity"]),data)
+        if b.get("adjust") is True:
+            target=playback(data)
+            if target["mode"]!=1 or "brightness" not in b:
+                abort(400)
+            native=None
+        elif "zone" in b:
+            from trimlight_edge import paint
+            layout=lib.zones(s["record"]["document"]["zones"])
+            index=lib.number(b["zone"],0,len(layout)-1)
+            target=dict(mode=1,effect=paint(playback(data),layout,[dict(zone=index+1,color=b["color"],brightness=b["level"])]))
+            native=None
+        else:
+            target,native=scheduled_target(s["record"],dict(identity=b["identity"]),data)
         if "brightness" in b:
             if target["mode"]!=1:
                 abort(400)

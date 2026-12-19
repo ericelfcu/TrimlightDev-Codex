@@ -83,3 +83,60 @@ class HouseholdTests(unittest.TestCase):
         rev=self.login("bob")
         self.assertEqual(self.post("delete",revision=rev,source="Candy",name="Candy",confirm="Candy").status_code,403)
         self.assertEqual(self.post("edit",revision=rev,source="Candy",name="Candy",draft=draft).status_code,403)
+
+    def test_browser(self):
+        import shutil
+        from playwright.sync_api import sync_playwright, expect
+        errors=[]
+        def handle(route):
+            req=route.request
+            if not req.url.startswith(ORIGIN+"/"):
+                errors.append("network")
+                route.abort()
+                return
+            res=self.client.open(req.url[len(ORIGIN):],base_url=ORIGIN,method=req.method,data=req.post_data,
+                headers={k:v for k,v in req.headers.items() if k in ("content-type","origin","x-csrf")})
+            if res.status_code>=400 and res.status_code!=401:
+                errors.append((req.url,res.status_code))
+            route.fulfill(status=res.status_code,headers=dict(res.headers),body=res.data)
+            res.close()
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=shutil.which("chromium"),
+                args=["--disable-background-networking","--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND"])
+            page=browser.new_page(viewport={"width":360,"height":780},offline=True,service_workers="block")
+            page.on("pageerror",lambda err:errors.append(str(err)))
+            page.on("dialog",lambda d:d.accept())
+            page.route("**/*",handle)
+            page.set_default_timeout(5000)
+            page.goto(ORIGIN)
+            def click(text):
+                page.get_by_role("button",name=text,exact=True).click()
+            page.get_by_label("Account").fill("admin")
+            page.get_by_label("Password").fill(PASSWORD)
+            click("Sign in")
+            page.get_by_label("Installed bulbs").fill("24")
+            page.get_by_label("Zone name").fill("Front")
+            page.get_by_label("Bulbs",exact=True).fill("24")
+            click("Save layout")
+            click("Create")
+            page.get_by_label("Preset name").fill("Winter")
+            click("Add color")
+            expect(page.get_by_text("24 bulbs",exact=False)).to_be_visible()
+            click("Save preset")
+            click("Edit")
+            page.get_by_label("Movement").select_option("1")
+            expect(page.get_by_text("Motion sketch only",exact=False)).to_be_visible()
+            click("Save preset")
+            click("Activate")
+            expect(page.get_by_text("Brightness 128 / 255 · Mode 1")).to_be_visible()
+            click("Schedules")
+            click("Add window")
+            click("Save window")
+            expect(page.get_by_role("button",name="Disable",exact=True)).to_be_visible()
+            for width in (360,390,768,1280):
+                page.set_viewport_size({"width":width,"height":820})
+                for name in ("Home","Presets","Create","Schedules","Settings"):
+                    click(name)
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"),(width,name))
+            self.assertEqual(errors,[])
+            browser.close()

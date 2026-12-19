@@ -8,6 +8,7 @@ import sqlite3
 import threading
 import time
 
+from trimlight_edge import TransportFailure
 import trimlight_library as lib
 import trimlight_storage as storage
 import trimlight_week as week
@@ -123,7 +124,7 @@ class Engine:
             try:
                 row, data = self.controller.read()
                 break
-            except (OSError, TimeoutError, ConnectionError):
+            except (OSError, TransportFailure):
                 if delay == 3:
                     raise
         if automated and (not safe(data) or digest(data) != s["review"]):
@@ -139,11 +140,13 @@ class Engine:
         self.save(s)
 
     def dispatch(self, s, target, native, row, data, when=None):
-        if s["pending"] or digest(data) != s["review"] or not safe(data):
+        if not getattr(self.controller,"writable",True) or s["pending"] or digest(data) != s["review"] or not safe(data):
             raise ValueError("Review playback and native timers")
         stamp = self.clock().timestamp()
         if when and (not s["authority"] or not 0 <= stamp - when < 60):
             raise ValueError("Event expired")
+        if stamp < s["cursor"]:
+            raise ValueError("Clock moved backwards")
         s["pending"] = dict(target=target, when=when, native=native)
         s["cursor"] = max(s["cursor"], stamp)
         if not when:
@@ -182,7 +185,12 @@ class Engine:
                 return
             instant = self.clock()
             last = datetime.fromtimestamp(s["cursor"], UTC)
-            if instant <= last:
+            if instant < last:
+                s.update(authority=False, held="Clock moved backwards. Check time synchronization.")
+                self.note(s,s["held"])
+                self.save(s)
+                return
+            if instant == last:
                 return
             try:
                 if instant - last > timedelta(days=2):
