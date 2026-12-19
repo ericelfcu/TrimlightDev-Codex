@@ -71,6 +71,9 @@ def _jpeg(image):
                                         for j in (i+5,i+7)):
                 return False
             frame = True
+        elif marker == 0xe2 and length >= 16 and data[i+4:i+16] == b"ICC_PROFILE\0":
+            # Browser canvas exports may carry a color profile (APP2).
+            pass
         elif marker not in (0xe0,0xdb,0xc4,0xdd,0xee):
             return False
         i+=length+2

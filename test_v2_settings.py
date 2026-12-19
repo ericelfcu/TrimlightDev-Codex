@@ -147,7 +147,6 @@ class SettingsTests(unittest.TestCase):
                 failures.append("unexpected network request")
                 route.abort()
                 return
-            if req.post_data and "settings.photo" in req.post_data:print("BODY",req.post_data[:600])
             res=client.open(req.url[len(ORIGIN):],base_url=ORIGIN,method=req.method,data=req.post_data,
                 headers={k:v for k,v in req.headers.items() if k in ("content-type","origin","x-csrf")})
             if res.status_code>=400 and res.status_code!=401:
@@ -180,7 +179,6 @@ class SettingsTests(unittest.TestCase):
             canvas.click(position={"x":100,"y":30})
             click("Save photograph and paths")
             page.wait_for_timeout(300)
-            print("DEBUG",failures,page.locator("#error").inner_text())
             expect(page.get_by_role("button",name="Front view",exact=True)).to_be_visible(timeout=500)
             page.get_by_text("Backups and recovery",exact=True).click()
             click("Create backup")
