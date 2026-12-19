@@ -37,9 +37,10 @@ sudo systemctl mask caddy.service caddy-api.service
 sudo apt-get update
 sudo apt-get install -y caddy avahi-daemon
 sudo systemctl enable --now avahi-daemon
+sudo ss -ltnp
 ```
 
-For installation and future upgrades, choose the exact newly downloaded filename. Run these commands in the Pi SSH shell. Keep each extracted tree for rollback.
+Confirm the stock proxy is not listening on ports 80 or 443. For installation and future upgrades, choose the exact newly downloaded filename. Run these commands in the Pi SSH shell. Keep each extracted tree for rollback.
 
 ```sh
 cd ~/trimlight-inbox
@@ -152,3 +153,85 @@ sudo trimlight stop
 ```
 
 Use these independently. Restart signs everyone out. Stop disables the lighting server across reboot and resets startup to observation, leaving backups enabled. Neither changes physical mode. Use observe again to start. If startup repeatedly fails, inspect local logs privately, confirm time/address, available disk, credentials and installed revision, fix the problem and use `sudo systemctl reset-failed trimlight-v2 trimlight-https` before starting observation. Never paste private journals, archives or proxy configuration into support chats.
+
+## 6 · Backups and disaster recovery
+
+The systemd timer runs at 03:15 local time with up to five minutes jitter, including a catch-up after downtime. It runs without controller credentials or a network. Default retention is the most recent 14 successful daily snapshots. Manual, portable and pre-upgrade files are separate and not pruned. Watch disk space and check timer failures. Set a daily count of 1–365, for example:
+
+```sh
+echo KEEP=30 | sudo tee /etc/trimlight-v2/retention
+sudo systemctl start trimlight-backup.service
+sudo journalctl -u trimlight-backup -n 10 --no-pager
+sudo trimlight backup
+sudo ls -lt /var/lib/trimlight-v2/snapshots
+```
+
+A local SSD backup cannot protect against SSD or Pi loss. Keep encrypted off-device copies and periodically test restore. On the Pi, with no pending commands, create an export for disaster recovery or return to Windows. This creates a new private file rather than overwriting an earlier export.
+
+```sh
+umask 077
+snapshot=$(sudo trimlight portable) &&
+out=$(mktemp "$HOME/trimlight-export-XXXXXXXX.json") &&
+sudo -u trimlight-v2 cat "$snapshot" > "$out" &&
+sudo trimlight restore-test < "$out" &&
+sha256sum "$out"
+```
+
+Check the counts. The rehearsal uses a separate temporary private database and does not switch the running household. Never transport an unresolved write to clear it. Keep the printed basename and SHA256. On Windows in PowerShell:
+
+```powershell
+$file = Read-Host 'Exact trimlight-export-XXXXXXXX.json basename'
+if ($file -notmatch '^trimlight-export-[A-Za-z0-9]{8}\.json$') { throw 'Check filename' }
+$copy = Join-Path $HOME $file
+if (Test-Path $copy) { throw 'Choose a fresh destination' }
+scp "trimlight:$file" $copy
+if ($LASTEXITCODE) { throw 'Transfer failed' }
+if ((Get-FileHash -Algorithm SHA256 $copy).Hash -ne (Read-Host 'SHA256 printed by the Pi').Trim()) { throw 'Hash mismatch' }
+```
+
+Protect the result with disk encryption and a restricted account. Clean up the transfer copies after verification. A portable copy excludes Edge credentials and cannot restore the Pi certificate authority. A new Pi needs fresh enrollment and distribution of its own CA. Keep the release package independently of temporary Actions storage.
+
+**Pi recovery:** For a new SSD install the package and use the import steps with the trusted portable archive. To recover on the same Pi, first stop all writers and resolve any uncertainty, retain a copy of the current data, and use the following in the directory containing the chosen verified transfer. This leaves the original edge folder available for investigation.
+
+```sh
+read -r -p 'Verified private backup path: ' file
+sudo trimlight restore-test < "$file"
+```
+
+Only after checking the results and accepting loss of edits since the snapshot:
+
+```sh
+sudo trimlight stop &&
+sudo systemctl stop trimlight-backup.timer trimlight-backup.service &&
+sudo mv -T /var/lib/trimlight-v2/edge "/var/lib/trimlight-v2/previous-$(date +%s)" &&
+sudo trimlight import < "$file"
+```
+
+If any step fails keep the saved directories, do not run control. Review permissions and accounts again. Repeat enrollment if required, then observation, identity verification and explicit cutover. An older backup restores older passwords and permissions. Change or revoke them before granting household access.
+
+**Windows fallback:** If you need the latest Pi edits, first stop family use, resolve pending work, run `sudo trimlight stop`, then export the final portable copy and transfer it as above. If the Pi has failed, isolate it so it cannot restart while Windows controls the lights. Use a fresh Windows directory in a private PowerShell window. The old desktop shortcut always targets the old database.
+
+```powershell
+Set-Location C:\TrimlightDev\Trimlight-V2-Household
+$copy = Read-Host 'Full verified portable JSON path'
+$dest = "$HOME\Trimlight-V2-Recovered"
+if (Test-Path $dest) { throw 'Use an empty recovery destination' }
+$py = '.\.venv\Scripts\python.exe'
+& $py -B -m v2 restore-household --mode observe --root $dest --archive $copy
+if ($LASTEXITCODE) { throw 'Restore failed. Stop.' }
+& $py -B -m v2 serve --mode observe --root $dest
+```
+
+Use http://127.0.0.1:8765 locally, with your existing Windows vault entry or fresh Windows enrollment. Verify the controller and wiring again. Only when the Pi is stopped, close observation and deliberately use the same serve command with `--mode control`. If no Pi edits need saving, the original untouched Windows installation is an alternative after stopping the Pi. Do not run both.
+
+## 7 · Upgrade and rollback
+
+Record the active release with `readlink /opt/trimlight-v2/current`. Check health, resolve pending work and take an off-device backup first. Inform other users and stop new commands. Follow section 1 with the new reviewed checksum and filename, skipping OS setup. Versioned code and offline wheels are staged separately. On a change of version, the installer disables both services, stops the backup timer, creates a verified upgrade backup with the outgoing software, and requires the incoming code to validate the database before switching the current symlink. It leaves controller service stopped in observation configuration. Check `sudo trimlight check`, then `sudo trimlight observe`, health and controller review. Repeat explicit manual cutover. No native mode or scheduling changes are performed by the installer.
+
+To roll back code, repeat section 1 with the saved previous tarball and checksum. Do not manually point old code at an incompatible database. An unknown schema or failed backup stops the operation. Check the current link, logs and timer state. If the link did not change, start observation with the current compatible version and re-enable the timer with `sudo systemctl enable --now trimlight-backup.timer`. If data rollback is necessary, use the previous version's compatible pre-upgrade snapshot and isolated recovery procedure. Keep the failed database and all newer backups.
+
+## Deployment review and limits
+
+The Windows lighting logic and native controller write formats are unchanged. The service has no physical scheduler worker. The gateway is a separate identity, has no Edge credential and supplies a private marker to a loopback-only backend. Exact HTTPS origins, secure host cookies, CSRF and authorization remain enforced. Background backup jobs have no network access. Root, the service account and users with filesystem or sudo access remain trusted. Same-host process locking does not coordinate the vendor app or a second host. Health checks are on demand. There is no external outage notification.
+
+CI exercises real ARM64 Debian containers and Windows with synthetic households, a local TLS test backend and simulated service management. It does not prove PID 1 startup, reboot, mDNS, firewall behavior, mobile trust enrollment, actual device readback or your data. Test those items before relying on the Pi. Do not grant scheduling authority.

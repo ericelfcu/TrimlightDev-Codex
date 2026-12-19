@@ -1,13 +1,13 @@
 #!/bin/sh
 set -eu
+test -f /.dockerenv && test -f /src/deploy/pi/ci.sh || exit 1
 test "$(uname -m)" = aarch64
 python3 --version
 cat /etc/debian_version
 /usr/lib/systemd/systemd --version
 caddy version
 # Never use the runner's system manager. This container has no external network.
-printf '#!/bin/sh\nexit 0\n' >/usr/bin/systemctl
-chmod 755 /usr/bin/systemctl
+test "$(systemctl --version | head -1)" = "isolated CI stub"
 cd /src
 python3 -B deploy/pi/package.py "$1" /wheels /out
 cd /out
