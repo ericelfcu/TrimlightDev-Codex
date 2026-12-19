@@ -64,6 +64,26 @@ jobs:
         with:
           name: Trimlight-V2-Manual
           path: Trimlight-V2-Practice.zip
+      - name: Check Windows household package and launcher offline interlock
+        if: matrix.os == 'windows-latest'
+        shell: python {0}
+        run: |
+          import os, subprocess, sys, tempfile, zipfile
+          subprocess.run([sys.executable,"deploy/v2/package.py","Trimlight-V2-Household.zip"],check=True)
+          with tempfile.TemporaryDirectory(prefix="Live Household ") as folder:
+              with zipfile.ZipFile("Trimlight-V2-Household.zip") as bundle:
+                  bundle.extractall(folder)
+              subprocess.run([sys.executable,"-m","venv","--system-site-packages","--without-pip",".venv"],cwd=folder,check=True)
+              result=subprocess.run(["cmd.exe","/d","/c","StartTrimlight.cmd"],cwd=folder,
+                  input="x",capture_output=True,text=True,timeout=30,env=dict(os.environ,TRIMLIGHT_OFFLINE="1"))
+              if result.returncode!=1 or "Offline safety flag present" not in result.stdout:
+                  raise RuntimeError("Launcher did not reach the expected offline refusal: "+result.stdout+result.stderr)
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows-latest'
+        with:
+          name: Trimlight-V2-Household
+          path: Trimlight-V2-Household.zip
+          if-no-files-found: error
       - name: Build allowlisted household package
         run: python build_home.py
       - name: Keep review package

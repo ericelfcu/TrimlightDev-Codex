@@ -18,7 +18,7 @@ def info(e, s, user):
     result = dict(preferences={**DEFAULTS, **member.get("preferences", {})},
                   shortcuts=s.get("shortcuts", []), photos=s.get("photos", []))
     if member["admin"]:
-        result["members"] = [dict(name=name, admin=x["admin"], disabled=x.get("disabled", False))
+        result["members"] = [dict(name=name, admin=x["admin"], liveAccess=x.get("liveAccess") is True, disabled=x.get("disabled", False))
                              for name, x in s["users"].items()]
     return result
 
@@ -164,16 +164,22 @@ def command(e, s, b, user, mode):
         reset(member,b["password"])
     elif not member["admin"]:
         abort(403)
-    elif op in ("reset","enable","role"):
+    elif op in ("reset","enable","role","liveAccess"):
         name=b["name"]
         if name==user or b.get("confirm") is not True:
             abort(403)
         other=s["users"][name]
+        if op=="liveAccess":
+            if mode!="control" or other["admin"] or other.get("disabled") or type(b.get("allow")) is not bool:
+                abort(403)
+            other["liveAccess"]=b["allow"]
+            message="Granted live lighting" if b["allow"] else "Revoked live lighting"
         if op=="reset":
             reset(other,b["password"])
         if op=="role":
             require(type(b["admin"]) is bool, "Select a role.")
             other["admin"]=b["admin"]
+            other["liveAccess"]=False
         if op=="enable":
             other["disabled"]=False
         other["token"]=secrets.token_hex(16)

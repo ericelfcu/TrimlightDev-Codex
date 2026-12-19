@@ -199,6 +199,7 @@ def prepare_live(root, archive):
                  native=[], nativeRaw=[], conflict=True, cursor=0, baseline=None,
                  authority=False, approvedWiring=None)
     for u in saved["users"].values():
+        u.pop("liveAccess",None)
         u["token"] = secrets.token_hex(16)
     validate_state(saved)
     dest = root / "edge"

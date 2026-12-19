@@ -55,6 +55,10 @@ def personal_owner(s):
     return s.get("playbackOwner")
 
 
+def permitted(member):
+    return not member.get("disabled") and (member["admin"] or member.get("liveAccess") is True)
+
+
 def manual_read(e,s):
     lib.require(not s["authority"] and not s["pending"] and s.get("approvedWiring")
                 and s["review"], "Review and verify the controller in Settings first.")
@@ -88,7 +92,7 @@ def activate(e,s,b,user,mode):
     if practice:
         row,data = e.review(s,True)
     else:
-        if mode!="control" or not s["users"][user]["admin"]:
+        if mode!="control" or not permitted(s["users"][user]):
             abort(403)
         row,data=manual_read(e,s)
         lib.require(data["switchState"]==1 and identity!="off",

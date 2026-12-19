@@ -87,6 +87,14 @@ function membersSettings(parent) {
     note(card,(m.admin?"Administrator":"Family member")+(m.disabled?" · disabled":""));
     if(m.name===state.user)continue;
     const actions=row(card);
+    if(state.mode==="control"&&!m.admin&&!m.disabled){
+      note(card,m.liveAccess?"Can operate physical lights":"Live control off");
+      btn(actions,m.liveAccess?"Revoke live control":"Allow live control",()=>{
+        const prompt=m.liveAccess?"Remove physical lighting access for ":"Allow physical lights, including Off, Manual and Native Timer, for ";
+        if(confirm(prompt+m.name+"? This will end their active sessions."))
+          return send("settings.liveAccess",{name:m.name,allow:!m.liveAccess,confirm:true});
+      });
+    }
     btn(actions,m.disabled?"Enable":"Disable",()=>{
       if(confirm((m.disabled?"Enable ":"Disable ")+m.name+"? All previous sessions will close."))
         return send(m.disabled?"settings.enable":"disable",{name:m.name,confirm:true});

@@ -76,6 +76,14 @@ def view(e,s,user,mode):
                 designs=subset("designs"),owners=subset("owners"),private=subset("private"),
                 simulationOnly=subset("simulationOnly"),activeIdentity=active,cards=cards,
                 native=s.get("native",[]),ready=bool(s["review"]),conflict=s.get("conflict",False))
+    result["liveAccess"]=mode=="control" and lighting.permitted(u)
+    if result["liveAccess"] and not u["admin"]:
+        result["verified"]=bool(s["review"] and s.get("approvedWiring") and
+                                s["approvedWiring"]==s.get("reviewWiring"))
+        result["controller"]=None
+        if result["verified"] and not s["pending"]:
+            info=s["controllerInfo"]
+            result["controller"]=dict(name="House lights",daily=info["daily"],calendar=info["calendar"])
     if u["admin"]:
         result.update(history=s["history"],accounts=list(s["users"]),pin=s["pin"],devices=s.get("devices",[]))
         result.update(archives.info(e))
@@ -105,14 +113,19 @@ def command(e,s,b,user,mode):
     u=s["users"][user]
     op=b["op"]
     admin=u["admin"]
-    if mode!="practice" and op in ("activate","switch","verifyController"):
-        if not admin or (op!="verifyController" and mode!="control"):
-            abort(403)
+    live=mode=="control" and lighting.permitted(u)
+    if mode!="practice" and op in ("activate","switch") and not live:
+        abort(403)
+    if not admin and mode!="practice" and op=="toggle":
+        abort(403)
+    family_command=live and op in ("review","switch")
+    if not admin and family_command and (not s.get("approvedWiring") or not s["pin"] or s["pending"]):
+        abort(403)
     if op in ("activate","approve") and s.get("conflict"):
         abort(409)
     if op.startswith("settings."):
         return settings.command(e,s,b,user,mode)
-    if not admin and op not in ("toggle","favorite","activate","create","edit","delete","preview","share"):
+    if not admin and not family_command and op not in ("toggle","favorite","activate","create","edit","delete","preview","share"):
         abort(403)
     if op in ("backup","verify","recover","import"):
         return archives.command(e,s,b,user,mode)
@@ -128,7 +141,7 @@ def command(e,s,b,user,mode):
         if b["name"]==user:
             abort(403)
         other=s["users"][b["name"]]
-        other.update(disabled=True,token=secrets.token_hex(16))
+        other.update(disabled=True,liveAccess=False,token=secrets.token_hex(16))
     elif op=="discover":
         s["devices"]=e.controller.devices()
     elif op=="select":

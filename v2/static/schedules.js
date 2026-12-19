@@ -113,7 +113,7 @@ function schedules(){
     el(controls,"span",rule.enabled?"Enabled":"Disabled",rule.enabled?"schedule-badge active":"schedule-badge");
     el(controls,"span","Priority "+(rule.priority||0));
     const action=rule.enabled?"Disable":"Enable";
-    btn(controls,action,()=>{
+    if(state.admin||state.mode==="practice")btn(controls,action,()=>{
       if(confirm(action+" “"+name+"”? "+(state.authority?"This changes upcoming automatic events.":"Automation stays paused.")))
         return send("toggle",{index,enabled:!rule.enabled});
     });

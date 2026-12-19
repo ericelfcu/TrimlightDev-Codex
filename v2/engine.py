@@ -174,6 +174,9 @@ class Engine:
         # A partial adjustment retains the original pattern, even after deletion.
         from .lighting import personal_owner
         owner = None
+        if physical and target["mode"]!=1:
+            # Returning to Manual may redisplay the prior personal pattern.
+            owner = personal_owner(s)
         if target["mode"] == 1:
             if s.get("private", {}).get(identity):
                 owner = s["owners"][identity]

@@ -60,6 +60,7 @@ def validate_state(s):
         require(isinstance(u["token"], str) and isinstance(u["hash"], str) and u["hash"])
         require(type(u["favorites"]) is list and all(type(i) is str for i in u["favorites"]))
         require(type(u.get("disabled", False)) is bool)
+        require(type(u.get("liveAccess",False)) is bool)
         if "preferences" in u:
             from .settings import preferences
             require(type(u["preferences"]) is dict)

@@ -66,14 +66,18 @@ const zones=()=>doc().groups||doc().zones.map(z=>({name:z.Name,ranges:[[z.Start,
 const size=()=>Math.max(...doc().zones.map(z=>z.End));
 const identities=()=>Object.entries(state.record.identities);
 const title=id=>identities().find(([,v])=>v===id)?.[0]||state.native.find(x=>x.scheduleID===id)?.name||(id==="off"?"Off":"Unavailable");
-const liveReady=()=>state.mode==="control"&&state.admin&&state.verified&&state.ready&&!state.pending&&!state.conflict;
+const liveReady=()=>state.liveAccess&&state.verified&&state.ready&&!state.pending&&!state.conflict;
 const controls=()=>state.mode==="practice"?state.ready&&!state.pending&&!state.conflict:liveReady()&&state.playback?.mode===1&&!state.playback.unknown;
 function livePanel(p){
   if(state.mode==="practice")return;
-  if(!state.admin){note(p,"Only an administrator can control live lighting in this build.");return;}
+  if(!state.admin&&!state.liveAccess){note(p,"Ask an administrator to allow live lighting in Household members.");return;}
   const c=state.controller;
-  if(!c){note(p,"Open Settings → Controller and automation safety to select and review your lights.");return;}
-  note(p,c.name+" · "+state.pin.slice(-8)+" · "+c.firmware);
+  if(!c){
+    if(!state.pending)note(p,state.admin?"Open Settings → Controller and automation safety to select and review your lights.":
+      state.ready?"Ask an administrator to verify the controller and layout.":"Choose Review controller to check the approved lights.");
+    return;
+  }
+  if(state.admin)note(p,c.name+" · "+state.pin.slice(-8)+" · "+c.firmware);
   if(c.daily!==null)note(p,c.daily+" enabled daily rules · "+c.calendar+" calendar entries. Manual and Off can interrupt native timers. Return to Native Timer when finished.");
   if(!state.verified&&!state.conflict)note(p,"Verify the controller and bulb layout in Settings.");
   if(!liveReady())return;
@@ -315,7 +319,7 @@ function home(){
     else if(identities().length)btn(power,"Turn on",()=>activate(selected||identities()[0][1],state.preferences.brightness??undefined),"accent");
   }
   btn(power,state.mode==="practice"?"Refresh":"Refresh dashboard",()=>send("state"));
-  if(state.admin&&state.pin)btn(power,"Review controller",()=>send("review"));
+  if((state.admin&&state.pin)||(state.liveAccess&&!state.pending))btn(power,"Review controller",()=>send("review"));
   boundaries(p);
   if(on&&!a.personal&&!a.unknown&&state.mode==="control")note(p,"Manual · "+(a.effect.category===1?"Custom":"Built-in")+" "+a.effect.mode+" · speed "+a.effect.speed);
   if(on&&!a.personal&&state.mode==="practice")el(p,"small","Brightness "+a.effect.brightness+" / 255 · Mode "+a.effect.mode,"technical");

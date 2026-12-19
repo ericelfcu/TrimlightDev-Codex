@@ -163,6 +163,23 @@ class LiveManual(unittest.TestCase):
             button("Return to Native Timer").click()
             expect(button("Switch to Manual")).to_be_visible()
             self.assertEqual([w[0] for w in self.api.writes],["mode","preview","mode"])
+            button("Settings").click()
+            page.get_by_text("Household members",exact=True).click()
+            button("Allow live control").click()
+            expect(button("Revoke live control")).to_be_visible()
+            button("Sign out").click()
+            page.get_by_label("Account").fill("sam")
+            page.get_by_label("Password").fill(PASSWORD)
+            button("Sign in").click()
+            button("Review controller").click()
+            expect(button("Switch to Manual")).to_be_visible()
+            button("Switch to Manual").click()
+            expect(button("Apply Preset")).to_be_visible()
+            button("Turn off").click()
+            expect(button("Switch to Manual")).to_be_visible()
+            self.assertEqual(self.api.writes[-2:],[("mode",1),("mode",0)])
+            button("Settings").click()
+            expect(page.get_by_text("Household members",exact=True)).to_have_count(0)
             self.assertFalse(errors)
             browser.close()
     def test_restart_and_missing_native_settings(self):
@@ -189,3 +206,114 @@ class LiveManual(unittest.TestCase):
         self.step("activate",400,identity=self.ids["CandyCane"],confirm=True)
         self.step("switch",target=2,confirm=True)
         self.assertEqual(self.api.writes,[("mode",2)])
+
+    def grant(self):
+        self.login("control")
+        self.step("settings.liveAccess",name="sam",allow=True,confirm=True)
+        self.login("control","sam")
+        self.assertTrue(self.state["liveAccess"])
+        for key in ("pin","devices","members","history","backups","accounts"):
+            self.assertNotIn(key,self.state)
+
+    def test_family_controls_and_boundaries(self):
+        self.grant()
+        for op in ("settings.liveAccess","settings.role","settings.photo","settings.reset",
+                   "approve","pause","toggle","reconcile","plan","discover","select","verifyController",
+                   "user","disable","recover","backup","groups"):
+            self.step(op,403,confirm=True)
+        self.step("review")
+        self.step("switch",403,target=1,confirm=False)
+        self.step("switch",target=1,confirm=True)
+        self.step("activate",identity=self.ids["CandyCane"],confirm=True)
+        self.step("activate",adjust=True,brightness=97,confirm=True)
+        self.assertEqual(self.api.writes[-1][1]["brightness"],97)
+        self.step("activate",identity=self.state["native"][0]["scheduleID"],confirm=True)
+        self.assertEqual(self.api.writes[-1],("view",7))
+        self.step("activate",zone=0,color="#ff0000",level=255,confirm=True)
+        self.assertEqual(self.api.writes[-1][1]["pixels"][0]["color"],0xff0000)
+        draft=dict(whole=True,speed=40,brightness=170,mode=1,areas=[
+            dict(groups=[],steps=[dict(color="#00ff00",count=2)])])
+        self.step("create",name="Personal",draft=draft)
+        key=self.state["record"]["identities"]["Personal"]
+        self.step("favorite",identity=key)
+        self.step("activate",identity=self.state["favorites"][0],confirm=True)
+        self.step("activate",adjust=True,speed=95,confirm=True)
+        self.assertEqual(self.api.writes[-1][1]["speed"],95)
+        self.step("switch",target=0,confirm=True)
+        self.step("switch",target=1,confirm=True)
+        self.login("control")
+        self.assertEqual(self.state["playback"],{"mode":1,"personal":True})
+        self.login("control","sam")
+        self.step("switch",target=2,confirm=True)
+        self.assertEqual(self.api.writes[-3:],[("mode",0),("mode",1),("mode",2)])
+        self.assertFalse(self.state["authority"])
+        for field in ("daily","calendar","effects","ports"):
+            self.assertEqual(self.api.data[field],self.saved[field])
+
+    def test_family_session_revocation_and_stale_review(self):
+        self.grant()
+        self.api.data["calendar"].append(dict(id=4))
+        self.step("switch",400,target=1,confirm=True)
+        self.step("review")
+        family=self.client,self.headers,self.state
+        self.login("control")
+        self.step("settings.liveAccess",name="sam",allow=False,confirm=True)
+        self.client,self.headers,self.state=family
+        self.step("switch",401,target=1,confirm=True)
+        self.login("control","sam")
+        self.step("switch",403,target=1,confirm=True)
+        self.step("review",403)
+        self.assertFalse(self.api.writes)
+
+    def test_family_pending_blocks_recovery(self):
+        self.grant()
+        self.api.mode=lambda _,mode:self.api.log.append(("mode",mode))
+        self.step("switch",target=1,confirm=True)
+        self.assertTrue(self.state["pending"])
+        self.step("switch",403,target=1,confirm=True)
+        self.step("reconcile",403,confirm=True)
+        self.assertEqual(self.api.writes,[("mode",1)])
+
+    def test_desktop_and_verified_rollback(self):
+        from v2 import desktop, platform
+        from unittest.mock import Mock
+        import os
+        root=self.engine.root.parent
+        dest=root/"before.json"
+        with patch.object(desktop,"check_port"),patch.object(platform,"vault",side_effect=AssertionError):
+            self.grant()
+            db=self.engine.path.read_bytes()
+            desktop.cold_backup(root,dest)
+            self.assertEqual(db,self.engine.path.read_bytes())
+            with self.assertRaises(FileExistsError):
+                desktop.cold_backup(root,dest)
+            copy=Engine(root/"rollback"/"edge",Physical(None))
+            platform.restore_household(copy,dest)
+            with copy.session() as saved, self.engine.session() as original:
+                for key in ("users","record","plan","pin","approvedWiring","owners"):
+                    self.assertEqual(saved[key],original[key])
+                self.assertFalse(saved["authority"])
+                self.assertIsNone(saved["review"])
+            with patch.dict(os.environ,{},clear=False),patch.object(desktop,"open_engine",return_value=self.engine):
+                os.environ.pop("TRIMLIGHT_OFFLINE",None)
+                server=Mock()
+                factory=Mock(return_value=server)
+                browser=Mock()
+                self.api.log.clear()
+                desktop.launch(root,factory,browser)
+                browser.assert_called_once_with("http://127.0.0.1:8765/")
+                self.assertEqual(factory.call_args.kwargs,dict(host="127.0.0.1",port=8765))
+                server.run.assert_called_once()
+                server.close.assert_called_once()
+                self.assertEqual(self.api.log,[])
+                os.environ["TRIMLIGHT_OFFLINE"]="1"
+                with self.assertRaises(desktop.StartupError):
+                    desktop.launch(root,factory,browser)
+                factory.assert_called_once()
+
+    def test_launcher_rejects_occupied_port(self):
+        from v2 import desktop
+        with patch.object(desktop.socket,"socket") as sock:
+            sock.return_value.__enter__.return_value.bind.side_effect=OSError
+            with self.assertRaisesRegex(desktop.StartupError,"already"):
+                desktop.check_port()

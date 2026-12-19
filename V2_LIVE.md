@@ -1,6 +1,6 @@
 # Windows live manual control
 
-Owner-operated, local Windows 11, Python 3.14. No automated physical scheduling. Only an administrator can change actual lights. Sign out and close earlier dashboard tabs. Stop the acceptance server with Ctrl+C. Do not run another controller writer. Choose a private, nonsynced account and drive. Only use your own known-good household. The app never needs your credentials in a file or command.
+Owner-operated, local Windows 11, Python 3.14. No automated physical scheduling. Administrators can grant individual family members live control. For existing live households follow [the upgrade guide](V2_HOUSEHOLD.md) instead of repeating enrollment. Sign out and close earlier dashboard tabs. Stop the acceptance server with Ctrl+C. Do not run another controller writer. Choose a private, nonsynced account and drive. Only use your own known-good household. The app never needs your credentials in a file or command.
 
 ## Install and copy once
 
