@@ -50,7 +50,7 @@ class GuardedAPI(EdgeAPI):
 
     def read(self, device):
         data = super().read(device)
-        if self.guard is not None and (not safe(data) or settings(data) != self.guard):
+        if self.guard is not None and (not manual_state(data) or settings(data) != self.guard):
             raise EdgeError("Controller ownership changed")
         return data
 
@@ -65,11 +65,17 @@ class Physical(Controller):
         self.writable = writable
         self.automation_allowed = simulated is True and not isinstance(api, EdgeAPI)
 
+    @property
+    def manual_only(self):
+        return not self.automation_allowed
+
     def bind(self, s, save):
         self.pins = {s["pin"]} if s["pin"] else set()
 
     def apply(self, row, data, target, native):
-        if not self.writable or not safe(data):
+        if self.manual_only and target["mode"] == 1 and target["effect"] != "resume" and data["switchState"] != 1:
+            raise EdgeError("Explicit Manual transition required")
+        if not self.writable or not (manual_state(data) if self.manual_only else safe(data)):
             raise EdgeError("Observation only or native timer active")
         self.api.guard = settings(data)
         try:
@@ -101,7 +107,11 @@ def enroll():
     raw = json.dumps([client, secret])
     if sys.platform == "win32":
         from keyring.backends.Windows import WinVaultKeyring
-        WinVaultKeyring().set_password("Trimlight V2", "edge", raw)
+        store = WinVaultKeyring()
+        if store.get_password("Trimlight V2", "edge") is not None:
+            if input("Replace this Windows user's existing V2 credential? Type REPLACE: ") != "REPLACE":
+                raise SystemExit("Enrollment cancelled. Credential unchanged.")
+        store.set_password("Trimlight V2", "edge", raw)
     else:
         dest = Path("/etc/credstore.encrypted/trimlight-v2")
         dest.parent.mkdir(mode=0o700, exist_ok=True)
@@ -120,11 +130,11 @@ def open_engine(root, mode):
         raise ValueError("Invalid environment")
     os.environ["TRIMLIGHT_LIVE"] = "1"
     engine = Engine(root / "edge", Physical(GuardedAPI(keys=vault), mode == "control"))
-    if mode == "observe":
-        with engine.session() as state:
-            if state["authority"]:
-                state["authority"] = False
-                engine.save(state)
+    with engine.session() as state:
+        if state["review"] or state["authority"]:
+            state.update(authority=False, review=None, playback=None, conflict=True,
+                         held="Review the live controller before any command.")
+            engine.save(state)
     return engine
 
 
@@ -149,3 +159,50 @@ def restore_household(engine, file):
     saved = read_archive(file, isinstance(engine.controller, Simulator))
     with engine.session() as s:
         restore(engine, s, saved)
+
+
+def manual_state(data):
+    """Manual access accepts known native rules without taking ownership."""
+    rows = data.get("daily")
+    return (type(rows) is list and len(rows)==2 and
+            all(type(r) is dict and type(r.get("id")) is int and
+                type(r.get("enable")) is bool for r in rows) and
+            {r["id"] for r in rows} == {0,1} and
+            type(data.get("calendar")) is list and
+            all(type(r) is dict for r in data["calendar"]) and
+            type(data.get("effects")) is list and
+            type(data.get("switchState")) is int and data["switchState"] in (0,1,2))
+
+
+def wiring(s, data):
+    zones = lib.zones(s["record"]["document"]["zones"])
+    ports = data.get("ports")
+    if (not isinstance(ports,list) or not ports or
+            not all(type(p) is dict and all(type(p.get(k)) is int for k in ("id","start","end"))
+                    and 1 <= p["start"] <= p["end"] for p in ports)
+            or len({p["id"] for p in ports}) != len(ports)
+            or not any(p["start"]==1 and p["end"]>=zones[-1]["End"] for p in ports)):
+        return None
+    return lib.revision([s["pin"],zones,ports,data.get("ic"),data.get("colorOrder")])
+
+
+def prepare_live(root, archive):
+    """Offline one-way copy from a trusted practice backup. Never open the vault."""
+    from .archives import read_archive, restore, validate_state
+    import secrets
+    saved = read_archive(archive, True)
+    lib.require(saved["record"] and not saved["pending"] and
+                any(u["admin"] and not u.get("disabled") for u in saved["users"].values()),
+                "Resolve pending practice commands and check administrator access first.")
+    saved.update(simulated=None, pin=None, review=None, playback=None, manual=None,
+                 pending=None, activeIdentity=None, playbackOwner=None, devices=[],
+                 native=[], nativeRaw=[], conflict=True, cursor=0, baseline=None,
+                 authority=False, approvedWiring=None)
+    for u in saved["users"].values():
+        u["token"] = secrets.token_hex(16)
+    validate_state(saved)
+    dest = root / "edge"
+    dest.mkdir(mode=0o700, parents=True, exist_ok=False)
+    engine = Engine(dest, Physical(None))
+    with engine.session() as state:
+        restore(engine, state, saved)

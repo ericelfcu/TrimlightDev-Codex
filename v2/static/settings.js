@@ -295,10 +295,19 @@ function settings(){
     if(state.mode!=="practice"&&!state.pin){
       note(c,"Enroll credentials privately on the host before discovery.");
       btn(c,"Find controllers",()=>send("discover"));
-      for(const d of state.devices)btn(c,d.name+" · "+d.key.slice(-8),()=>confirm("Approve this controller and wiring?")&&send("select",{pin:d.key,confirm:true}));
+      for(const d of state.devices)btn(c,d.name+" · "+d.key.slice(-8),()=>confirm("Select "+d.name+" ("+d.key.slice(-8)+") for read-only review?")&&send("select",{pin:d.key,confirm:true}));
     }
     if(state.pin)btn(c,"Review state",()=>send("review"));
-    if(state.pending)btn(c,"Reconcile",()=>confirm("Accept reviewed playback and leave scheduling paused?")&&send("reconcile",{confirm:true}));
+    if(state.controller){
+      const info=state.controller;
+      note(c,info.name+" · firmware "+info.firmware+" · "+doc().zones.length+" areas · "+size()+" bulbs");
+      for(const [port,start,end] of info.ports)note(c,"Port "+port+" · "+start+"–"+end);
+      if(state.verified)note(c,"Controller and wiring verified by administrator.");
+      else if(!state.conflict)btn(c,"Verify controller and layout",()=>{
+        if(confirm("I recognize "+info.name+" ("+state.pin.slice(-8)+") and confirm my "+size()+" bulbs match the reviewed wiring. This does not turn on the lights."))return send("verifyController",{pin:state.pin,confirm:true},"Home");
+      });
+    }
+    if(state.pending&&state.ready)btn(c,"Reconcile",()=>confirm("Accept reviewed playback and leave scheduling paused?")&&send("reconcile",{confirm:true}));
     const log=settingsSection(main,"Recent activity");
     const term=field(log,"Search activity","","search"),list=el(log,"ol");
     function filter(){

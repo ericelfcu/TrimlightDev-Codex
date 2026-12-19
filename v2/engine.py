@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import time
 
-from trimlight_edge import TransportFailure
+from trimlight_edge import TransportFailure, ActivationError
 import trimlight_library as lib
 import trimlight_storage as storage
 import trimlight_week as week
@@ -152,7 +152,13 @@ class Engine:
         self.save(s)
 
     def dispatch(self, s, target, native, row, data, when=None, identity=None):
-        if not getattr(self.controller,"writable",True) or s["pending"] or digest(data) != s["review"] or not safe(data):
+        from .platform import manual_state, wiring
+        physical = getattr(self.controller, "manual_only", False)
+        valid = manual_state if physical else safe
+        if physical and (when is not None or s["authority"] or not s["pin"] or
+                         not s.get("approvedWiring") or wiring(s,data)!=s["approvedWiring"]):
+            raise ScheduleError("Verify the selected live controller and wiring in Settings.")
+        if not getattr(self.controller,"writable",True) or s["pending"] or digest(data) != s["review"] or not valid(data):
             raise ValueError("Review playback and native timers")
         stamp = self.clock().timestamp()
         if not when and s["authority"]:
@@ -181,11 +187,21 @@ class Engine:
         self.save(s)
         try:
             result = self.controller.apply(row, data, target, native)
-            if (not safe(result) or self.current(result) != target
+            actual = self.current(result)
+            matched = actual == target
+            if physical and target.get("effect")=="resume":
+                matched = actual["mode"]==1
+            if (not valid(result) or not matched
                     or any(result.get(k) != data.get(k) for k in ("effects","ports","daily","calendar","ic","colorOrder"))):
                 raise ValueError()
-        except Exception:
+        except Exception as problem:
             s.update(authority=False, held="Outcome uncertain. Inspect controller and reconcile before resuming.")
+            if physical:
+                s.update(review=None, playback=None, activeIdentity=None)
+                if isinstance(problem, ActivationError):
+                    s["held"]=str(problem)
+                    if not problem.attempted:
+                        s["pending"]=None
             self.note(s, s["held"])
             self.save(s)
             return False
@@ -193,7 +209,9 @@ class Engine:
                  activeIdentity=identity if target["mode"] == 1 else None)
         if when:
             s["manual"] = None
-        self.note(s, "Readback matched " + ("Off" if target["mode"] == 0 else "preset"))
+        label = {0:"Off", 2:"Native Timer"}.get(target["mode"],
+                    "Manual mode" if target.get("effect")=="resume" else "effect")
+        self.note(s, "Readback matched " + label)
         self.save(s)
         return True
 
@@ -201,7 +219,9 @@ class Engine:
         _, data = self.review(s)
         if not s["pending"] or digest(data) != s["review"]:
             raise ValueError("Review first")
-        matched = self.current(data) == s["pending"]["target"]
+        target=s["pending"]["target"]
+        actual=self.current(data)
+        matched = actual == target or (target.get("effect")=="resume" and actual["mode"]==1)
         self.note(s, "Reviewed matching playback" if matched else "Administrator accepted different playback")
         if matched:
             s["playbackOwner"] = s["pending"].get("owner")

@@ -14,10 +14,10 @@ from werkzeug.security import generate_password_hash, check_password_hash
 import trimlight_library as lib
 import trimlight_week as week
 from trimlight_companion import native_entry, native_effects, scheduled_target
-from trimlight_edge import playback, EdgeError
+from trimlight_edge import playback, EdgeError, TransportFailure
 from .engine import digest, safe
 from . import scheduling, archives, settings, lighting
-from .platform import SIM
+from .platform import SIM, manual_state, wiring
 
 
 def account(password, admin):
@@ -79,6 +79,10 @@ def view(e,s,user,mode):
     if u["admin"]:
         result.update(history=s["history"],accounts=list(s["users"]),pin=s["pin"],devices=s.get("devices",[]))
         result.update(archives.info(e))
+        if mode!="practice":
+            result.update(controller=s.get("controllerInfo") if s["review"] else None,
+                          verified=bool(s["review"] and s.get("approvedWiring") and
+                                        s.get("approvedWiring")==s.get("reviewWiring")))
     result.update(settings.info(e,s,user))
     result.update(scheduling.info(e,s,mode))
     if not u["admin"]:
@@ -101,6 +105,9 @@ def command(e,s,b,user,mode):
     u=s["users"][user]
     op=b["op"]
     admin=u["admin"]
+    if mode!="practice" and op in ("activate","switch","verifyController"):
+        if not admin or (op!="verifyController" and mode!="control"):
+            abort(403)
     if op in ("activate","approve") and s.get("conflict"):
         abort(409)
     if op.startswith("settings."):
@@ -130,8 +137,20 @@ def command(e,s,b,user,mode):
         if b.get("confirm") is not True:
             abort(403)
         s["pin"]=b["pin"]
-    elif op=="review":
+    elif op=="verifyController":
+        if (mode=="practice" or not s["review"] or not s.get("reviewWiring") or
+                b.get("confirm") is not True or b.get("pin")!=s["pin"]):
+            abort(403)
         _, data=e.review(s)
+        lib.require(digest(data)==s["review"] and wiring(s,data)==s["reviewWiring"],
+                    "Controller changed. Review again before verification.")
+        s["approvedWiring"]=s["reviewWiring"]
+    elif op=="switch":
+        if mode!="control" or set(b)!={"op","revision","confirm","target"} or b["confirm"] is not True:
+            abort(403)
+        return lighting.switch(e,s,b["target"])
+    elif op=="review":
+        row, data=e.review(s)
         changed=s["authority"] and digest(data)!=s["review"]
         if changed:
             s.update(authority=False,held="External change. Check lights and review ownership.")
@@ -150,6 +169,15 @@ def command(e,s,b,user,mode):
                  nativeRaw=data.get("effects"),conflict=not safe(data))
         if not safe(data):
             s.update(authority=False,held="Native timers or incomplete state. Physical control blocked.")
+        if mode!="practice":
+            s["reviewWiring"]=wiring(s,data)
+            s["conflict"]=not (manual_state(data) and s["reviewWiring"])
+            s["controllerInfo"]=dict(name=row["name"],firmware=row["firmware"],
+                daily=sum(r["enable"] for r in data["daily"]) if manual_state(data) else None,
+                calendar=len(data["calendar"]) if manual_state(data) else None,
+                ports=[[p["id"],p["start"],p["end"]] for p in data["ports"]] if s["reviewWiring"] else [])
+            s["held"]=("Incomplete native settings or port coverage. Control blocked." if s["conflict"]
+                       else "V2 automation locked. Native rules remain stored.")
     elif op=="groups":
         if s["authority"] or s["pending"]:
             abort(409)
@@ -268,6 +296,8 @@ def create(engine,mode):
                 return response
         except (lib.LibraryError,scheduling.ScheduleError) as problem:
             return jsonify(error=str(problem)),400
+        except TransportFailure:
+            return jsonify(error="Read failed. Check Windows enrollment, internet access and controller status. Review again."),400
         except EdgeError:
             return jsonify(error="Playback cannot be represented or verified. Review the controller and simplify the pattern."),400
         except (ValueError,KeyError,TypeError,IndexError,AttributeError,OSError,OverflowError,RecursionError):

@@ -9,12 +9,17 @@ from .platform import open_engine, enroll, migrate, backup, restore_household
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["serve","enroll","migrate","status","admin","backup","restore-household"])
+    parser.add_argument("action", choices=["serve","prepare-live","enroll","migrate","status","admin","backup","restore-household"])
     parser.add_argument("--root",type=Path,default=Path.home()/".trimlight-v2")
     parser.add_argument("--mode",choices=["practice","observe","control"],default="practice")
     parser.add_argument("--archive",type=Path)
     parser.add_argument("--plan")
     args=parser.parse_args()
+    if args.action == "prepare-live":
+        from .platform import prepare_live
+        if not args.archive or args.mode != "practice":
+            parser.error("Use prepare-live --archive PRACTICE_BACKUP --root NEW_ROOT")
+        return prepare_live(args.root,args.archive)
     if args.action == "enroll":
         return enroll()
     engine=open_engine(args.root,args.mode)

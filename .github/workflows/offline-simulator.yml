@@ -57,6 +57,12 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         with:
           name: Trimlight-V2-Practice
+          # Retain the practice download for existing users.
+          path: Trimlight-V2-Practice.zip
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: Trimlight-V2-Manual
           path: Trimlight-V2-Practice.zip
       - name: Build allowlisted household package
         run: python build_home.py

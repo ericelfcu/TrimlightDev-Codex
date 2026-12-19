@@ -66,7 +66,28 @@ const zones=()=>doc().groups||doc().zones.map(z=>({name:z.Name,ranges:[[z.Start,
 const size=()=>Math.max(...doc().zones.map(z=>z.End));
 const identities=()=>Object.entries(state.record.identities);
 const title=id=>identities().find(([,v])=>v===id)?.[0]||state.native.find(x=>x.scheduleID===id)?.name||(id==="off"?"Off":"Unavailable");
-const controls=()=>state.mode!=="observe"&&state.ready&&!state.pending&&!state.conflict;
+const liveReady=()=>state.mode==="control"&&state.admin&&state.verified&&state.ready&&!state.pending&&!state.conflict;
+const controls=()=>state.mode==="practice"?state.ready&&!state.pending&&!state.conflict:liveReady()&&state.playback?.mode===1&&!state.playback.unknown;
+function livePanel(p){
+  if(state.mode==="practice")return;
+  if(!state.admin){note(p,"Only an administrator can control live lighting in this build.");return;}
+  const c=state.controller;
+  if(!c){note(p,"Open Settings → Controller and automation safety to select and review your lights.");return;}
+  note(p,c.name+" · "+state.pin.slice(-8)+" · "+c.firmware);
+  if(c.daily!==null)note(p,c.daily+" enabled daily rules · "+c.calendar+" calendar entries. Manual and Off can interrupt native timers. Return to Native Timer when finished.");
+  if(!state.verified&&!state.conflict)note(p,"Verify the controller and bulb layout in Settings.");
+  if(!liveReady())return;
+  const mode=state.playback.mode, actions=row(p);
+  for(const [target,label,warning] of [
+    [1,"Switch to Manual","The previous lighting may turn on immediately. Native timer playback can stop. Choose your preset separately afterward."],
+    [0,"Turn off","This can interrupt native timers until you return to Native Timer."],
+    [2,"Return to Native Timer","Native rules may immediately switch the lights on or off."]]){
+    if(target!==mode)btn(actions,label,()=>{
+      if(confirm(label+" on "+c.name+"? "+warning+" No saved rules will be edited."))return send("switch",{target,confirm:true},"Home");
+    },target===0?"danger":"");
+  }
+  if(mode!==1)note(p,"Switch to Manual before applying an effect.");
+}
 function activate(identity,brightness){
   const t=state.mode==="practice"?"Practice":"Change physical lights";
   if(state.mode==="practice"||confirm(t+" · "+title(identity)+(brightness===undefined?"":" at brightness "+brightness)+"?"))
@@ -77,11 +98,13 @@ function render(target){
   error("");document.documentElement.dataset.theme=state.preferences.theme;
   page=target;previewId++;clearInterval(timer);main.replaceChildren();nav.replaceChildren();
   $("#logout").hidden=false;
-  $("#mode").textContent=({practice:"Practice · simulated lights",observe:"Observation only",control:"Physical lights"})[state.mode]+" · "+state.user;
+  $("#mode").textContent=({practice:"Practice · simulated lights",observe:"LIVE · read only",control:"LIVE · physical lights"})[state.mode]+" · "+state.user;
   if(!state.record){if(state.admin)setup();else note(main,"Ask an administrator to complete setup.");return;}
   const views={Home:home,Presets:library,Create:designer,Schedules:schedules,Settings:settings};
   for(const name of Object.keys(views))btn(nav,name,()=>render(name)).setAttribute("aria-current",String(name===page));
   if(state.held)note(main,state.held);
+  if(state.mode!=="practice"&&state.pending)note(main,"Outcome uncertain. Do not repeat. Review state, check the lights and reconcile in Settings.");
+  if(state.mode!=="practice"&&state.ready&&!state.pending)note(main,"Controller readback only. Confirm the lights visually.");
   if(state.pending)note(main,"Unconfirmed operation. Ask an administrator to review.");
   el(main,"h1",target);views[target]();
 }
@@ -273,21 +296,28 @@ function home(){
   const a=state.playback, on=a?.mode===1, name=a?.personal?"Personal lighting":state.activeIdentity?title(state.activeIdentity):"Custom lighting";
   const top=el(main,"div","","dashboard"), p=panel(top,on?"Active · "+name:a?.mode===2?"Native Timer":a?.mode===0||state.mode==="practice"?"Lights off":"Review lighting");
   p.classList.add("hero");
-  if(!a?.personal){
+  if(a?.unknown)note(p,"Manual · unknown effect. Only Off and Native Timer are available.");
+  else if(!a?.personal){
   if(on)el(p,"small",percent(a.effect.brightness)+" brightness · "+(motions[a.effect.mode]||"Controller effect"));
+  if(state.mode!=="practice"&&(!a||a.mode===2||a.effect?.category===0)){
+    note(p,"Exact bulb output unavailable. Check the physical lights.");
+  }else{
   const canvas=el(p,"canvas");
   const redraw=()=>draw(canvas,lightingFrame(a));redraw();photoChoice(p,redraw);
+  }
   if(on&&a.effect.pixels?.length>30)note(p,"Simulation only · "+a.effect.pixels.length+" runs exceed the 30-segment limit. Select a solid area or shorten the pattern for physical use.");
   if(on&&(a.effect.mode||a.effect.tracks))note(p,"Static reference · motion is simulated in Preview.");
   }else note(p,"Personal pattern hidden. Choose another preset or turn off.");
+  livePanel(p);
   const power=row(p);
-  if(controls()){
+  if(state.mode==="practice"&&controls()){
     if(on)btn(power,"Turn off",()=>activate("off"),"danger");
     else if(identities().length)btn(power,"Turn on",()=>activate(selected||identities()[0][1],state.preferences.brightness??undefined),"accent");
   }
-  btn(power,"Refresh",()=>send("state"));
+  btn(power,state.mode==="practice"?"Refresh":"Refresh dashboard",()=>send("state"));
   if(state.admin&&state.pin)btn(power,"Review controller",()=>send("review"));
   boundaries(p);
+  if(on&&!a.personal&&!a.unknown&&state.mode==="control")note(p,"Manual · "+(a.effect.category===1?"Custom":"Built-in")+" "+a.effect.mode+" · speed "+a.effect.speed);
   if(on&&!a.personal&&state.mode==="practice")el(p,"small","Brightness "+a.effect.brightness+" / 255 · Mode "+a.effect.mode,"technical");
   const side=el(top,"div");
   if(controls()){
@@ -302,6 +332,10 @@ function home(){
       btn(options,"Apply Preset",()=>activate(choose.value,use.checked?+level.value:undefined),"accent");
     }
     if(on&&!a.personal){
+      if(state.mode==="control"&&a.effect.category===1&&a.effect.mode){
+        const speed=rangeField(options,"Current speed",a.effect.speed);
+        btn(options,"Apply speed",()=>confirm("Change physical animation speed?")&&send("activate",{adjust:true,speed:+speed.value,confirm:true}));
+      }
       const b=rangeField(options,"Current brightness",a.effect.brightness);
       btn(options,"Apply brightness",()=> (state.mode==="practice"||confirm("Change physical brightness?"))&&send("activate",{adjust:true,brightness:+b.value,confirm:true}));
     }

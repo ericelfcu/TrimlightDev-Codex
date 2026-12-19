@@ -5,15 +5,22 @@ from flask import abort
 
 import trimlight_library as lib
 from trimlight_companion import scheduled_target
-from trimlight_edge import playback, scale, paint
+from trimlight_edge import playback, scale, paint, EdgeError
 from trimlight_simulator import expand, pattern
-from .platform import Simulator
+from .platform import Simulator, manual_state, wiring
+from .engine import digest
 
 
 def current(engine, data):
     if isinstance(engine.controller, Simulator) and data["switchState"] == 1:
         return dict(mode=1, effect=deepcopy(data["currentEffect"]))
-    return playback(data)
+    try:
+        return playback(data)
+    except (EdgeError, ValueError, TypeError, KeyError):
+        if not getattr(engine.controller,"manual_only",False) or data.get("switchState")!=1:
+            raise
+        # Unknown playback is never a match for an effect. Still allow explicit Off/Timer.
+        return dict(mode=1, effect=None, unknown=True)
 
 
 def patch_area(actual, layout, index, rgb, level, practice):
@@ -48,6 +55,23 @@ def personal_owner(s):
     return s.get("playbackOwner")
 
 
+def manual_read(e,s):
+    lib.require(not s["authority"] and not s["pending"] and s.get("approvedWiring")
+                and s["review"], "Review and verify the controller in Settings first.")
+    row,data=e.review(s)
+    lib.require(manual_state(data) and digest(data)==s["review"] and
+                wiring(s,data)==s["approvedWiring"],
+                "Live state or wiring changed. No command sent. Review again.")
+    return row,data
+
+
+def switch(e,s,target):
+    lib.require(type(target) is int and target in (0,1,2), "Choose Off, Manual or Timer.")
+    row,data=manual_read(e,s)
+    lib.require(target!=data["switchState"],"Already in that mode.")
+    return e.dispatch(s,dict(mode=target,effect="resume" if target==1 else None),None,row,data)
+
+
 def activate(e,s,b,user,mode):
     from .designer import visible, practice_target
     if b.get("confirm") is not True or mode=="observe" or s["pending"]:
@@ -61,13 +85,29 @@ def activate(e,s,b,user,mode):
             abort(422)
     if ("zone" in b or b.get("adjust") is True) and personal_owner(s) not in (None,user):
         abort(403)
-    row,data = e.review(s,True)
+    if practice:
+        row,data = e.review(s,True)
+    else:
+        if mode!="control" or not s["users"][user]["admin"]:
+            abort(403)
+        row,data=manual_read(e,s)
+        lib.require(data["switchState"]==1 and identity!="off",
+                    "Use the separate mode controls on Home first.")
+        lib.require(not current(e,data).get("unknown"),
+                    "Unsupported current effect. Only Off or Native Timer is available.")
+        if "zone" not in b and not b.get("adjust"):
+            lib.require(set(b)<={"op","revision","confirm","identity","brightness"} and
+                        type(identity) is str,"Choose one reviewed preset.")
     native = None
     if b.get("adjust") is True:
-        lib.require(set(b) <= {"op","revision","confirm","adjust","brightness"}, "Choose one action.")
+        lib.require(set(b) <= {"op","revision","confirm","adjust","brightness","speed"}, "Choose one action.")
         target=current(e,data)
-        lib.require(target["mode"]==1 and "brightness" in b, "Turn the lights on to adjust brightness.")
+        lib.require(target["mode"]==1 and ("brightness" in b or "speed" in b), "Turn the lights on to adjust brightness.")
         identity=s.get("activeIdentity")
+        if "speed" in b:
+            lib.require(not practice and target["effect"]["category"]==1 and
+                        target["effect"]["mode"]!=0,"Select a supported animated custom pattern.")
+            target["effect"]["speed"]=lib.number(b["speed"])
     elif "zone" in b:
         lib.require(set(b) <= {"op","revision","confirm","zone","color","level"}, "Choose one area action.")
         layout=lib.zones(s["record"]["document"]["zones"])
