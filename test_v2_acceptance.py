@@ -300,10 +300,12 @@ class AcceptanceTests(unittest.TestCase):
                     self.assertTrue(page.evaluate("""[...document.querySelectorAll('button')].every(b =>
                         b.textContent.trim() || b.getAttribute('aria-label') || b.title)"""),name)
                     if os.environ.get("V2_SHOTS"):
+                        if name=="Create":
+                            expect(page.locator("main")).to_contain_text("387 bulbs ·")
                         dest=Path(os.environ["V2_SHOTS"])
                         dest.mkdir(parents=True,exist_ok=True)
                         page.evaluate("window.scrollTo(0,0)")
                         page.screenshot(path=dest/f"{browser_name}-{width}-{name}.png",
-                                        full_page=True,animations="disabled")
+                                        full_page=width>500,animations="disabled")
             self.assertEqual(errors,[])
             browser.close()
