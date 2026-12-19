@@ -110,3 +110,29 @@ jobs:
           for test, trace in result.errors + result.failures:
               print("::error::" + trace[-1500:].replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D"))
           sys.exit(not result.wasSuccessful() or bool(result.skipped) or result.testsRun != 1)
+  practice-browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      TRIMLIGHT_OFFLINE: "1"
+      V2_BROWSER: ${{ matrix.browser }}
+      V2_SHOTS: practice-screens
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -r requirements-companion.txt "playwright>=1.50,<2"
+      - run: python -m playwright install --with-deps ${{ matrix.browser }}
+      - run: python -B -m unittest -v test_v2_acceptance.AcceptanceTests.test_browser test_v2_studio.StudioBrowserTests.test_custom_groups
+      - uses: actions/upload-artifact@v4
+        with:
+          name: V2-screens-${{ matrix.browser }}
+          path: practice-screens
+          if-no-files-found: error

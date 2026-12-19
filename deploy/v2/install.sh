@@ -8,7 +8,7 @@ useradd --system --home-dir /var/lib/trimlight-v2 --shell /usr/sbin/nologin trim
 install -d "$target"
 install -d "$target/v2/static"
 install -m 0644 v2/*.py "$target/v2/"
-install -m 0644 v2/static/home.css v2/static/index.html v2/static/home.js "$target/v2/static/"
+install -m 0644 v2/static/home.css v2/static/index.html v2/static/home.js v2/static/settings.js v2/static/designer.js v2/static/schedules.js v2/static/schedules.css "$target/v2/static/"
 install -m 0644 trimlight_automation.py trimlight_companion.py trimlight_edge.py trimlight_library.py \
   trimlight_offline.py trimlight_safety.py trimlight_simulator.py trimlight_storage.py trimlight_week.py center_backup.py "$target/"
 python3 -m venv "$target/env"

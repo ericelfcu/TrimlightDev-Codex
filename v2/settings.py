@@ -1,0 +1,208 @@
+"""Private household preferences, staff controls, and safe logical-area changes."""
+from base64 import b64decode
+from copy import deepcopy
+import re
+import secrets
+from flask import abort
+from werkzeug.security import check_password_hash, generate_password_hash
+
+import trimlight_library as lib
+from trimlight_library import require
+
+DEFAULTS = dict(theme="system", brightness=None, colors=[], recent=[])
+JPEG = "data:image/jpeg;base64,"
+
+
+def info(e, s, user):
+    member = s["users"][user]
+    result = dict(preferences={**DEFAULTS, **member.get("preferences", {})},
+                  shortcuts=s.get("shortcuts", []), photos=s.get("photos", []))
+    if member["admin"]:
+        result["members"] = [dict(name=name, admin=x["admin"], disabled=x.get("disabled", False))
+                             for name, x in s["users"].items()]
+    return result
+
+
+def preferences(member, body):
+    prefs = member.setdefault("preferences", {})
+    if "theme" in body:
+        require(body["theme"] in ("system", "light", "dark"), "Select an appearance.")
+        prefs["theme"] = body["theme"]
+    if "brightness" in body:
+        n = body["brightness"]
+        require(n is None or type(n) is int and 1 <= n <= 255, "Use a nonzero brightness or saved levels.")
+        prefs["brightness"] = n
+    for k in ("colors","recent"):
+        if k in body:
+            values = body[k]
+            require(isinstance(values,list) and len(values)<=16 and all(
+                isinstance(c,str) and re.fullmatch("#[0-9a-fA-F]{6}",c) for c in values),
+                "Use up to 16 six-digit hex colors.")
+            prefs[k] = list(dict.fromkeys(c.lower() for c in values))
+
+
+def reset(member, password):
+    require(isinstance(password,str) and 14 <= len(password) <= 128,
+            "Use 14–128 characters for the new password.")
+    member.update(hash=generate_password_hash(password),token=secrets.token_hex(16))
+
+
+def _jpeg(image):
+    # The browser decodes and re-encodes photos onto a bounded canvas without EXIF.
+    # Never interpret an upload as a filesystem path, HTML, an SVG, or an external URL.
+    if not isinstance(image,str) or not image.startswith(JPEG) or len(image)>2_800_000:
+        return False
+    try:
+        data = b64decode(image[len(JPEG):],validate=True)
+    except ValueError:
+        return False
+    if len(data)>2*1024*1024 or not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
+        return False
+    i, frame = 2, False
+    while i+4<=len(data) and data[i]==255:
+        marker = data[i+1]
+        length = int.from_bytes(data[i+2:i+4],"big")
+        if length<2 or i+length+2>len(data):
+            return False
+        if marker==0xda:
+            return frame
+        if marker in (0xc0, 0xc2):
+            if frame or length<11 or any(not 0<int.from_bytes(data[j:j+2],"big")<=1920
+                                        for j in (i+5,i+7)):
+                return False
+            frame = True
+        elif marker not in (0xe0,0xdb,0xc4,0xdd,0xee):
+            return False
+        i+=length+2
+    return False
+
+
+def areas(doc):
+    return doc.get("groups") or lib.initial_groups(lib.zones(doc["zones"]))
+
+
+def validate_photo(item, doc):
+    require(set(item)=={"name","image","points"} and _jpeg(item["image"]),
+            "Choose a JPEG, PNG or WebP photo. Save a smaller image if it exceeds 2 MiB.")
+    lib.label(item["name"])
+    groups = areas(doc)
+    points = item["points"]
+    require(isinstance(points,list) and len(points)==len(groups) and all(
+        isinstance(line,list) and len(line)!=1 for line in points),
+        "Place at least two points on each mapped area or leave it empty.")
+    lib.validate_groups([dict(g,points=line) for g,line in zip(groups,points)],
+                        lib.zones(doc["zones"])[-1]["End"])
+
+
+def _index(index, seq):
+    require(type(index) is int and 0<=index<len(seq), "Refresh and choose an existing item.")
+    return index
+
+
+def change_areas(s, body):
+    from .designer import compile_design
+    require(not s["authority"] and not s["pending"],
+            "Pause scheduling and resolve uncertain commands before editing areas.")
+    record = s["record"]
+    doc = record["document"]
+    total = lib.zones(doc["zones"])[-1]["End"]
+    old = areas(doc)
+    groups = body["groups"]
+    lib.validate_groups(groups,total)
+    require(len(groups)<=128,"Use at most 128 logical areas.")
+    new = lib.change(doc,"project",dict(groups=groups,motions=doc.get("motions",{})))
+    old_bulbs = [lib.bulbs_in(g["ranges"],total) for g in old]
+    new_bulbs = [lib.bulbs_in(g["ranges"],total) for g in groups]
+    changed = old_bulbs != new_bulbs
+    tracks = deepcopy(s.get("designs",{}))
+    shortcuts = deepcopy(s.get("shortcuts",[]))
+    photos = deepcopy(s.get("photos",[]))
+
+    def remap(indices):
+        bulbs = set().union(*(old_bulbs[i] for i in indices))
+        require(all(not b & bulbs or b<=bulbs for b in new_bulbs),
+                "An existing design or shortcut would move to different bulbs. Adjust its assignments first.")
+        return [i for i,b in enumerate(new_bulbs) if b<=bulbs]
+
+    if changed:
+        for draft in tracks.values():
+            if draft["whole"]:
+                continue
+            before=compile_design(doc,draft)[1]
+            for area in draft["areas"]:
+                area["groups"]=remap(area["groups"])
+            after=compile_design(new,draft)[1]
+            require(before==after,"This change would shift a color sequence. Keep its original boundary.")
+        for shortcut in shortcuts:
+            shortcut["groups"]=remap(shortcut["groups"])
+        for i,group in enumerate(old):
+            if old_bulbs[i] not in new_bulbs:
+                require(not group["points"] and not any(p["points"][i] for p in photos),
+                        "A mapped area would lose its path. Back up and clear that area’s points first.")
+        for p in photos:
+            p["points"]=[p["points"][old_bulbs.index(b)] if b in old_bulbs else [] for b in new_bulbs]
+    impact = dict(bulbs=total, before=len(old), after=len(groups), shortcuts=len(shortcuts),
+                  photos=len(photos), schedules=len(s["plan"]["rules"]))
+    if body.get("confirm") is not True:
+        return impact
+    record["document"]=new
+    s.update(designs=tracks,shortcuts=shortcuts,photos=photos)
+
+
+def command(e, s, b, user, mode):
+    member=s["users"][user]
+    op=b["op"].split(".",1)[1]
+    message=op
+    if op in ("preferences","colors"):
+        preferences(member,b)
+    elif op=="password":
+        if not isinstance(b.get("current"),str) or len(b["current"])>128 or not check_password_hash(member["hash"],b["current"]):
+            abort(403)
+        reset(member,b["password"])
+    elif not member["admin"]:
+        abort(403)
+    elif op in ("reset","enable","role"):
+        name=b["name"]
+        if name==user or b.get("confirm") is not True:
+            abort(403)
+        other=s["users"][name]
+        if op=="reset":
+            reset(other,b["password"])
+        if op=="role":
+            require(type(b["admin"]) is bool, "Select a role.")
+            other["admin"]=b["admin"]
+        if op=="enable":
+            other["disabled"]=False
+        other["token"]=secrets.token_hex(16)
+        message+=" · "+name
+    elif op=="photo":
+        photos=s.setdefault("photos",[])
+        item=b["photo"]
+        validate_photo(item,s["record"]["document"])
+        if b.get("index") is None:
+            require(len(photos)<4,"Remove an old photograph first. Four photos fit on this host.")
+            photos.append(item)
+        else:
+            photos[_index(b["index"],photos)]=item
+    elif op in ("removePhoto","removeShortcut"):
+        require(b.get("confirm") is True, "Confirm removal first.")
+        items=s["photos" if op=="removePhoto" else "shortcuts"]
+        items.pop(_index(b["index"],items))
+    elif op=="shortcut":
+        items=s.setdefault("shortcuts",[])
+        name=lib.label(b["name"])
+        require(len(items)<32 and all(x["name"].casefold()!=name.casefold() for x in items),
+                "Use a unique shortcut name. Up to 32 are supported.")
+        groups=areas(s["record"]["document"])
+        ids=b["groups"]
+        require(isinstance(ids,list) and 1<=len(ids)<=len(groups),"Select at least one area.")
+        items.append(dict(name=name,groups=sorted({_index(i,groups) for i in ids})))
+    elif op=="areas":
+        impact=change_areas(s,b)
+        if impact:
+            return impact
+    else:
+        abort(400)
+    if op!="colors":
+        e.note(s, user+" · "+message)
+    e.save(s)

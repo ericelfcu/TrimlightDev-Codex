@@ -129,7 +129,7 @@ class ClockTests(unittest.TestCase):
         from v2.platform import Physical
         api=Fake()
         api.data.update(daily=[dict(id=i,enable=False) for i in range(2)],calendar=[])
-        edge=Physical(api,True)
+        edge=Physical(api,True,simulated=True)
         edge.pause=lambda _:None
         engine=Engine(self.root,edge,lambda:self.t)
         with engine.session() as s:

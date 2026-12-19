@@ -1,6 +1,6 @@
 """Same-origin UI for a single service instance. Role decisions stay on the server."""
-from datetime import timedelta
-from functools import lru_cache
+import warnings
+from getpass import GetPassWarning
 from getpass import getpass
 import json
 import os
@@ -15,13 +15,14 @@ import trimlight_library as lib
 import trimlight_week as week
 from trimlight_companion import native_entry, native_effects, scheduled_target
 from trimlight_edge import playback, EdgeError
-from .engine import events, digest, safe
+from .engine import digest, safe
+from . import scheduling, archives, settings, lighting
 from .platform import SIM
 
 
 def account(password, admin):
     if not isinstance(password, str) or not 14 <= len(password) <= 128 or type(admin) is not bool:
-        raise ValueError()
+        raise lib.LibraryError("Choose a password with 14–128 characters.")
     return dict(hash=generate_password_hash(password), admin=admin, favorites=[], token=secrets.token_hex(16))
 
 
@@ -29,31 +30,54 @@ def bootstrap(engine):
     with engine.session() as s:
         if s["users"]:
             raise ValueError("Already enrolled")
-        password = getpass("Initial admin password (14+ characters): ")
-        if password != getpass("Confirm password: "):
-            raise ValueError("Passwords differ")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error",GetPassWarning)
+            password = getpass("Initial admin password (14+ characters): ")
+            if password != getpass("Confirm password: "):
+                raise ValueError("Passwords differ")
         s["users"]["admin"] = account(password,True)
         engine.save(s)
 
 
-@lru_cache(maxsize=64)
-def prediction(plan_json, minute):
-    from datetime import datetime, timezone
-    plan=json.loads(plan_json)
-    start=datetime.fromtimestamp(minute*60,timezone.utc)
-    for when, rule in events(plan,start,start+timedelta(days=370)):
-        return dict(time=when.astimezone(week.timezone(plan["zone"])).isoformat(),identity=rule["identity"])
-
-
 def view(e,s,user,mode):
+    from .designer import visible, preview_data
     u=s["users"][user]
-    result=dict(user=user,admin=u["admin"],favorites=u["favorites"],mode=mode,
-                revision=s["revision"],authority=s["authority"],held=s["held"],pending=bool(s["pending"]),
-                manual=bool(s["manual"]),playback=s.get("playback"),record=s["record"],plan=s["plan"],
-                designs=s.get("designs",{}),owners=s["owners"],native=s.get("native",[]),ready=bool(s["review"]),conflict=s.get("conflict",False),
-                next=prediction(json.dumps(s["plan"]),int(e.clock().timestamp()//60)))
+    r=s["record"]
+    ids={name:i for name,i in r["identities"].items() if visible(s,i,user)} if r else {}
+    permitted=set(ids.values())
+    def subset(key):
+        return {i:v for i,v in s.get(key,{}).items() if i in permitted}
+    record=None
+    cards={}
+    if r:
+        doc=r["document"].copy()
+        for field in ("presets","ids"):
+            doc[field]={name:doc[field][name] for name in ids}
+        record=dict(document=doc,identities=ids,generation=r["generation"])
+        for name,key in ids.items():
+            try:
+                info=preview_data(s,name)
+                frame=info["frame"]
+                cards[key]=dict(colors=frame[:48],lit=sum(bool(x) for x in frame),
+                                motion=info["motion"],segments=info["segments"])
+            except (KeyError,ValueError,TypeError,EdgeError,IndexError):
+                cards[key]=dict(colors=[],lit=0,motion=None,segments=None)
+    active=s.get("activeIdentity")
+    if active not in permitted and not str(active).startswith("native:"):
+        active=None
+    result=dict(user=user,admin=u["admin"],favorites=[i for i in u["favorites"] if i in permitted],
+                mode=mode,revision=s["revision"],authority=s["authority"],held=s["held"],pending=bool(s["pending"]),
+                manual=bool(s["manual"]),playback=s.get("playback"),record=record,plan=s["plan"],
+                designs=subset("designs"),owners=subset("owners"),private=subset("private"),
+                simulationOnly=subset("simulationOnly"),activeIdentity=active,cards=cards,
+                native=s.get("native",[]),ready=bool(s["review"]),conflict=s.get("conflict",False))
     if u["admin"]:
         result.update(history=s["history"],accounts=list(s["users"]),pin=s["pin"],devices=s.get("devices",[]))
+        result.update(archives.info(e))
+    result.update(settings.info(e,s,user))
+    result.update(scheduling.info(e,s,mode))
+    if not u["admin"]:
+        result["plan"]={k:v for k,v in s["plan"].items() if k!="location"}
     return result
 
 
@@ -74,14 +98,19 @@ def command(e,s,b,user,mode):
     admin=u["admin"]
     if op in ("activate","approve") and s.get("conflict"):
         abort(409)
-    if not admin and op not in ("toggle","favorite","activate","create","edit","delete","preview"):
+    if op.startswith("settings."):
+        return settings.command(e,s,b,user,mode)
+    if not admin and op not in ("toggle","favorite","activate","create","edit","delete","preview","share"):
         abort(403)
+    if op in ("backup","verify","recover","import"):
+        return archives.command(e,s,b,user,mode)
+    if op in ("toggle","plan","validatePlan","approve","pause","reconcile"):
+        return scheduling.command(e,s,b,user,mode)
     if op=="setup":
         configure(e,s,b,mode)
     elif op=="user":
         name=b["name"]
-        if not re.fullmatch("[a-z][a-z0-9_-]{2,31}",name) or name in s["users"]:
-            abort(409)
+        lib.require(re.fullmatch("[a-z][a-z0-9_-]{2,31}",name) and name not in s["users"],"Choose an unused 3–32 character username starting with a lowercase letter.")
         s["users"][name]=account(b["password"],b["admin"])
     elif op=="disable":
         if b["name"]==user:
@@ -98,7 +127,8 @@ def command(e,s,b,user,mode):
         s["pin"]=b["pin"]
     elif op=="review":
         _, data=e.review(s)
-        if s["authority"] and digest(data)!=s["review"]:
+        changed=s["authority"] and digest(data)!=s["review"]
+        if changed:
             s.update(authority=False,held="External change. Check lights and review ownership.")
         layout=lib.zones(s["record"]["document"]["zones"])
         entries=[]
@@ -107,40 +137,14 @@ def command(e,s,b,user,mode):
                 entries.append(native_entry(number,raw,layout))
             except (ValueError,EdgeError,KeyError,TypeError):
                 entries.append(dict(name=str(number),playable=False,local=None))
-        if safe(data) and not s["pending"] and not s["authority"]:
+        if not changed and safe(data) and not s["pending"] and not s["authority"]:
             s["held"]="Reviewed. Scheduling paused."
-        s.update(review=digest(data),playback=playback(data),native=entries,
+        if digest(data)!=s["review"]:
+            s["activeIdentity"]=None
+        s.update(review=digest(data),playback=lighting.current(e,data),native=entries,
                  nativeRaw=data.get("effects"),conflict=not safe(data))
         if not safe(data):
             s.update(authority=False,held="Native timers or incomplete state. Physical control blocked.")
-    elif op=="approve":
-        if mode=="observe" or b.get("confirm") is not True:
-            abort(403)
-        return e.approve(s)
-    elif op=="reconcile":
-        if b.get("confirm") is not True:
-            abort(403)
-        return e.reconcile(s)
-    elif op=="pause":
-        s["authority"]=False
-    elif op in ("toggle","plan"):
-        if s["pending"]:
-            abort(409)
-        instant=e.clock()
-        active=week.active(s["plan"],instant)
-        if s["authority"] and (op=="plan" or abs(instant.timestamp()-s["cursor"])>120 or list(events(s["plan"],
-                instant.fromtimestamp(s["cursor"],instant.tzinfo),instant))):
-            abort(409)
-        if op=="toggle":
-            index=lib.number(b["index"],0,31)
-            s["plan"]["rules"][index]["enabled"]=b["enabled"]
-        else:
-            s["plan"]=b["plan"]
-        week.validate(s["plan"])
-        for rule in s["plan"]["rules"]:
-            scheduled_target(s["record"],rule,dict(effects=s.get("nativeRaw") or []))
-        if s["authority"] and active!=week.active(s["plan"],instant):
-            abort(409, "Cannot alter an active window. Wait for its end.")
     elif op=="groups":
         if s["authority"] or s["pending"]:
             abort(409)
@@ -154,33 +158,13 @@ def command(e,s,b,user,mode):
             abort(409)
     elif op=="favorite":
         identity=b["identity"]
-        if identity not in s["record"]["identities"].values():
+        from .designer import visible
+        if identity not in s["record"]["identities"].values() or not visible(s,identity,user):
             abort(400)
         fav=u["favorites"]
         fav.remove(identity) if identity in fav else fav.append(identity)
     elif op=="activate":
-        if b.get("confirm") is not True or mode=="observe" or s["pending"]:
-            abort(403)
-        row,data=e.review(s,True)
-        if b.get("adjust") is True:
-            target=playback(data)
-            if target["mode"]!=1 or "brightness" not in b:
-                abort(400)
-            native=None
-        elif "zone" in b:
-            from trimlight_edge import paint
-            layout=lib.zones(s["record"]["document"]["zones"])
-            index=lib.number(b["zone"],0,len(layout)-1)
-            target=dict(mode=1,effect=paint(playback(data),layout,[dict(zone=index+1,color=b["color"],brightness=b["level"])]))
-            native=None
-        else:
-            target,native=scheduled_target(s["record"],dict(identity=b["identity"]),data)
-        if "brightness" in b:
-            if target["mode"]!=1:
-                abort(400)
-            target["effect"]["brightness"]=lib.number(b["brightness"])
-            native=None
-        return e.dispatch(s,target,native,row,data)
+        return lighting.activate(e,s,b,user,mode)
     else:
         from .designer import design
         return design(e,s,b,user)
@@ -190,7 +174,7 @@ def command(e,s,b,user,mode):
 
 def create(engine,mode):
     app=Flask(__name__)
-    app.config["MAX_CONTENT_LENGTH"]=256*1024
+    app.config["MAX_CONTENT_LENGTH"]=12*1024*1024
     origin=os.environ.get("V2_ORIGIN","http://127.0.0.1:8765")
     secure=origin.startswith("https://")
     proxy=os.environ.get("V2_PROXY_KEY","")
@@ -214,8 +198,13 @@ def create(engine,mode):
     def headers(response):
         response.headers.update({"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
             "Referrer-Policy":"no-referrer","Content-Security-Policy":
-            "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+            "default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
         return response
+
+    @app.errorhandler(409)
+    def conflict(problem):
+        return jsonify(error=(problem.description if problem.description!=type(problem).description else
+                       "This action conflicts with an existing name, schedule or pending change.")),409
 
     @app.get("/")
     def home():
@@ -228,6 +217,10 @@ def create(engine,mode):
             if type(body) is not dict or type(body.get("op")) is not str:
                 abort(400)
             op=body["op"]
+            if op not in ("import","settings.photo") and len(request.get_data())>256*1024:
+                abort(413)
+            if any(not isinstance(body[k],str) or len(body[k])>128 for k in ("password","current") if k in body):
+                abort(400)
             with engine.session() as s:
                 t=time.monotonic()
                 for k in list(sessions):
@@ -249,7 +242,7 @@ def create(engine,mode):
                 if sid not in sessions:
                     abort(401)
                 name,token,_,csrf=sessions[sid]
-                if s["users"][name]["token"]!=token:
+                if name not in s["users"] or s["users"][name].get("disabled") or s["users"][name]["token"]!=token:
                     abort(401)
                 if op not in ("login","state"):
                     if not secrets.compare_digest(request.headers.get("X-CSRF",""),csrf):
@@ -260,7 +253,7 @@ def create(engine,mode):
                         response.delete_cookie(cookie,secure=secure)
                         return response
                     if type(body.get("revision")) is not int or body["revision"]!=s["revision"]:
-                        abort(409)
+                        abort(409,"Another action changed this household. Refresh before trying again.")
                     result=command(engine,s,body,name,mode)
                     if type(result) is dict:
                         return jsonify(result)
@@ -268,6 +261,10 @@ def create(engine,mode):
                 if op=="login":
                     response.set_cookie(cookie,sid,secure=secure,httponly=True,samesite="Strict",max_age=3600)
                 return response
-        except (ValueError,KeyError,TypeError,IndexError,AttributeError,EdgeError,OSError):
+        except (lib.LibraryError,scheduling.ScheduleError) as problem:
+            return jsonify(error=str(problem)),400
+        except EdgeError:
+            return jsonify(error="Playback cannot be represented or verified. Review the controller and simplify the pattern."),400
+        except (ValueError,KeyError,TypeError,IndexError,AttributeError,OSError,OverflowError,RecursionError):
             return jsonify(error="Check inputs, controller status and native timer ownership."),400
     return app

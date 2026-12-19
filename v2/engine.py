@@ -12,8 +12,8 @@ from trimlight_edge import TransportFailure
 import trimlight_library as lib
 import trimlight_storage as storage
 import trimlight_week as week
-from trimlight_companion import scheduled_target
-from trimlight_edge import playback, playback_difference, state_hash
+from .scheduling import ScheduleError, window, target_for
+from trimlight_edge import state_hash
 
 UTC = timezone.utc
 
@@ -35,14 +35,13 @@ def boundary(day, clock, zone):
 
 def events(plan, start, end):
     zone = week.timezone(plan["zone"])
-    day = start.astimezone(zone).date() - timedelta(days=2)
+    day = start.astimezone(zone).date() - timedelta(days=3)
     changes = {}
-    while day <= end.astimezone(zone).date():
+    while day <= end.astimezone(zone).date() + timedelta(days=1):
         for i, rule in enumerate(plan["rules"]):
             if not rule["enabled"] or not week.applies(rule, day):
                 continue
-            a = boundary(day, rule["start"], zone)
-            b = boundary(day + timedelta(days=int(rule["end"] < rule["start"])), rule["end"], zone)
+            a,b = window(plan, rule, day, zone)
             if a >= b:
                 continue
             key = (rule.get("priority", 0), i, day)
@@ -90,7 +89,12 @@ class Engine:
         self.controller, self.clock, self.pause = controller, clock, pause
         self.lock = threading.RLock()
         with self.session() as s:
+            if s["authority"] and not getattr(controller,"automation_allowed", False):
+                s.update(authority=False,held="Physical automation is locked. No schedules will run.")
+                self.note(s,s["held"])
+                self.save(s)
             if s.get("pending"):
+                s["authority"]=False
                 self.note(s, "Interrupted command. Review playback before continuing.")
                 self.save(s)
 
@@ -102,6 +106,8 @@ class Engine:
             row = db.execute("SELECT body FROM household WHERE id=1").fetchone()
             s = json.loads(row[0]) if row else initial()
             self.db = db
+            from .archives import upgrade
+            upgrade(self,s)
             self.controller.selected = s["pin"]
             if hasattr(self.controller, "bind"):
                 self.controller.bind(s, self.save)
@@ -128,22 +134,34 @@ class Engine:
                 if delay == 3:
                     raise
         if automated and (not safe(data) or digest(data) != s["review"]):
-            raise ValueError("Native conflict or changed state")
+            raise ScheduleError("Review the controller again. Playback changed or native timers are active.")
         return row, data
 
+    def current(self, data):
+        from .lighting import current
+        return current(self, data)
+
     def approve(self, s):
+        if s["authority"] or not getattr(self.controller,"automation_allowed", False):
+            raise ScheduleError("Already running or physical automation locked.")
         if s["pending"] or not s["record"] or not s["pin"] or s["plan"]["owner"] != "dashboard":
-            raise ValueError("Review configuration first")
+            raise ScheduleError("Set up and review the controller before resuming.")
         self.review(s, True)
         s.update(authority=True, held=None, cursor=self.clock().timestamp())
         self.note(s, "Scheduling ownership accepted")
         self.save(s)
 
-    def dispatch(self, s, target, native, row, data, when=None):
+    def dispatch(self, s, target, native, row, data, when=None, identity=None):
         if not getattr(self.controller,"writable",True) or s["pending"] or digest(data) != s["review"] or not safe(data):
             raise ValueError("Review playback and native timers")
         stamp = self.clock().timestamp()
-        if when and (not s["authority"] or not 0 <= stamp - when < 60):
+        if not when and s["authority"]:
+            last = datetime.fromtimestamp(s["cursor"], UTC)
+            current = datetime.fromtimestamp(stamp, UTC)
+            if current-last > timedelta(days=2) or next(events(s["plan"],last,current),None):
+                raise ScheduleError("A scheduled change is due. Refresh and check lighting before another command.")
+        if when and (not getattr(self.controller,"automation_allowed", False) or
+                     not s["authority"] or not 0 <= stamp - when < 60):
             raise ValueError("Event expired")
         if stamp < s["cursor"]:
             raise ValueError("Clock moved backwards")
@@ -155,7 +173,7 @@ class Engine:
         self.save(s)
         try:
             result = self.controller.apply(row, data, target, native)
-            if (not safe(result) or playback_difference(playback(result), target)
+            if (not safe(result) or self.current(result) != target
                     or any(result.get(k) != data.get(k) for k in ("effects","ports","daily","calendar","ic","colorOrder"))):
                 raise ValueError()
         except Exception:
@@ -163,7 +181,8 @@ class Engine:
             self.note(s, s["held"])
             self.save(s)
             return False
-        s.update(pending=None, review=digest(result), playback=playback(result))
+        s.update(pending=None, review=digest(result), playback=self.current(result),
+                 activeIdentity=identity if target["mode"] == 1 else None)
         if when:
             s["manual"] = None
         self.note(s, "Readback matched " + ("Off" if target["mode"] == 0 else "preset"))
@@ -174,14 +193,15 @@ class Engine:
         _, data = self.review(s)
         if not s["pending"] or digest(data) != s["review"]:
             raise ValueError("Review first")
-        matched = playback_difference(playback(data), s["pending"]["target"]) is None
+        matched = self.current(data) == s["pending"]["target"]
         self.note(s, "Reviewed matching playback" if matched else "Administrator accepted different playback")
-        s.update(pending=None, authority=False, held="Scheduling paused. Review ownership.")
+        s.update(pending=None, authority=False, activeIdentity=None, held="Scheduling paused. Review ownership.")
         self.save(s)
 
     def tick(self):
         with self.session() as s:
-            if not s["authority"] or s["pending"] or not getattr(self.controller, "writable", True):
+            if (not s["authority"] or s["pending"] or not getattr(self.controller, "writable", True)
+                    or not getattr(self.controller, "automation_allowed", False)):
                 return
             instant = self.clock()
             last = datetime.fromtimestamp(s["cursor"], UTC)
@@ -205,9 +225,12 @@ class Engine:
                 if len(due) > 1 or instant - when >= timedelta(minutes=1):
                     raise ValueError("Stale")
                 row, data = self.review(s, True)
-                target, native = scheduled_target(s["record"], rule, data)
-                self.note(s, "Due " + rule["identity"][:12] + " " + when.isoformat())
-                self.dispatch(s, target, native, row, data, when.timestamp())
+                from .platform import Simulator
+                target, native = target_for(s, rule, data, isinstance(self.controller, Simulator))
+                name = rule.get("name") or next((n for n, key in s["record"]["identities"].items()
+                                                 if key == rule["identity"]), rule["identity"][:12])
+                self.note(s, "Due " + name + " " + when.isoformat())
+                self.dispatch(s, target, native, row, data, when.timestamp(), rule["identity"])
             except Exception:
                 s.update(authority=False, held="Missed boundary, failed read or changed ownership. Check lights and timers.")
                 self.note(s, s["held"])

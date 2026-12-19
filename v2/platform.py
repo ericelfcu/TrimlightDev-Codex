@@ -21,6 +21,8 @@ SIM = fingerprint("local-v2")
 
 
 class Simulator:
+    automation_allowed = True
+
     def bind(self, state, save):
         self.state, self.save = state, save
         if state["simulated"] is None:
@@ -58,9 +60,10 @@ def settings(data):
 
 
 class Physical(Controller):
-    def __init__(self, api, writable=False):
+    def __init__(self, api, writable=False, *, simulated=False):
         super().__init__(api, set())
         self.writable = writable
+        self.automation_allowed = simulated is True and not isinstance(api, EdgeAPI)
 
     def bind(self, s, save):
         self.pins = {s["pin"]} if s["pin"] else set()
@@ -127,55 +130,22 @@ def open_engine(root, mode):
 
 def migrate(engine, file, key):
     """Cold, one-way copy into a fresh household. Preserve all other plans for export."""
-    if file.stat().st_size > center_backup.MAXIMUM:
-        raise ValueError("Archive too large")
+    from .archives import import_v1
     archive = center_backup.read(file)
     with engine.session() as s:
-        if s["record"] or s["authority"] or s["pending"] or s["pin"]:
-            raise ValueError("Migration needs an empty destination")
-        if archive["plans"] and key not in archive["plans"]:
-            raise ValueError("Choose a plan from the archive")
-        plan = archive["plans"].get(key, s["plan"])
-        s.update(record=archive["current"], archive=archive, plan=plan, source=key)
-        if isinstance(engine.controller, Simulator):
-            s["pin"] = SIM
-        engine.note(s, "Migration copied. Review controller, wiring and schedules.")
-        engine.save(s)
+        import_v1(engine, s, archive, key)
 
 
 def backup(engine, file):
-    """Local administrator operation. Never mix system credentials into household archives."""
+    """Private, exclusive local archive. No vault credentials or application sessions."""
+    from .archives import write_archive
     with engine.session() as s:
-        data = dict(version=2, practice=isinstance(engine.controller, Simulator), state=s)
-        raw = lib.encode(dict(data=data, checksum=lib.revision(data)))
-        with os.fdopen(os.open(file, os.O_CREAT | os.O_EXCL | os.O_WRONLY |
-                               getattr(os, "O_BINARY", 0), 0o600), "wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
+        write_archive(file, s, isinstance(engine.controller, Simulator))
 
 
 def restore_household(engine, file):
-    """Restore only a trusted V2 local backup, never controller configuration."""
-    import trimlight_week as week
-    import trimlight_storage as storage
-    with os.fdopen(storage.open_read(file),"rb") as stream:
-        info=os.fstat(stream.fileno())
-        if not storage.safe_entry(info) or info.st_nlink!=1 or info.st_size>32*1024*1024:
-            raise ValueError("Use a private archive")
-        wrapped=json.load(stream,object_pairs_hook=lib.unique_object)
-    data=wrapped["data"]
-    if (lib.revision(data)!=wrapped["checksum"] or data["version"]!=2
-            or data["practice"] is not isinstance(engine.controller,Simulator)):
-        raise ValueError("Wrong archive or environment")
-    saved=data["state"]
-    week.validate(saved["plan"])
-    if saved["record"]:
-        lib.validate_snapshot(saved["record"])
+    """Never modify a nonempty household or restore scheduling authority."""
+    from .archives import read_archive, restore
+    saved = read_archive(file, isinstance(engine.controller, Simulator))
     with engine.session() as s:
-        if s["revision"] or s["users"] or s["record"]:
-            raise ValueError("Restore to an empty destination only")
-        s.update(saved)
-        s.update(authority=False,review=None,held="Restored paused. Review state and ownership.")
-        engine.note(s,"Household copied from backup")
-        engine.save(s)
+        restore(engine, s, saved)
