@@ -1,6 +1,7 @@
 """Private instance, one serialized controller, no native configuration writers."""
 from copy import deepcopy
 import getpass
+import warnings
 import json
 import os
 from pathlib import Path
@@ -88,8 +89,10 @@ def enroll():
     require_live()
     if not sys.stdin.isatty():
         raise ValueError("Interactive enrollment required")
-    client = getpass.getpass("Client ID: ")
-    secret = getpass.getpass("Client secret: ")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        client = getpass.getpass("Client ID: ")
+        secret = getpass.getpass("Client secret: ")
     if not re.fullmatch(r"[!-~]{1,256}", client) or not 1 <= len(secret) <= 2048:
         raise ValueError("Invalid credentials")
     raw = json.dumps([client, secret])

@@ -140,3 +140,34 @@ class HouseholdTests(unittest.TestCase):
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"),(width,name))
             self.assertEqual(errors,[])
             browser.close()
+
+    def test_secure_proxy(self):
+        import os
+        key="test-proxy-"*4
+        origin="https://home.invalid"
+        with patch.dict(os.environ,{"V2_ORIGIN":origin,"V2_PROXY_KEY":key}):
+            c=create(self.e,"practice").test_client()
+        body=dict(op="login",name="admin",password=PASSWORD)
+        def post(**headers):
+            return c.post("/api",base_url=origin,json=body,headers={"Origin":origin,**headers})
+        self.assertEqual(post().status_code,403)
+        headers={"X-V2-Proxy":key}
+        self.assertEqual(post(**headers,**{"X-Forwarded-For":"127.0.0.1"}).status_code,403)
+        result=post(**headers)
+        self.assertEqual(result.status_code,200)
+        for item in ("Secure","HttpOnly","SameSite=Strict","__Host-v2"):
+            self.assertIn(item,result.headers["Set-Cookie"])
+
+    def test_family_toggle(self):
+        rev=self.login("admin")
+        state=self.post("setup",revision=rev,zone="UTC",zones=[
+            dict(Zone=1,Name="Entry",Start=1,End=8,Count=8)]).get_json()[0]
+        plan=dict(zone="UTC",owner="dashboard",rules=[
+            dict(start="16:00",end="18:00",enabled=False,identity="off",days=[0])])
+        self.assertEqual(self.post("plan",plan=plan,revision=state["revision"]).status_code,200)
+        rev=self.login("sam")
+        state=self.post("toggle",index=0,enabled=True,revision=rev).get_json()[0]
+        self.assertTrue(state["plan"]["rules"][0]["enabled"])
+        state=self.post("activate",zone=0,level=255,color="#ff0000",confirm=True,
+                        revision=state["revision"]).get_json()[0]
+        self.assertEqual(state["playback"]["effect"]["pixels"][0]["color"],0xff0000)

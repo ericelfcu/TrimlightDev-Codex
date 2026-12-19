@@ -118,7 +118,7 @@ function next(p){
     title(state.next.identity)+" · "+state.next.time.replace("T"," ")+" "+state.plan.zone:"No event within 370 days"));
 }
 function home(){
-  const p=panel(main,"Lighting"), a=state.playback;
+  const p=panel(main,state.mode==="practice"?"Practice lights":"Last reviewed lighting"), a=state.playback;
   note(p,a?["Off","Manual","Native Timer"][a.mode]:"No recent review");
   if(a?.effect)note(p,"Brightness "+a.effect.brightness+" / 255 · Mode "+a.effect.mode);
   if(state.manual)note(p,"Manual selection lasts until the next scheduled event.");
@@ -128,7 +128,7 @@ function home(){
     const rgb=[16,8,0].reduce((n,k)=>n+(Math.floor(((x.color>>k)&255)*a.effect.brightness/255)<<k),0);
     f.push(...Array(x.count).fill(x.disable?0:rgb));
   }
-  draw(el(p,"canvas"),Array.from({length:size()},(_,i)=>f[i%f.length]||0));
+  if(f.length||a?.mode===0)draw(el(p,"canvas"),Array.from({length:size()},(_,i)=>f[i%f.length]||0));
   if(a?.effect?.mode||a?.effect?.category===0)note(p,"Pattern reference only. Motion and built-in output are not measured.");
   const r=row(p);btn(r,"Refresh",()=>send("state"));
   if(state.admin&&state.pin)btn(r,"Review controller",()=>send("review"));
@@ -324,7 +324,7 @@ function settings(){
   if(state.mode!=="practice"&&!state.pin){
     note(c,"Enroll credentials privately on the host, then select your controller.");
     btn(c,"Find controllers",()=>send("discover"));
-    for(const d of state.devices)btn(c,d.name+" · "+d.key.slice(-8),()=>confirm("Approve this controller and wiring?")&&send("select",{pin:d.key}));
+    for(const d of state.devices)btn(c,d.name+" · "+d.key.slice(-8),()=>confirm("Approve this controller and wiring?")&&send("select",{pin:d.key,confirm:true}));
   }
   if(state.pin)btn(c,"Review state",()=>send("review"));
   if(state.pending)btn(c,"Reconcile",()=>confirm("Accept reviewed playback and leave scheduling paused?")&&send("reconcile",{confirm:true}));

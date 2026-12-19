@@ -72,6 +72,8 @@ def command(e,s,b,user,mode):
     u=s["users"][user]
     op=b["op"]
     admin=u["admin"]
+    if op in ("activate","approve") and s.get("conflict"):
+        abort(409)
     if not admin and op not in ("toggle","favorite","activate","create","edit","delete","preview"):
         abort(403)
     if op=="setup":
@@ -91,6 +93,8 @@ def command(e,s,b,user,mode):
     elif op=="select":
         if s["pin"] or b["pin"] not in [d["key"] for d in s["devices"]] or s.get("source") not in (None,b["pin"]):
             abort(409)
+        if b.get("confirm") is not True:
+            abort(403)
         s["pin"]=b["pin"]
     elif op=="review":
         _, data=e.review(s)
@@ -103,6 +107,8 @@ def command(e,s,b,user,mode):
                 entries.append(native_entry(number,raw,layout))
             except (ValueError,EdgeError,KeyError,TypeError):
                 entries.append(dict(name=str(number),playable=False,local=None))
+        if safe(data) and not s["pending"] and not s["authority"]:
+            s["held"]="Reviewed. Scheduling paused."
         s.update(review=digest(data),playback=playback(data),native=entries,
                  nativeRaw=data.get("effects"),conflict=not safe(data))
         if not safe(data):
@@ -122,7 +128,7 @@ def command(e,s,b,user,mode):
             abort(409)
         instant=e.clock()
         active=week.active(s["plan"],instant)
-        if s["authority"] and (op=="plan" or list(events(s["plan"],
+        if s["authority"] and (op=="plan" or abs(instant.timestamp()-s["cursor"])>120 or list(events(s["plan"],
                 instant.fromtimestamp(s["cursor"],instant.tzinfo),instant))):
             abort(409)
         if op=="toggle":

@@ -43,6 +43,21 @@ jobs:
                   print(f"::error title=Offline test failure::{test.id()} {detail}")
               print(f"::notice::{result.testsRun} tests, {len(result.skipped)} skipped")
               sys.exit(not result.wasSuccessful() or bool(result.skipped) or not result.testsRun)
+      - name: Validate standalone service and portable import
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sh -n deploy/v2/install.sh
+          sed "s|/opt/trimlight-v2/env/bin/python|$(command -v python)|" deploy/v2/trimlight-v2.service > "$RUNNER_TEMP/trimlight-v2.service"
+          systemd-analyze verify "$RUNNER_TEMP/trimlight-v2.service"
+          python deploy/v2/package.py Trimlight-V2-Practice.zip
+          unzip -q Trimlight-V2-Practice.zip -d "$RUNNER_TEMP/practice"
+          cd "$RUNNER_TEMP/practice"
+          python -c "import v2.__main__, v2.web, v2.designer, waitress"
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: Trimlight-V2-Practice
+          path: Trimlight-V2-Practice.zip
       - name: Build allowlisted household package
         run: python build_home.py
       - name: Keep review package
