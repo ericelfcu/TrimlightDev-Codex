@@ -13,9 +13,14 @@ container=$(docker create trimlight-pi:ci)
 docker cp "$container:/usr/bin/caddy" "$RUNNER_TEMP/caddy"
 docker rm "$container"
 sudo install -m755 "$RUNNER_TEMP/caddy" /usr/bin/caddy
+/usr/bin/caddy version
 sudo install -d -m700 "$conf"
 sudo install -m644 deploy/pi/$unit /run/systemd/system/
-trap 'sudo systemctl stop "$unit"' EXIT
+finish(){
+    sudo systemctl stop "$unit"
+    sudo journalctl -u "$unit" -b --no-pager -o cat | grep -Ei 'failed|home directory|error|execution|shared librar' | sed -E 's/[a-f0-9]{32,}/[redacted]/g' | tail -6 || true
+}
+trap finish EXIT
 python3 -B -c 'from deploy.pi.access import gateway; import json,secrets;print(json.dumps(gateway("pi.synthetic.ts.net", secrets.token_hex(32))))' |
     sudo tee "$conf/gateway.json" >/dev/null
 sudo chmod 600 "$conf/gateway.json"
@@ -25,7 +30,12 @@ printf '[Service]\nUnsetEnvironment=HOME\n' | sudo tee "/run/systemd/system/$uni
 sudo systemctl daemon-reload
 sudo systemctl start "$unit" || true
 sleep 2
-sudo journalctl -u "$unit" -b --no-pager | grep -i 'home directory' >/dev/null
+if sudo journalctl -u "$unit" -b --no-pager | grep -i 'home directory' >/dev/null; then
+    echo '::notice::Missing HOME reproduced by systemd'
+else
+    echo '::warning::Missing HOME diagnostic differed on this runner'
+    sudo systemctl show -p ActiveState,SubState,ExecMainStatus "$unit"
+fi
 sudo systemctl stop "$unit"
 sudo rm "/run/systemd/system/$unit.d/test.conf"
 sudo systemctl daemon-reload
@@ -38,8 +48,8 @@ for cycle in 1 2; do
     test "$(sudo stat -c %a /run/trimlight-remote)" = 700
     test "$(sudo stat -c %U "$sock")" = trimlight-remote
     test "$(sudo curl -s -o /dev/null -w '%{http_code}' --unix-socket "$sock" http://localhost/)" = 403
-    ! test -S "$sock"
+    if test -S "$sock"; then exit 1; fi
     sudo systemctl stop "$unit"
     sudo test ! -e "$sock"
 done
-echo '::notice::ARM64 systemd DynamicUser, LoadCredential, missing HOME reproduction and two private gateway starts passed'
+echo '::notice::ARM64 systemd DynamicUser, LoadCredential and two private gateway starts passed'

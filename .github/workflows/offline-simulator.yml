@@ -217,6 +217,7 @@ jobs:
           set -o pipefail
           bash -x deploy/pi/ci_systemd.sh 2>&1 | tee "$RUNNER_TEMP/unit-log" || { echo "::error::$(tail -10 "$RUNNER_TEMP/unit-log" | cut -c1-160 | tr "\n" " ")"; exit 1; }
       - name: Verify stable ARM64 Serve CLI with fake local daemon
+        if: success() || failure()
         run: |
           set -eo pipefail
           file=tailscale_1.106.6_arm64.tgz
