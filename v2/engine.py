@@ -1,0 +1,205 @@
+"""Single local authority. No transport is constructed on import."""
+from contextlib import contextmanager, closing
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import sqlite3
+import threading
+import time
+
+import trimlight_library as lib
+import trimlight_storage as storage
+import trimlight_week as week
+from trimlight_companion import scheduled_target
+from trimlight_edge import playback, playback_difference, state_hash
+
+UTC = timezone.utc
+
+
+def now():
+    return datetime.now(UTC)
+
+
+def boundary(day, clock, zone):
+    """First fold only. Advance nonexistent wall times to the first valid minute."""
+    local = datetime.combine(day, datetime.strptime(clock, "%H:%M").time())
+    for _ in range(1441):
+        value = local.replace(tzinfo=zone, fold=0).astimezone(UTC)
+        if value.astimezone(zone).replace(tzinfo=None) == local:
+            return value
+        local += timedelta(minutes=1)
+    raise ValueError("Invalid wall time")
+
+
+def events(plan, start, end):
+    zone = week.timezone(plan["zone"])
+    day = start.astimezone(zone).date() - timedelta(days=2)
+    changes = {}
+    while day <= end.astimezone(zone).date():
+        for i, rule in enumerate(plan["rules"]):
+            if not rule["enabled"] or not week.applies(rule, day):
+                continue
+            a = boundary(day, rule["start"], zone)
+            b = boundary(day + timedelta(days=int(rule["end"] < rule["start"])), rule["end"], zone)
+            if a >= b:
+                continue
+            key = (rule.get("priority", 0), i, day)
+            changes.setdefault(a, []).append((key, True))
+            changes.setdefault(b, []).append((key, False))
+        day += timedelta(days=1)
+    active = set()
+    for instant, updates in sorted(changes.items()):
+        prior = max(active, default=None)
+        for key, add in updates:
+            (active.add if add else active.discard)(key)
+        winner = max(active, default=None)
+        if start < instant <= end and prior != winner:
+            yield instant, plan["rules"][winner[1]] if winner else {"identity": "off"}
+
+
+def safe(data):
+    rows = data.get("daily")
+    return (type(rows) is list and len(rows) == 2 and
+            all(isinstance(x, dict) and type(x.get("id")) is int and x.get("enable") is False for x in rows)
+            and {x["id"] for x in rows} == {0, 1} and data.get("calendar") == []
+            and type(data.get("switchState")) is int and data["switchState"] in (0, 1)
+            and type(data.get("effects")) is list)
+
+
+def digest(data):
+    return lib.revision([state_hash(data), data.get("calendar"), data.get("ports"),
+                         data.get("colorOrder"), data.get("ic")])
+
+
+def initial():
+    return dict(revision=0, authority=False, pin=None, cursor=0, pending=None, held=None,
+                plan=dict(zone="UTC", owner="native", rules=[]), users={}, owners={}, manual=None,
+                record=None, review=None, baseline=None, history=[], simulated=None)
+
+
+class Engine:
+    def __init__(self, directory, controller, clock=now, pause=time.sleep):
+        self.root = Path(directory).absolute()
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.path = self.root / "household.sqlite"
+        if (self.root.resolve() != self.root or self.path.is_symlink() or
+                os.name != "nt" and (self.root.stat().st_uid != os.getuid() or self.root.stat().st_mode & 0o077)):
+            raise PermissionError("Use a private data folder")
+        self.controller, self.clock, self.pause = controller, clock, pause
+        self.lock = threading.RLock()
+        with self.session() as s:
+            if s.get("pending"):
+                self.note(s, "Interrupted command. Review playback before continuing.")
+                self.save(s)
+
+    @contextmanager
+    def session(self):
+        with self.lock, storage.exclusive(self.path), closing(sqlite3.connect(self.path)) as db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("CREATE TABLE IF NOT EXISTS household(id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
+            row = db.execute("SELECT body FROM household WHERE id=1").fetchone()
+            s = json.loads(row[0]) if row else initial()
+            self.db = db
+            self.controller.selected = s["pin"]
+            if hasattr(self.controller, "bind"):
+                self.controller.bind(s, self.save)
+            yield s
+
+    def save(self, s):
+        s["revision"] += 1
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO household VALUES(1,?)",
+                            (json.dumps(s, allow_nan=False, separators=(",", ":")),))
+
+    def note(self, s, message):
+        s["history"] = [[self.clock().isoformat(), message]] + s["history"][:499]
+
+    def review(self, s, automated=False):
+        for delay in (0, 1, 3):
+            if delay:
+                self.pause(delay)
+            try:
+                row, data = self.controller.read()
+                break
+            except (OSError, TimeoutError, ConnectionError):
+                if delay == 3:
+                    raise
+        if automated and (not safe(data) or digest(data) != s["review"]):
+            raise ValueError("Native conflict or changed state")
+        return row, data
+
+    def approve(self, s):
+        if s["pending"] or not s["record"] or not s["pin"] or s["plan"]["owner"] != "dashboard":
+            raise ValueError("Review configuration first")
+        self.review(s, True)
+        s.update(authority=True, held=None, cursor=self.clock().timestamp())
+        self.note(s, "Scheduling ownership accepted")
+        self.save(s)
+
+    def dispatch(self, s, target, native, row, data, when=None):
+        if s["pending"] or digest(data) != s["review"] or not safe(data):
+            raise ValueError("Review playback and native timers")
+        stamp = self.clock().timestamp()
+        if when and (not s["authority"] or not 0 <= stamp - when < 60):
+            raise ValueError("Event expired")
+        s["pending"] = dict(target=target, when=when, native=native)
+        s["cursor"] = max(s["cursor"], stamp)
+        if not when:
+            s["manual"] = stamp
+        self.note(s, "Dispatch intent " + ("scheduled" if when else "manual"))
+        self.save(s)
+        try:
+            result = self.controller.apply(row, data, target, native)
+            if (not safe(result) or playback_difference(playback(result), target)
+                    or any(result.get(k) != data.get(k) for k in ("effects","ports","daily","calendar","ic","colorOrder"))):
+                raise ValueError()
+        except Exception:
+            s.update(authority=False, held="Outcome uncertain. Inspect controller and reconcile before resuming.")
+            self.note(s, s["held"])
+            self.save(s)
+            return False
+        s.update(pending=None, review=digest(result), playback=playback(result))
+        if when:
+            s["manual"] = None
+        self.note(s, "Readback matched " + ("Off" if target["mode"] == 0 else "preset"))
+        self.save(s)
+        return True
+
+    def reconcile(self, s):
+        _, data = self.review(s)
+        if not s["pending"] or digest(data) != s["review"]:
+            raise ValueError("Review first")
+        matched = playback_difference(playback(data), s["pending"]["target"]) is None
+        self.note(s, "Reviewed matching playback" if matched else "Administrator accepted different playback")
+        s.update(pending=None, authority=False, held="Scheduling paused. Review ownership.")
+        self.save(s)
+
+    def tick(self):
+        with self.session() as s:
+            if not s["authority"] or s["pending"] or not getattr(self.controller, "writable", True):
+                return
+            instant = self.clock()
+            last = datetime.fromtimestamp(s["cursor"], UTC)
+            if instant <= last:
+                return
+            try:
+                if instant - last > timedelta(days=2):
+                    raise ValueError("Long outage")
+                due = list(events(s["plan"], last, instant))
+                if not due:
+                    if instant - last >= timedelta(minutes=1):
+                        s["cursor"] = instant.timestamp()
+                        self.save(s)
+                    return
+                when, rule = due[-1]
+                if len(due) > 1 or instant - when >= timedelta(minutes=1):
+                    raise ValueError("Stale")
+                row, data = self.review(s, True)
+                target, native = scheduled_target(s["record"], rule, data)
+                self.note(s, "Due " + rule["identity"][:12] + " " + when.isoformat())
+                self.dispatch(s, target, native, row, data, when.timestamp())
+            except Exception:
+                s.update(authority=False, held="Missed boundary, failed read or changed ownership. Check lights and timers.")
+                self.note(s, s["held"])
+                self.save(s)

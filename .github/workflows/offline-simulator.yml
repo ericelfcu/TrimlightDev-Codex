@@ -1,9 +1,9 @@
 name: Offline simulator
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feature/trimlight-control-center-v1]
   push:
-    branches: [main]
+    branches: [main, feature/trimlight-control-center-v1]
 permissions:
   contents: read
 jobs:
@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.14"
       - run: python -m pip install -r requirements-companion.txt "playwright>=1.50,<2"
       - run: python -m playwright install chromium
       - name: Import offline modules and check startup with a mocked listener
@@ -82,7 +82,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.14"
       - run: python -m pip install -r requirements-companion.txt "playwright>=1.50,<2"
       - run: python -m playwright install --with-deps webkit
       - name: Check phone flow with WebKit and synthetic controller
