@@ -50,7 +50,7 @@ def view(e,s,user,mode):
     result=dict(user=user,admin=u["admin"],favorites=u["favorites"],mode=mode,
                 revision=s["revision"],authority=s["authority"],held=s["held"],pending=bool(s["pending"]),
                 manual=bool(s["manual"]),playback=s.get("playback"),record=s["record"],plan=s["plan"],
-                designs=s.get("designs",{}),owners=s["owners"],native=s.get("native",[]),ready=bool(s["review"]),
+                designs=s.get("designs",{}),owners=s["owners"],native=s.get("native",[]),ready=bool(s["review"]),conflict=s.get("conflict",False),
                 next=prediction(json.dumps(s["plan"]),int(e.clock().timestamp()//60)))
     if u["admin"]:
         result.update(history=s["history"],accounts=list(s["users"]),pin=s["pin"],devices=s.get("devices",[]))
