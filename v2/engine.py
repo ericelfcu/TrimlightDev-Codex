@@ -106,8 +106,9 @@ class Engine:
                 self.controller.bind(s, self.save)
             yield s
 
-    def save(self, s):
-        s["revision"] += 1
+    def save(self, s, public=True):
+        if public:
+            s["revision"] += 1
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO household VALUES(1,?)",
                             (json.dumps(s, allow_nan=False, separators=(",", ":")),))
@@ -190,7 +191,7 @@ class Engine:
                 if not due:
                     if instant - last >= timedelta(minutes=1):
                         s["cursor"] = instant.timestamp()
-                        self.save(s)
+                        self.save(s, public=False)
                     return
                 when, rule = due[-1]
                 if len(due) > 1 or instant - when >= timedelta(minutes=1):
