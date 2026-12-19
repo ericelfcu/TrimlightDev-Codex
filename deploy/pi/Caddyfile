@@ -1,0 +1,40 @@
+{
+    admin off
+    persist_config off
+    auto_https disable_redirects
+    skip_install_trust
+    default_sni @HOST@
+    servers {
+        protocols h1 h2
+    }
+}
+https://@HOST@ {
+    bind 192.168.22.63
+    tls internal
+    @outside not remote_ip 192.168.22.0/24
+    respond @outside 403
+    @proxy header X-V2-Proxy *
+    respond @proxy 403
+    @forward header Forwarded *
+    respond @forward 403
+    @xff header X-Forwarded-For *
+    respond @xff 403
+    @xfh header X-Forwarded-Host *
+    respond @xfh 403
+    @xfp header X-Forwarded-Proto *
+    respond @xfp 403
+    @real header X-Real-IP *
+    respond @real 403
+    reverse_proxy 127.0.0.1:8765 {
+        header_up -X-Forwarded-For
+        header_up -X-Forwarded-Host
+        header_up -X-Forwarded-Proto
+        header_up -Authorization
+        header_up X-V2-Proxy @KEY@
+        lb_retries 0
+        transport http {
+            keepalive off
+            dial_timeout 3s
+        }
+    }
+}

@@ -117,7 +117,7 @@ def enroll():
         dest.parent.mkdir(mode=0o700, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=dest.parent) as work:
             tmp = Path(work) / "edge"
-            subprocess.run(["systemd-creds","encrypt","--name=edge","-",str(tmp)],
+            subprocess.run(["systemd-creds","encrypt","--with-key=host","--name=edge","-",str(tmp)],
                            input=raw.encode(), check=True)
             os.replace(tmp, dest)
 

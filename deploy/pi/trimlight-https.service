@@ -1,0 +1,31 @@
+[Unit]
+Description=Trimlight LAN TLS gateway
+After=network-online.target trimlight-v2.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=8
+
+[Service]
+User=trimlight-tls
+Group=trimlight-tls
+StateDirectory=trimlight-tls
+StateDirectoryMode=0700
+Environment=XDG_DATA_HOME=/var/lib/trimlight-tls
+Environment=XDG_CONFIG_HOME=/var/lib/trimlight-tls/config
+LoadCredential=Caddyfile:/etc/trimlight-v2/Caddyfile
+ExecStart=/usr/bin/caddy run --config %d/Caddyfile --adapter caddyfile
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

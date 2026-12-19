@@ -1,0 +1,18 @@
+[Unit]
+Description=Verified private Trimlight household snapshot
+ConditionPathExists=/var/lib/trimlight-v2/edge/household.sqlite
+
+[Service]
+Type=oneshot
+User=trimlight-v2
+WorkingDirectory=/opt/trimlight-v2/current
+EnvironmentFile=/etc/trimlight-v2/retention
+ExecStart=/opt/trimlight-v2/current/env/bin/python -E -s -B -m v2.pi backup daily ${KEEP}
+UMask=0077
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/trimlight-v2
+NoNewPrivileges=yes
+LimitCORE=0
