@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 import secrets
+import socket
+import stat
 import subprocess
 import sys
 import time
@@ -58,38 +60,166 @@ def publish(path,value,shared=False):
     os.replace(tmp,path)
 
 
+ERRORS=(OSError,ValueError,KeyError,TypeError,AttributeError,subprocess.SubprocessError)
+SYSTEMCTL="/usr/bin/systemctl"
+MESSAGES={
+    1:"Tailscale identity unavailable or mismatched. Check tailscale status, device approval, MagicDNS and the exact Pi hostname.",
+    2:"Pi name missing from certificate domains. Enable HTTPS certificates in Tailscale DNS and wait for sync.",
+    3:"Cannot confirm exclusive Serve ownership. Check sudo tailscale serve status for other handlers or Funnel. Do not reset unrelated services.",
+    4:"Gateway configuration failed. Check free space and permissions on /etc/trimlight-v2.",
+    5:"Systemd credential loading failed (243/CREDENTIALS). Check the gateway file permissions and installed unit. Do not print the file.",
+    6:"Caddy startup failed. Check trimlight-remote.service status, the installed version and HOME=/run/trimlight-remote.",
+    7:"Private socket not ready. Check /run/trimlight-remote ownership, mode 0700 and Caddy status.",
+    8:"Serve command failed. Check Tailscale version, HTTPS approval and sudo tailscale serve status.",
+    9:"Serve verification failed. Check the private HTTPS 443 Unix socket target and absence of other handlers.",
+    10:"Final health check or report publication failed. Check remote service status, Tailscale connectivity and /run space.",
+    11:"Cleanup incomplete. Check sudo systemctl is-active trimlight-remote and sudo tailscale serve status. Run sudo trimlight remote off again when available.",
+}
+
+
+class Failure(ValueError):
+    def __init__(self, code):
+        self.code=code
+        super().__init__(f"REMOTE-{code:02}: {MESSAGES[code]}")
+
+
 def identity():
     st=json.loads(execute(CLI,"status","--json","--peers=false"))
-    host=st["Self"]["DNSName"]
-    if not isinstance(host,str):
-        return ""
-    host=host.removesuffix(".")
-    if (valid(host) and st["BackendState"]=="Running" and st["Self"]["Online"] is True
-            and st["CurrentTailnet"]["MagicDNSEnabled"] is True and host in st["CertDomains"]):
-        return host
-    return ""
+    host=st["Self"]["DNSName"].removesuffix(".")
+    if not (valid(host) and st["BackendState"]=="Running" and st["Self"]["Online"] is True
+            and st["CurrentTailnet"]["MagicDNSEnabled"] is True):
+        raise Failure(1)
+    if not isinstance(st.get("CertDomains"),list) or host not in st["CertDomains"]:
+        raise Failure(2)
+    return host
 
 
 def current():
     return json.loads(execute(CLI,"serve","status","--json"))
 
 
+def matches(config,host):
+    # JSON booleans must not compare equal to numeric flags.
+    return json.dumps(config,sort_keys=True)==json.dumps(serve_config(host),sort_keys=True)
+
+
+def ready():
+    folder=SOCKET.parent.stat()
+    sock=SOCKET.lstat()
+    if (not stat.S_ISSOCK(sock.st_mode) or folder.st_uid!=sock.st_uid
+            or stat.S_IMODE(folder.st_mode)!=0o700):
+        return False
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as probe:
+        probe.settimeout(.3)
+        probe.connect(str(SOCKET))
+    return True
+
+
 def refresh():
     state=dict(configured=PREF.exists(),host="",key="",connected=False,serve=False,gateway=False)
     try:
         if state["configured"]:
-            state.update(json.loads(PREF.read_text()))
+            prefs=json.loads(PREF.read_text())
+            state.update(host=prefs["host"],key=prefs["key"])
         name=identity()
-        state["connected"]=bool(name)
-        if name and name==state["host"]:
-            state["serve"]=current()==serve_config(name)
-            execute("/usr/bin/systemctl","is-active","--quiet",UNIT)
-            state["gateway"]=SOCKET.is_socket()
-    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+        state["connected"]=True
+        if name==state["host"]:
+            state["serve"]=matches(current(),name)
+            execute(SYSTEMCTL,"is-active","--quiet",UNIT)
+            state["gateway"]=ready()
+    except ERRORS:
         pass
     state["time"]=time.monotonic()
     publish(RUN/"status",state,True)
     return all(state[k] for k in ("configured","connected","serve","gateway"))
+
+
+def startup_error():
+    try:
+        if execute(SYSTEMCTL,"show","--property=ExecMainStatus","--value",UNIT).strip()==b"243":
+            return Failure(5)
+    except ERRORS:
+        pass
+    return Failure(6)
+
+
+def start():
+    try:
+        execute(SYSTEMCTL,"reset-failed",UNIT)
+    except subprocess.CalledProcessError:
+        # reset-failed can report an unloaded unit on the first installation.
+        pass
+    try:
+        execute(SYSTEMCTL,"enable",UNIT)
+        execute(SYSTEMCTL,"restart",UNIT)
+    except ERRORS:
+        raise startup_error() from None
+    for _ in range(50):
+        try:
+            if ready():
+                execute(SYSTEMCTL,"is-active","--quiet",UNIT)
+                return
+        except OSError:
+            pass
+        time.sleep(.1)
+    try:
+        execute(SYSTEMCTL,"is-active","--quiet",UNIT)
+    except ERRORS:
+        raise startup_error() from None
+    raise Failure(7)
+
+
+def revoke():
+    (RUN/"status").unlink(missing_ok=True)
+    PREF.unlink(missing_ok=True)
+
+
+def owner_file():
+    # Non-authorizing receipt allows a later off to finish an interrupted rollback.
+    return PREF.with_name("serve-owner")
+
+
+def owner():
+    for path in (PREF,owner_file()):
+        if path.exists():
+            host=json.loads(path.read_text())["host"]
+            if not valid(host):
+                raise Failure(3)
+            return host
+    return None
+
+
+def cleanup(host):
+    # Never unlink the LoadCredential source until a synchronous stop has
+    # cancelled automatic restarts. Still try to close Serve if stop fails.
+    incomplete=False
+    try:
+        revoke()
+    except ERRORS:
+        incomplete=True
+    try:
+        execute(SYSTEMCTL,"stop",UNIT)
+        execute(SYSTEMCTL,"disable",UNIT)
+        PROXY.unlink(missing_ok=True)
+    except ERRORS:
+        incomplete=True
+    if host:
+        try:
+            cfg=current()
+            if matches(cfg,host):
+                execute(CLI,"serve","--https=443","off")
+                cfg=current()
+            if cfg not in (None,{}):
+                incomplete=True
+        except ERRORS:
+            incomplete=True
+    if not incomplete:
+        try:
+            owner_file().unlink(missing_ok=True)
+        except ERRORS:
+            incomplete=True
+    if incomplete:
+        raise Failure(11)
 
 
 def manage(args):
@@ -97,56 +227,61 @@ def manage(args):
         refresh()
         return
     if args==["off"]:
-        # Stop authorizing immediately, even if tailscaled is unreachable.
-        (RUN/"status").unlink(missing_ok=True)
-        prior=json.loads(PREF.read_text()) if PREF.exists() else {}
-        PREF.unlink(missing_ok=True)
-        PROXY.unlink(missing_ok=True)
-        execute("/usr/bin/systemctl","disable","--now",UNIT)
-        print("Remote gateway disabled. Local HTTPS unchanged.")
         try:
-            if prior and current()==serve_config(prior["host"]):
-                execute(CLI,"serve","--https=443","off")
-        except (OSError,ValueError,subprocess.SubprocessError):
-            print("Serve may still point to the closed socket. Check sudo tailscale serve status.")
-        refresh()
+            host=owner()
+            if host:
+                publish(owner_file(),dict(host=host))
+        except ERRORS:
+            cleanup(None)
+            raise Failure(11) from None
+        cleanup(host)
+        print("Remote gateway disabled. Local HTTPS unchanged.")
         return
     if len(args)!=2 or args[0]!="on" or not valid(args[1]):
-        raise ValueError()
+        raise Failure(1)
     host=args[1]
-    if host!=identity():
-        raise ValueError()
-    before=current()
-    if before not in (None,{},serve_config(host)):
-        raise ValueError()
-    if PREF.exists() and json.loads(PREF.read_text())["host"]!=host:
-        raise ValueError()
-    (RUN/"status").unlink(missing_ok=True)
-    PREF.unlink(missing_ok=True)
-    key=secrets.token_hex(32)
+    stage=1
     try:
+        if host!=identity():
+            raise Failure(1)
+        stage=3
+        before=current()
+        registered=owner()
+        if before not in (None,{}) and (registered!=host or not matches(before,host)):
+            raise Failure(3)
+        if registered and registered!=host:
+            raise Failure(3)
+    except Failure:
+        raise
+    except ERRORS:
+        raise Failure(stage) from None
+
+    stage=4
+    try:
+        revoke()
+        key=secrets.token_hex(32)
+        publish(owner_file(),dict(host=host))
         publish(PROXY,gateway(host,key))
-        execute("/usr/bin/systemctl","enable",UNIT)
-        execute("/usr/bin/systemctl","restart",UNIT)
-        for _ in range(50):
-            if SOCKET.is_socket():
-                break
-            time.sleep(.1)
-        else:
-            raise ValueError()
+        stage=6
+        start()
         if not before:
+            stage=8
             execute(CLI,"serve","--bg","--https=443","unix:"+str(SOCKET))
-        if current()!=serve_config(host):
-            raise ValueError()
+        stage=9
+        if not matches(current(),host):
+            raise Failure(9)
+        stage=10
         publish(PREF,dict(host=host,key=key))
         if not refresh():
-            raise ValueError()
-    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
-        (RUN/"status").unlink(missing_ok=True)
-        PREF.unlink(missing_ok=True)
-        PROXY.unlink(missing_ok=True)
-        execute("/usr/bin/systemctl","disable","--now",UNIT)
-        raise
+            raise Failure(10)
+    except (*ERRORS,KeyboardInterrupt) as exc:
+        reason=exc if isinstance(exc,Failure) else Failure(stage)
+        try:
+            cleanup(host if before or stage>=8 else None)
+        except Failure:
+            print(reason,file=sys.stderr)
+            raise Failure(11) from None
+        raise reason from None
     print("Private Serve configured. Verify from an authorized device at https://"+host)
 
 
@@ -154,5 +289,7 @@ if __name__=="__main__":
     os.umask(0o077)
     try:
         manage(sys.argv[1:])
-    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
-        sys.exit("Check tailscale status, MagicDNS, HTTPS certificates, exact hostname and exclusive Serve configuration. Run sudo trimlight remote off before retrying.")
+    except Failure as problem:
+        sys.exit(str(problem))
+    except ERRORS:
+        sys.exit(str(Failure(10)))

@@ -36,7 +36,7 @@ class RemoteTests(unittest.TestCase):
         self.config={}
         self.online=True
         self.enterContext(patch.object(access,"execute",side_effect=self.fake))
-        self.enterContext(patch.object(Path,"is_socket",return_value=True))
+        self.enterContext(patch.object(access,"ready",return_value=True))
 
     def publish(self,**updates):
         self.status.write_text(json.dumps(self.report|updates))
@@ -148,19 +148,107 @@ class RemoteTests(unittest.TestCase):
         self.assertTrue(all(c[1]=="status" or c[2]=="status" for c in self.commands))
 
     def test_interrupted_activation_and_offline_disable(self):
-        with patch.object(access,"current",side_effect=[{},OSError()]):
-            with self.assertRaises(OSError):
+        original=access.current
+        calls=0
+        def interrupted():
+            nonlocal calls
+            calls+=1
+            if calls==2:
+                raise OSError("sensitive")
+            return original()
+        with patch.object(access,"current",side_effect=interrupted):
+            with self.assertRaisesRegex(access.Failure,"REMOTE-09"):
                 access.manage(["on",NAME])
+        self.assertFalse(self.config)
         self.assertFalse(access.PREF.exists())
         self.assertFalse(access.PROXY.exists())
         self.assertFalse(access.refresh())
         access.manage(["on",NAME])
         self.online=False
-        access.manage(["off"])
+        with self.assertRaisesRegex(access.Failure,"REMOTE-11"):
+            access.manage(["off"])
         self.assertFalse(remote.status()[0]["enabled"])
+        self.online=True
+        access.manage(["off"])
+        self.assertFalse(self.config)
 
     def test_queued_after_disable(self):
         c=self.client()
         with patch.object(remote,"status",side_effect=[remote.status(),({},None)]):
             self.assertEqual(self.post(c,"login",name="admin",password=fixtures.PASSWORD).status_code,403)
         self.assertEqual(self.commands,[])
+
+    def test_gateway_unit_home_and_security(self):
+        unit=(Path(access.__file__).parent/"trimlight-remote.service").read_text().splitlines()
+        for directive in ("DynamicUser=yes","Environment=HOME=/run/trimlight-remote",
+                          "RuntimeDirectory=trimlight-remote","RuntimeDirectoryMode=0700",
+                          "LoadCredential=gateway.json:/etc/trimlight-v2/gateway.json",
+                          "NoNewPrivileges=yes","ProtectHome=yes","ProtectSystem=strict",
+                          "UMask=0077","Restart=on-failure","Type=exec"):
+            self.assertIn(directive,unit)
+
+    def test_cleanup_order_under_restart(self):
+        def inspect(*cmd):
+            if cmd[1]=="stop":
+                self.assertFalse(self.status.exists())
+                self.assertFalse(access.PREF.exists())
+                self.assertTrue(access.PROXY.exists())
+            return self.fake(*cmd)
+        with patch.object(access,"execute",side_effect=inspect):
+            for _ in range(2):
+                access.manage(["on",NAME])
+                access.manage(["off"])
+                self.assertFalse(access.PROXY.exists())
+            with patch.object(access,"refresh",side_effect=OSError("sensitive")):
+                with self.assertRaisesRegex(access.Failure,"REMOTE-10"):
+                    access.manage(["on",NAME])
+            self.assertFalse(self.config)
+            self.assertFalse(access.PROXY.exists())
+
+    def test_stop_failure_retains_credential_but_revokes(self):
+        access.manage(["on",NAME])
+        def fail_stop(*cmd):
+            if cmd[1]=="stop":
+                raise OSError("synthetic")
+            return self.fake(*cmd)
+        with patch.object(access,"execute",side_effect=fail_stop):
+            with self.assertRaisesRegex(access.Failure,"REMOTE-11"):
+                access.manage(["off"])
+        self.assertTrue(access.PROXY.exists())
+        self.assertFalse(self.config)
+        self.assertFalse(access.refresh())
+        access.manage(["off"])
+        self.assertFalse(access.PROXY.exists())
+
+    def test_stages_and_sanitization(self):
+        for stage in (1,2,3,4,5,6,7,8,10):
+            def fail(*cmd):
+                if cmd[1]=="show":
+                    return b"243" if stage==5 else b"1"
+                if stage==2 and cmd[1]=="status":
+                    data=json.loads(self.fake(*cmd))
+                    return json.dumps(data|{"CertDomains":[]})
+                if (stage==1 and cmd[1]=="status" or stage==3 and cmd[1]=="serve" or
+                    stage in (5,6) and cmd[1]=="restart" or stage==8 and "--bg" in cmd):
+                    raise OSError("synthetic-credential")
+                return self.fake(*cmd)
+            def generate(host,key):
+                if stage==4:
+                    raise OSError(key+"synthetic-credential")
+                return {}
+            with self.subTest(stage=stage), patch.object(access,"execute",side_effect=fail), \
+                    patch.object(access,"gateway",side_effect=generate), \
+                    patch.object(access,"ready",return_value=stage!=7), \
+                    patch.object(access.time,"sleep"),patch.object(access,"refresh",return_value=False):
+                with self.assertRaises(access.Failure) as error:
+                    access.manage(["on",NAME])
+                self.assertEqual(error.exception.code,stage)
+                self.assertNotIn("synthetic-credential",str(error.exception))
+                self.assertFalse(self.config)
+                self.assertFalse(access.PROXY.exists())
+
+    def test_refuse_unowned_matching_endpoint(self):
+        self.config=access.serve_config(NAME)
+        with self.assertRaisesRegex(access.Failure,"REMOTE-03"):
+            access.manage(["on",NAME])
+        self.assertEqual(self.config,access.serve_config(NAME))

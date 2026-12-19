@@ -24,19 +24,18 @@ trap finish EXIT
 python3 -B -c 'from deploy.pi.access import gateway; import json,secrets;print(json.dumps(gateway("pi.synthetic.ts.net", secrets.token_hex(32))))' |
     sudo tee "$conf/gateway.json" >/dev/null
 sudo chmod 600 "$conf/gateway.json"
-# Reproduce the missing HOME symptom with the same binary and hardening.
+# Simulate the observed missing HOME under PID 1. The preflight must
+# prevent Caddy startup even on builds which fall back to a passwd entry.
 sudo mkdir "/run/systemd/system/$unit.d"
 printf '[Service]\nUnsetEnvironment=HOME\n' | sudo tee "/run/systemd/system/$unit.d/test.conf" >/dev/null
 sudo systemctl daemon-reload
-sudo systemctl start "$unit" || true
-sleep 2
-if sudo journalctl -u "$unit" -b --no-pager | grep -i 'home directory' >/dev/null; then
-    echo '::notice::Missing HOME reproduced by systemd'
-else
-    echo '::warning::Missing HOME diagnostic differed on this runner'
-    sudo systemctl show -p ActiveState,SubState,ExecMainStatus "$unit"
-fi
+if sudo systemctl start "$unit"; then exit 1; fi
+sudo test ! -S "$sock"
+test "$(sudo systemctl show -p SubState --value "$unit")" = auto-restart
 sudo systemctl stop "$unit"
+sudo test -s "$conf/gateway.json"
+test "$(sudo systemctl show -p ActiveState --value "$unit")" = inactive
+echo "::notice::Missing HOME rejected before Caddy launch. Automatic restart cancelled before credential cleanup."
 sudo rm "/run/systemd/system/$unit.d/test.conf"
 sudo systemctl daemon-reload
 # Start the unmodified shipped unit twice; no proxy configuration is printed.
@@ -45,6 +44,8 @@ for cycle in 1 2; do
     for _ in {1..50}; do sudo test -S "$sock" && break; sleep .1; done
     sudo systemctl is-active --quiet "$unit"
     sudo test -S "$sock"
+    pid=$(sudo systemctl show -p MainPID --value "$unit")
+    sudo grep -zFxq HOME=/run/trimlight-remote "/proc/$pid/environ"
     test "$(sudo stat -c %a /run/trimlight-remote)" = 700
     test "$(sudo stat -c %U "$sock")" = trimlight-remote
     test "$(sudo curl -s -o /dev/null -w '%{http_code}' --unix-socket "$sock" http://localhost/)" = 403

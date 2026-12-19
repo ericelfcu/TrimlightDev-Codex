@@ -25,6 +25,11 @@ python3 /src/deploy/pi/ci_proxy.py
 /usr/local/sbin/trimlight remote refresh
 test "$(stat -c %U:%G:%a /run/trimlight-access/status)" = root:trimlight-v2:640
 test ! -f /etc/trimlight-v2/gateway.json
+before=$(sha256sum /run/trimlight-access/status)
+flock /run/trimlight-admin.lock /usr/local/sbin/trimlight remote tick
+test "$before" = "$(sha256sum /run/trimlight-access/status)"
+/usr/local/sbin/trimlight remote tick
+test "$before" != "$(sha256sum /run/trimlight-access/status)"
 export PYTHONPATH=/src
 env/bin/python -B -m unittest -v test_v2_pi test_v2_remote test_v2_engine test_v2_schedule
 cp /src/ci-win.json /tmp/synthetic.json

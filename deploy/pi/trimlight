@@ -9,7 +9,13 @@ data=/var/lib/trimlight-v2
 ca=/var/lib/trimlight-tls/caddy/pki/authorities/local/root.crt
 cd "$base"
 exec 9>/run/trimlight-admin.lock
-flock -w 5 9 || { echo 'Another maintenance task is running.'; exit 1; }
+if [ "${1:-}" = remote ] && [ "${2:-}" = tick ]; then
+    # Never renew a report without the lock. Only a busy scheduled tick is benign.
+    flock -n -E 75 9 || { rc=$?; [ "$rc" = 75 ] && exit 0; exit "$rc"; }
+    set -- remote refresh
+else
+    flock -w 5 9 || { echo 'Another maintenance task is running. Wait and try again.'; exit 1; }
+fi
 service() {
     runuser -u trimlight-v2 -- env -i PATH="$PATH" "$base/env/bin/python" -E -s -B -m v2.pi "$@"
 }

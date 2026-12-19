@@ -32,7 +32,16 @@ class Local(BaseHTTPRequestHandler):
 
     def do_POST(self):
         assert self.path=="/localapi/v0/serve-config"
-        self.server.config=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.headers.get("Transfer-Encoding")=="chunked":
+            chunks=[]
+            while size:=int(self.rfile.readline(),16):
+                chunks.append(self.rfile.read(size))
+                assert self.rfile.read(2)==b"\r\n"
+            assert self.rfile.readline()==b"\r\n"
+            raw=b"".join(chunks)
+        else:
+            raw=self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.config=json.loads(raw)
         self.send_response(200)
         self.end_headers()
 
