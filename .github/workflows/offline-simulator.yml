@@ -173,3 +173,24 @@ jobs:
           name: V2-screens-${{ matrix.browser }}
           path: practice-screens
           if-no-files-found: error
+  raspberry-pi:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Build Python 3.13 native ARM64 Debian release
+        run: |
+          docker build -t trimlight-pi:ci deploy/pi
+          mkdir -p pi-output
+          set -o pipefail
+          docker run --network none --rm -e TRIMLIGHT_OFFLINE=1 -v "$PWD:/src:ro" -v "$PWD/pi-output:/out" trimlight-pi:ci sh /src/deploy/pi/ci.sh "$(git rev-parse HEAD)" 2>&1 | tee "$RUNNER_TEMP/pi-log" || { echo "::error::$(tail -16 "$RUNNER_TEMP/pi-log" | cut -c1-160 | tr "\n" " ")"; exit 1; }
+          cat pi-output/*.sha256 >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::$(cat pi-output/*.sha256)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Trimlight-Pi-aarch64
+          path: pi-output
+          if-no-files-found: error
