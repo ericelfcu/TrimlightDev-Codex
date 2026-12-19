@@ -123,10 +123,10 @@ class StudioBrowserTests(TestCase):
                 options=dict(executable_path=shutil.which("chromium"),args=[
                     "--disable-background-networking","--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND"])
             browser=getattr(p,name).launch(**options)
-            page=browser.new_page(offline=True,service_workers="block",
+            page=browser.new_page(offline=name!="firefox",service_workers="block",
                                   viewport={"width":390,"height":844},reduced_motion="reduce")
             page.set_default_timeout(5000)
-            page.route("**/*",route_to_fixture)
+            page.context.route("**/*",route_to_fixture)
             page.on("pageerror",lambda err:errors.append(str(err)))
             page.goto(ORIGIN)
 

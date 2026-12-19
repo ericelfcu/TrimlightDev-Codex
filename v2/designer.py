@@ -225,6 +225,8 @@ def design(engine,s,b,user):
         new=lib.snapshot(lib.change(doc,op,data),record,op)
         s["record"]=new
         if op=="delete":
+            if s.get("activeIdentity")==identity and private.get(identity):
+                s["playbackOwner"]=s["owners"][identity]
             for mapping in (s["owners"],designs,private,simulation):
                 mapping.pop(identity,None)
         else:

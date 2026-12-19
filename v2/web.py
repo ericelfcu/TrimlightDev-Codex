@@ -65,9 +65,14 @@ def view(e,s,user,mode):
     active=s.get("activeIdentity")
     if active not in permitted and not str(active).startswith("native:"):
         active=None
+    playing=s.get("playback")
+    owners=(lighting.personal_owner(s), (s.get("pending") or {}).get("owner"))
+    if playing and playing["mode"]==1 and any(o and o!=user for o in owners):
+        playing=dict(mode=1,personal=True)
+        active=None
     result=dict(user=user,admin=u["admin"],favorites=[i for i in u["favorites"] if i in permitted],
                 mode=mode,revision=s["revision"],authority=s["authority"],held=s["held"],pending=bool(s["pending"]),
-                manual=bool(s["manual"]),playback=s.get("playback"),record=record,plan=s["plan"],
+                manual=bool(s["manual"]),playback=playing,record=record,plan=s["plan"],
                 designs=subset("designs"),owners=subset("owners"),private=subset("private"),
                 simulationOnly=subset("simulationOnly"),activeIdentity=active,cards=cards,
                 native=s.get("native",[]),ready=bool(s["review"]),conflict=s.get("conflict",False))

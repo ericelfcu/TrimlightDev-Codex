@@ -165,7 +165,15 @@ class Engine:
             raise ValueError("Event expired")
         if stamp < s["cursor"]:
             raise ValueError("Clock moved backwards")
-        s["pending"] = dict(target=target, when=when, native=native)
+        # A partial adjustment retains the original pattern, even after deletion.
+        from .lighting import personal_owner
+        owner = None
+        if target["mode"] == 1:
+            if s.get("private", {}).get(identity):
+                owner = s["owners"][identity]
+            elif not identity and not when:
+                owner = personal_owner(s)
+        s["pending"] = dict(target=target, when=when, native=native, owner=owner)
         s["cursor"] = max(s["cursor"], stamp)
         if not when:
             s["manual"] = stamp
@@ -181,7 +189,7 @@ class Engine:
             self.note(s, s["held"])
             self.save(s)
             return False
-        s.update(pending=None, review=digest(result), playback=self.current(result),
+        s.update(pending=None, playbackOwner=owner, review=digest(result), playback=self.current(result),
                  activeIdentity=identity if target["mode"] == 1 else None)
         if when:
             s["manual"] = None
@@ -195,6 +203,8 @@ class Engine:
             raise ValueError("Review first")
         matched = self.current(data) == s["pending"]["target"]
         self.note(s, "Reviewed matching playback" if matched else "Administrator accepted different playback")
+        if matched:
+            s["playbackOwner"] = s["pending"].get("owner")
         s.update(pending=None, authority=False, activeIdentity=None, held="Scheduling paused. Review ownership.")
         self.save(s)
 

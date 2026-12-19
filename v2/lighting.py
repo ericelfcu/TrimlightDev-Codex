@@ -41,6 +41,13 @@ def patch_area(actual, layout, index, rgb, level, practice):
     return result
 
 
+def personal_owner(s):
+    key = s.get("activeIdentity")
+    if s.get("private", {}).get(key):
+        return s["owners"][key]
+    return s.get("playbackOwner")
+
+
 def activate(e,s,b,user,mode):
     from .designer import visible, practice_target
     if b.get("confirm") is not True or mode=="observe" or s["pending"]:
@@ -52,6 +59,8 @@ def activate(e,s,b,user,mode):
             abort(403)
         if not practice and s.get("simulationOnly",{}).get(identity):
             abort(422)
+    if ("zone" in b or b.get("adjust") is True) and personal_owner(s) not in (None,user):
+        abort(403)
     row,data = e.review(s,True)
     native = None
     if b.get("adjust") is True:

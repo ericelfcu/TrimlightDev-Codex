@@ -1,6 +1,6 @@
 "use strict";
 const $=q=>document.querySelector(q), main=$("main"), nav=$("nav");
-let cleanup=[], photoIndex=0, selected="", areaIndex=0, priorUser, prevArea;
+let cleanup=[], photoIndex=0, selected="", areaIndex=0, priorUser, prevAreas=new Map();
 function registerCleanup(fn){cleanup.push(fn);}
 let state, csrf, page="Home", busy=false, photo, previewId=0, timer;
 function el(parent,tag,text,cls){
@@ -49,9 +49,9 @@ async function send(op,body={},destination=page){
     if(!previous || previous.user!==state.user || JSON.stringify(previous.photos)!==JSON.stringify(state.photos)){
       photoIndex=0;photo=null;if(state.photos.length)await loadPhoto(0);
     }
-    if(previous?.user!==state.user){selected="";areaIndex=0;prevArea=null;}
+    if(previous?.user!==state.user){selected="";areaIndex=0;prevAreas.clear();}
     if(op==="activate"&&body.identity&&body.identity!=="off")selected=body.identity;
-    if(op==="activate"&&body.zone!==undefined)prevArea={index:body.zone,color:body.color,level:body.level};
+    if(op==="activate"&&body.zone!==undefined)prevAreas.set(body.zone,{index:body.zone,color:body.color,level:body.level});
     render(destination);
   }finally{busy=false;}
 }
@@ -245,6 +245,7 @@ function areaControl(p,a){
     form.replaceChildren();areaIndex=+z.value;
     const zone=layout[areaIndex],frame=lightingFrame(a).slice(zone.Start-1,zone.End);
     const uniform=frame.every(c=>c===frame[0]);
+    const prevArea=prevAreas.get(areaIndex);
     const last=prevArea?.index===areaIndex&&uniform&&scaleColor(parseInt(prevArea.color.slice(1),16),prevArea.level)===frame[0]?prevArea:null;
     note(form,uniform?(frame[0]?"Current color "+hex(frame[0]):"Currently off"):"Mixed pattern · only this range will change.");
     const c=colorPicker(form,"Area color",last?.color||hex(frame[0]||0xffffff));
@@ -269,14 +270,16 @@ function lightingFrame(a){
   return Array.from({length:size()},(_,i)=>f[i%f.length]||0);
 }
 function home(){
-  const a=state.playback, on=a?.mode===1, name=state.activeIdentity?title(state.activeIdentity):"Custom lighting";
+  const a=state.playback, on=a?.mode===1, name=a?.personal?"Personal lighting":state.activeIdentity?title(state.activeIdentity):"Custom lighting";
   const top=el(main,"div","","dashboard"), p=panel(top,on?"Active · "+name:a?.mode===2?"Native Timer":a?.mode===0||state.mode==="practice"?"Lights off":"Review lighting");
   p.classList.add("hero");
+  if(!a?.personal){
   if(on)el(p,"small",percent(a.effect.brightness)+" brightness · "+(motions[a.effect.mode]||"Controller effect"));
   const canvas=el(p,"canvas");
   const redraw=()=>draw(canvas,lightingFrame(a));redraw();photoChoice(p,redraw);
   if(on&&a.effect.pixels?.length>30)note(p,"Simulation only · "+a.effect.pixels.length+" runs exceed the 30-segment limit. Select a solid area or shorten the pattern for physical use.");
   if(on&&(a.effect.mode||a.effect.tracks))note(p,"Static reference · motion is simulated in Preview.");
+  }else note(p,"Personal pattern hidden. Choose another preset or turn off.");
   const power=row(p);
   if(controls()){
     if(on)btn(power,"Turn off",()=>activate("off"),"danger");
@@ -285,7 +288,7 @@ function home(){
   btn(power,"Refresh",()=>send("state"));
   if(state.admin&&state.pin)btn(power,"Review controller",()=>send("review"));
   boundaries(p);
-  if(on&&state.mode==="practice")el(p,"small","Brightness "+a.effect.brightness+" / 255 · Mode "+a.effect.mode,"technical");
+  if(on&&!a.personal&&state.mode==="practice")el(p,"small","Brightness "+a.effect.brightness+" / 255 · Mode "+a.effect.mode,"technical");
   const side=el(top,"div");
   if(controls()){
     const options=panel(side,"Quick controls");
@@ -298,11 +301,11 @@ function home(){
       choose.onchange=()=>{selected=choose.value;};use.onchange=sync;sync();
       btn(options,"Apply Preset",()=>activate(choose.value,use.checked?+level.value:undefined),"accent");
     }
-    if(on){
+    if(on&&!a.personal){
       const b=rangeField(options,"Current brightness",a.effect.brightness);
       btn(options,"Apply brightness",()=> (state.mode==="practice"||confirm("Change physical brightness?"))&&send("activate",{adjust:true,brightness:+b.value,confirm:true}));
     }
-    if(!on||(!a.effect.mode&&!a.effect.tracks&&a.effect.category===1))areaControl(options,a);
+    if(!on||(!a.personal&&!a.effect.mode&&!a.effect.tracks&&a.effect.category===1))areaControl(options,a);
     else note(options,"Choose static lighting or turn off before changing one area.");
   }
   scheduleSummary(panel(side,state.authority?"Automation on":"Automation paused"));

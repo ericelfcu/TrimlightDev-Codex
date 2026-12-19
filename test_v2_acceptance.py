@@ -103,6 +103,8 @@ class AcceptanceTests(unittest.TestCase):
             self.assertNotIn("Family Personal Test", str(other))
             self.assertNotIn(private, str(other))
             self.assertIsNone(other["activeIdentity"])
+            self.assertEqual(other["playback"], {"mode":1,"personal":True})
+            self.assertEqual(self.post("activate",confirm=True,zone=0,color="#123456",level=120).status_code,403)
             self.assertIn("Family Shared", other["record"]["identities"])
             self.assertEqual(other["favorites"], [])
             for op, body in (
@@ -214,10 +216,10 @@ class AcceptanceTests(unittest.TestCase):
                             args=["--disable-background-networking", "--no-proxy-server",
                                   "--host-resolver-rules=MAP * ~NOTFOUND"])
             browser = getattr(pw, browser_name).launch(**opts)
-            page = browser.new_page(offline=True, service_workers="block",
+            page = browser.new_page(offline=browser_name!="firefox", service_workers="block",
                                     viewport=dict(width=390, height=844), reduced_motion="reduce")
             page.set_default_timeout(8000)
-            page.route("**/*",handle)
+            page.context.route("**/*",handle)
             page.on("pageerror",lambda err: errors.append(str(err)))
             page.on("dialog",lambda d:d.accept())
             page.goto(ORIGIN)
