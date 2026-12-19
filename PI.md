@@ -1,5 +1,7 @@
 # Trimlight Household for Raspberry Pi 5
 
+For the optional private remote gateway and the in-place upgrade from fe30cf8, follow [TAILSCALE.md](TAILSCALE.md). Local-only households can leave Tailscale uninstalled.
+
 Dedicated Raspberry Pi OS Lite (64-bit Trixie, Python 3.13), ext4, Ethernet, host trimlight, reserved 192.168.22.63/24. No HA, Docker or Python 3.14 on the Pi. Use the existing SSH alias trimlight. Run only on the dedicated host. No router changes, UPnP, public DNS or external admin site. Do not install on the Home Assistant machine.
 
 ## 1 · Transfer and install

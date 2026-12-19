@@ -60,7 +60,10 @@ def publish(path,value,shared=False):
 
 def identity():
     st=json.loads(execute(CLI,"status","--json","--peers=false"))
-    host=st["Self"]["DNSName"].removesuffix(".")
+    host=st["Self"]["DNSName"]
+    if not isinstance(host,str):
+        return ""
+    host=host.removesuffix(".")
     if (valid(host) and st["BackendState"]=="Running" and st["Self"]["Online"] is True
             and st["CurrentTailnet"]["MagicDNSEnabled"] is True and host in st["CertDomains"]):
         return host
@@ -101,8 +104,11 @@ def manage(args):
         PROXY.unlink(missing_ok=True)
         execute("/usr/bin/systemctl","disable","--now",UNIT)
         print("Remote gateway disabled. Local HTTPS unchanged.")
-        if prior and current()==serve_config(prior["host"]):
-            execute(CLI,"serve","--https=443","off")
+        try:
+            if prior and current()==serve_config(prior["host"]):
+                execute(CLI,"serve","--https=443","off")
+        except (OSError,ValueError,subprocess.SubprocessError):
+            print("Serve may still point to the closed socket. Check sudo tailscale serve status.")
         refresh()
         return
     if len(args)!=2 or args[0]!="on" or not valid(args[1]):
@@ -116,17 +122,31 @@ def manage(args):
     if PREF.exists() and json.loads(PREF.read_text())["host"]!=host:
         raise ValueError()
     (RUN/"status").unlink(missing_ok=True)
+    PREF.unlink(missing_ok=True)
     key=secrets.token_hex(32)
-    publish(PROXY,gateway(host,key))
-    execute("/usr/bin/systemctl","enable",UNIT)
-    execute("/usr/bin/systemctl","restart",UNIT)
-    if not before:
-        execute(CLI,"serve","--bg","--https=443","unix:"+str(SOCKET))
-    if current()!=serve_config(host):
-        raise ValueError()
-    publish(PREF,dict(host=host,key=key))
-    if not refresh():
-        raise ValueError()
+    try:
+        publish(PROXY,gateway(host,key))
+        execute("/usr/bin/systemctl","enable",UNIT)
+        execute("/usr/bin/systemctl","restart",UNIT)
+        for _ in range(50):
+            if SOCKET.is_socket():
+                break
+            time.sleep(.1)
+        else:
+            raise ValueError()
+        if not before:
+            execute(CLI,"serve","--bg","--https=443","unix:"+str(SOCKET))
+        if current()!=serve_config(host):
+            raise ValueError()
+        publish(PREF,dict(host=host,key=key))
+        if not refresh():
+            raise ValueError()
+    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+        (RUN/"status").unlink(missing_ok=True)
+        PREF.unlink(missing_ok=True)
+        PROXY.unlink(missing_ok=True)
+        execute("/usr/bin/systemctl","disable","--now",UNIT)
+        raise
     print("Private Serve configured. Verify from an authorized device at https://"+host)
 
 

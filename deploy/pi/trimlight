@@ -9,7 +9,7 @@ data=/var/lib/trimlight-v2
 ca=/var/lib/trimlight-tls/caddy/pki/authorities/local/root.crt
 cd "$base"
 exec 9>/run/trimlight-admin.lock
-flock -n 9 || { echo 'Another maintenance task is running.'; exit 1; }
+flock -w 5 9 || { echo 'Another maintenance task is running.'; exit 1; }
 service() {
     runuser -u trimlight-v2 -- env -i PATH="$PATH" "$base/env/bin/python" -E -s -B -m v2.pi "$@"
 }

@@ -291,6 +291,11 @@ def create(engine,mode,*,pi_hosts=None):
             if any(not isinstance(body[k],str) or len(body[k])>128 for k in ("password","current") if k in body):
                 abort(400)
             with engine.session() as s:
+                # A request may have waited behind another controller action.
+                if isinstance(g.scope,tuple):
+                    current,key=remote.status()
+                    if not key or (current["host"],key)!=g.scope:
+                        abort(403)
                 t=time.monotonic()
                 for k in list(sessions):
                     if sessions[k][2]<=t:

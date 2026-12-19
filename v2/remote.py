@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import time
 
+CLI = Path("/usr/bin/tailscale")
 STATUS = Path("/run/trimlight-access/status")
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 
@@ -23,7 +24,7 @@ def peer(address):
 
 
 def status():
-    state=dict(installed=Path("/usr/bin/tailscale").is_file(),configured=False,
+    state=dict(installed=CLI.is_file(),configured=False,
                enabled=False,connected=False,gateway=False,serve=False,host="",fresh=False)
     try:
         data=json.loads(STATUS.read_bytes())
