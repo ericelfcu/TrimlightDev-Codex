@@ -219,6 +219,7 @@ jobs:
             pi-output/*.tar.gz
             pi-output/*.sha256
             pi-output/PI.md
+            pi-output/TAILSCALE.md
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

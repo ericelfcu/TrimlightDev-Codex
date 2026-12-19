@@ -18,10 +18,13 @@ cd trimlight-pi-*
 sh deploy/pi/install.sh
 sh deploy/pi/install.sh
 cd /opt/trimlight-v2/current
-systemd-analyze verify /etc/systemd/system/trimlight-*.service /etc/systemd/system/trimlight-backup.timer
+systemd-analyze verify /etc/systemd/system/trimlight-*.service /etc/systemd/system/trimlight-*.timer
 printf 'synthetic' | systemd-creds encrypt --with-key=host --name=edge - /tmp/fixture.cred
 test "$(systemd-creds decrypt --name=edge /tmp/fixture.cred -)" = synthetic
 python3 /src/deploy/pi/ci_proxy.py
+/usr/local/sbin/trimlight remote refresh
+test "$(stat -c %U:%G:%a /run/trimlight-access/status)" = root:trimlight-v2:640
+test ! -f /etc/trimlight-v2/gateway.json
 export PYTHONPATH=/src
 env/bin/python -B -m unittest -v test_v2_pi test_v2_engine test_v2_schedule
 cp /src/ci-win.json /tmp/synthetic.json

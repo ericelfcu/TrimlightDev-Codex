@@ -1,0 +1,13 @@
+[Unit]
+Description=Check optional private Serve configuration
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/trimlight remote refresh
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+LimitCORE=0

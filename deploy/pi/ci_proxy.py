@@ -11,7 +11,11 @@ import secrets
 
 class Echo(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200 if self.headers.get("X-V2-Proxy")==secret and
+        ok=self.headers.get("X-V2-Proxy")==secret
+        if self.headers.get("Host","").endswith(".ts.net"):
+            ok=(self.headers.get("Host")==remote_host and self.headers.get("X-V2-Proxy")==remote_key
+                and self.headers.get("X-V2-Peer")=="100.65.0.1" and not self.headers.get("Tailscale-User-Login"))
+        self.send_response(200 if ok and
                            not any(k.lower().startswith(("forwarded","x-forwarded-")) for k in self.headers) else 422)
         self.end_headers()
 
@@ -71,3 +75,35 @@ with tempfile.TemporaryDirectory() as d:
         finally:
             proc.terminate()
             proc.wait(timeout=10)
+
+# Real packaged Unix Caddy gateway, simulated Serve HTTP after TLS termination.
+import access
+import json
+with tempfile.TemporaryDirectory() as d:
+    remote_host="pi.synthetic.ts.net"
+    access.SOCKET=Path(d)/"http.sock"
+    remote_key=secrets.token_hex(32)
+    config=Path(d)/"gateway.json"
+    config.write_text(json.dumps(access.gateway(remote_host,remote_key)))
+    proc=subprocess.Popen(["caddy","run","--config",str(config)],
+                          env={"HOME":d,"XDG_DATA_HOME":d,"PATH":"/usr/bin:/bin"})
+    try:
+        def via(name=remote_host,proto="https",extra=()):
+            args=["curl","--unix-socket",str(access.SOCKET),"-so","/dev/null","-w","%{http_code}",
+                  "--max-time","2","-H","X-Forwarded-For: 100.65.0.1","-H","X-Forwarded-Host: "+name,
+                  "-H","X-Forwarded-Proto: "+proto,"-H","Tailscale-User-Login: synthetic"]
+            return subprocess.run([*args,*extra,"http://localhost/"],capture_output=True,text=True).stdout
+        for _ in range(40):
+            if proc.poll() is not None:
+                raise AssertionError("Remote Caddy exited")
+            if access.SOCKET.is_socket():
+                break
+            time.sleep(.2)
+        assert via()=="200",via()
+        for header in ("X-V2-Proxy","X-V2-Peer","Tailscale-Funnel-Request","Forwarded","X-Real-IP"):
+            assert via(extra=("-H",header+": attacker"))=="403",header
+        assert via(proto="http")=="403"
+        assert via(name="other.synthetic.ts.net")=="403"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)

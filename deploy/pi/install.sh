@@ -80,5 +80,6 @@ mv -Tf "$base/current.new.$$" "$base/current"
 exec 9>&-
 /usr/local/sbin/trimlight configure-install "$name"
 systemctl daemon-reload
+systemctl enable --now trimlight-access.timer
 if [ -e "$data/edge" ]; then systemctl enable --now trimlight-backup.timer; fi
 echo "Installed $version. Services stopped. Start observation explicitly after migration and enrollment."

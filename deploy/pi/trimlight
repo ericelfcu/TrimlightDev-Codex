@@ -35,6 +35,10 @@ start() {
     echo 'Check sudo trimlight health before use.'
 }
 case "${1:-}" in
+    remote)
+        shift
+        install -d -o root -g trimlight-v2 -m2750 /run/trimlight-access
+        exec /usr/bin/python3 -I -B deploy/pi/access.py "$@" ;;
     configure-install) configure "${2:-trimlight.local}" observe ;;
     import)
         [ ! -e "$data/edge" ] || { echo 'Destination exists. No overwrite.'; exit 1; }

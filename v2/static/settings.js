@@ -385,6 +385,7 @@ function settings(){
   personalSettings(main);
   photoSettings(main);
   if(state.admin){
+    if(state.remote)remoteSettings(main,state.remote);
     membersSettings(main);
     areaSettings(main);
     backupSettings(main);
@@ -424,4 +425,27 @@ function settings(){
   const about=settingsSection(main,"About this installation");
   note(about,"Trimlight Control Center V2 · Practice acceptance build 2.1");
   if(state.admin)note(about,"Before updating, back up and verify your household. Install a trusted package separately and test recovery before switching. Automatic updates are disabled.");
+}
+
+function remoteSettings(parent,status){
+  const box=settingsSection(parent,"Remote Access");
+  note(box,"Local access · "+status.local.map(host=>"https://"+host).join(" · "));
+  note(box,status.installed?"Tailscale installed":"Tailscale is optional and is not installed.");
+  if(status.installed){
+    note(box,!status.fresh?"Health report expired or unavailable. Remote access blocked.":
+      status.enabled?"Remote access enabled":status.configured?"Configured · remote access blocked":"Remote access disabled");
+    if(status.fresh)note(box,"Tailscale "+(status.connected?"ready":"offline or needs setup")+
+      " · Serve "+(status.serve?"verified":"inactive")+" · Gateway "+(status.gateway?"running":"inactive"));
+  }
+  if(status.host){
+    const url=field(box,"Private address","https://"+status.host);
+    url.readOnly=true;
+    btn(box,"Copy address",async()=>{
+      try{await navigator.clipboard.writeText(url.value);note(box,"Address copied.");}
+      catch{url.select();note(box,"Select Copy on your device.");}
+    });
+  }
+  note(box,"On the Pi follow TAILSCALE.md. Restrict household grants first, enable MagicDNS and HTTPS, then run sudo trimlight remote on followed by the exact Pi hostname ending in .ts.net.");
+  note(box,"To disable only remote access, run sudo trimlight remote off on the Pi. If unavailable, check device approval, expiry, tailscale status and tailscale serve status. Allow one minute for updates. Sign in separately at each address.");
+  btn(box,"Refresh access status",()=>send("state"));
 }

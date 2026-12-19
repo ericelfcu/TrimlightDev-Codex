@@ -8,7 +8,7 @@ import re
 import secrets
 import time
 
-from flask import Flask, request, abort, jsonify
+from flask import g, Flask, request, abort, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
 
 import trimlight_library as lib
@@ -16,7 +16,7 @@ import trimlight_week as week
 from trimlight_companion import native_entry, native_effects, scheduled_target
 from trimlight_edge import playback, EdgeError, TransportFailure
 from .engine import digest, safe
-from . import scheduling, archives, settings, lighting
+from . import remote, scheduling, archives, settings, lighting
 from .platform import SIM, manual_state, wiring
 
 
@@ -238,9 +238,24 @@ def create(engine,mode,*,pi_hosts=None):
 
     @app.before_request
     def guard():
-        if (request.remote_addr!="127.0.0.1" or request.headers.get("Host") not in hosts
-                or any(h.lower().startswith(("forwarded","x-forwarded","x-real-ip")) for h in request.headers.keys())
-                or secure and not secrets.compare_digest(request.headers.get("X-V2-Proxy",""),proxy)):
+        host=request.headers.get("Host")
+        if (request.remote_addr!="127.0.0.1" or
+                any(h.lower().startswith(("forwarded","x-forwarded","x-real-ip","tailscale-"))
+                    for h in request.headers.keys())):
+            abort(403)
+        key=proxy
+        g.scope=host
+        if host not in hosts:
+            if pi_hosts is None or not remote.valid(host):
+                abort(403)
+            status,key=remote.status()
+            if not key or host!=status["host"] or not remote.peer(request.headers.get("X-V2-Peer")):
+                abort(403)
+            g.scope=(host,key)
+        elif "X-V2-Peer" in request.headers:
+            abort(403)
+        marker=request.headers.get("X-V2-Proxy","")
+        if secure and (not marker.isascii() or not secrets.compare_digest(marker,key)):
             abort(403)
         expected=("https://" if secure else "http://")+request.headers["Host"]
         if "Origin" in request.headers and request.headers["Origin"]!=expected:
@@ -290,11 +305,11 @@ def create(engine,mode,*,pi_hosts=None):
                     if not u or u.get("disabled") or not check_password_hash(u["hash"],body["password"]):
                         failures.append(t)
                         abort(401)
-                    if sid in sessions and sessions[sid][4]==request.host:
+                    if sid in sessions and sessions[sid][4]==g.scope:
                         sessions.pop(sid)
                     sid=secrets.token_urlsafe(32)
-                    sessions[sid]=(name,u["token"],t+3600,secrets.token_urlsafe(32),request.host)
-                if sid not in sessions or sessions[sid][4]!=request.host:
+                    sessions[sid]=(name,u["token"],t+3600,secrets.token_urlsafe(32),g.scope)
+                if sid not in sessions or sessions[sid][4]!=g.scope:
                     abort(401)
                 name,token,_,csrf,_=sessions[sid]
                 if name not in s["users"] or s["users"][name].get("disabled") or s["users"][name]["token"]!=token:
@@ -312,7 +327,10 @@ def create(engine,mode,*,pi_hosts=None):
                     result=command(engine,s,body,name,mode)
                     if type(result) is dict:
                         return jsonify(result)
-                response=jsonify(view(engine,s,name,mode),csrf)
+                result=view(engine,s,name,mode)
+                if pi_hosts and result["admin"]:
+                    result["remote"]=dict(remote.status()[0],local=list(pi_hosts))
+                response=jsonify(result,csrf)
                 if op=="login":
                     response.set_cookie(cookie,sid,secure=secure,httponly=True,samesite="Strict",max_age=3600)
                 return response

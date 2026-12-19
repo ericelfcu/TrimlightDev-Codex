@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh private access health
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=30s
+AccuracySec=3s
+
+[Install]
+WantedBy=timers.target

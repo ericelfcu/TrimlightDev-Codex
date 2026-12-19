@@ -11,7 +11,7 @@ import re
 root=Path(__file__).resolve().parents[2]
 files=runpy.run_path(str(root/"deploy/v2/package.py"))["FILES"]
 files=[f for f in files if f.startswith("v2/") or f.endswith(".py")]
-files+=["PI.md","deploy/pi/trimlight","deploy/pi/install.sh","deploy/pi/Caddyfile"]
+files+=["PI.md","TAILSCALE.md","deploy/pi/access.py","deploy/pi/trimlight","deploy/pi/install.sh","deploy/pi/Caddyfile"]
 files+=sorted(str(p.relative_to(root)) for p in (root/"deploy/pi").glob("trimlight-*.*")
               if p.suffix in (".service",".timer"))
 
@@ -42,6 +42,7 @@ def build(version,wheels,out):
             tar.add(tree,arcname=name)
     path.with_suffix(".gz.sha256").write_text(checksum(path))
     shutil.copyfile(root/"PI.md",out/"PI.md")
+    shutil.copyfile(root/"TAILSCALE.md",out/"TAILSCALE.md")
     print(checksum(path))
 
 
