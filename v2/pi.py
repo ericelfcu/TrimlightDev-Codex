@@ -38,6 +38,7 @@ def read_state(root):
     path = root / "edge" / "household.sqlite"
     require(path.resolve()==path and path.is_file() and path.stat().st_nlink==1,
             "Missing or unsafe live database")
+    archives.private_directory(path.parent)
     with storage.exclusive(path), closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
         require(db.execute("PRAGMA integrity_check").fetchall()==[("ok",)], "Database integrity failed")
@@ -184,6 +185,7 @@ def main(args):
             restore_new(dest,receive(root,sys.stdin.buffer))
             return summary(read_state(dest))
     elif command=="backup":
+        require(len(rest) in (1,2))
         print(backup(root,rest[0],int(rest[1]) if len(rest)==2 else 14),flush=True)
         return
     elif command=="ready":

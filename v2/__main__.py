@@ -22,6 +22,14 @@ def main():
         return prepare_live(args.root,args.archive)
     if args.action == "enroll":
         return enroll()
+    if os.name=="posix" and args.action=="serve" and args.mode!="practice":
+        from .pi import singleton
+        with singleton(args.root.absolute()):
+            return run(args)
+    return run(args)
+
+
+def run(args):
     engine=open_engine(args.root,args.mode)
     if args.action == "migrate":
         return migrate(engine,args.archive,args.plan)

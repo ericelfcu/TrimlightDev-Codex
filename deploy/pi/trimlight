@@ -63,7 +63,9 @@ case "${1:-}" in
         service ready
         configure "$(host)" control
         start ;;
-    stop) stop ;;
+    stop)
+        systemctl disable --now trimlight-https.service trimlight-v2.service
+        configure "$(host)" observe ;;
     backup) service backup manual ;;
     portable) service backup portable ;;
     health)

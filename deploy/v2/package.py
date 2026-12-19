@@ -3,7 +3,7 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 import sys
 
-FILES = """StartTrimlight.cmd V2_HOUSEHOLD.md v2/desktop.py V2.md V2_LIVE.md V2_ACCEPTANCE.md requirements-companion.txt center_backup.py trimlight_automation.py
+FILES = """StartTrimlight.cmd V2_HOUSEHOLD.md v2/desktop.py v2/pi.py V2.md V2_LIVE.md V2_ACCEPTANCE.md requirements-companion.txt center_backup.py trimlight_automation.py
 trimlight_companion.py trimlight_edge.py trimlight_library.py trimlight_offline.py
 trimlight_safety.py trimlight_simulator.py trimlight_storage.py trimlight_week.py
 v2/__init__.py v2/__main__.py v2/designer.py v2/engine.py v2/platform.py v2/web.py v2/settings.py v2/scheduling.py v2/lighting.py v2/archives.py

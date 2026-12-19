@@ -11,7 +11,7 @@ import re
 root=Path(__file__).resolve().parents[2]
 files=runpy.run_path(str(root/"deploy/v2/package.py"))["FILES"]
 files=[f for f in files if f.startswith("v2/") or f.endswith(".py")]
-files+=["v2/pi.py","PI.md","deploy/pi/trimlight","deploy/pi/install.sh","deploy/pi/Caddyfile"]
+files+=["PI.md","deploy/pi/trimlight","deploy/pi/install.sh","deploy/pi/Caddyfile"]
 files+=sorted(str(p.relative_to(root)) for p in (root/"deploy/pi").glob("trimlight-*.*")
               if p.suffix in (".service",".timer"))
 

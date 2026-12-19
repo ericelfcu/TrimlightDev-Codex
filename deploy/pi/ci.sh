@@ -38,3 +38,15 @@ PY
 /usr/local/sbin/trimlight restore-test </tmp/synthetic.json
 test "$(stat -c %U:%a /var/lib/trimlight-v2/edge)" = trimlight-v2:700
 test "$(stat -c %U:%a /etc/trimlight-v2/proxy)" = root:600
+# A second synthetic version of the same compatible schema and a rollback.
+unset PYTHONPATH
+mkdir /tmp/alt
+python3 /src/deploy/pi/package.py 0123456789012345678901234567890123456789 /wheels /tmp/alt
+(cd /tmp/alt && tar xzf ./*.tar.gz && cd trimlight-pi-*/ && sh deploy/pi/install.sh)
+test "$(readlink /opt/trimlight-v2/current)" = /opt/trimlight-v2/releases/0123456789012345678901234567890123456789
+cd /tmp/trimlight-pi-*
+sh deploy/pi/install.sh
+test "$(readlink /opt/trimlight-v2/current)" = "/opt/trimlight-v2/releases/$1"
+test "$(find /var/lib/trimlight-v2/snapshots -name 'upgrade-*.json' | wc -l)" = 2
+grep -qx MODE=observe /etc/trimlight-v2/runtime
+/usr/local/sbin/trimlight check
