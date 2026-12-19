@@ -46,8 +46,14 @@ async function send(op,body={},destination=page){
     if(op==="logout"){location.reload();return;}
     const previous=state;
     [state,csrf]=data;
-    if(!previous || previous.user!==state.user || JSON.stringify(previous.photos)!==JSON.stringify(state.photos)){
-      photoIndex=0;photo=null;if(state.photos.length)await loadPhoto(0);
+    if(!previous || previous.user!==state.user || op==="state" || op==="settings.areas" ||
+       op==="settings.photo" || op==="settings.movePhoto" || op==="settings.removePhoto" ||
+       JSON.stringify(previous.photos)!==JSON.stringify(state.photos)){
+      thumbnails.clear();
+      if(!previous || previous.user!==state.user)photoIndex=0;
+      if(op==="settings.photo")photoIndex=body.index??state.photos.length-1;
+      if(op==="settings.movePhoto")photoIndex=body.target;
+      await loadPhoto(photoIndex);
     }
     if(previous?.user!==state.user){selected="";areaIndex=0;prevAreas.clear();}
     if(op==="activate"&&body.identity&&body.identity!=="off")selected=body.identity;
@@ -260,7 +266,13 @@ function boundaries(parent){
 function photoChoice(p,redraw){
   if(!state.photos.length)return;
   const choice=select(p,"View",[[-1,"LED strip"],...state.photos.map((x,i)=>[i,x.name])],photo?photoIndex:-1);
-  choice.onchange=async()=>{photoIndex=+choice.value;if(photoIndex<0)photo=null;else await loadPhoto(photoIndex);redraw();};
+  const choose=async index=>{
+    await loadPhoto(index);choice.value=photoIndex;redraw();
+    strip.querySelectorAll("button").forEach((b,i)=>b.classList.toggle("accent",i===photoIndex));
+  };
+  const strip=el(p,"div");
+  gallery(strip,choose);
+  choice.onchange=()=>choose(+choice.value);
 }
 function areaControl(p,a){
   const box=el(p,"details");el(box,"summary","Individual areas");

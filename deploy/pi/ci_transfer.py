@@ -19,6 +19,8 @@ def main(direction):
             try:
                 with e.session() as s:
                     s.update(fixture.s)
+                    s["photos"]=[dict(s["photos"][0],name=f"View {i}",
+                        points=[[[i,i],[9999,9999]] for _ in range(18)]) for i in range(15)]
                     e.save(s)
                 with patch.object(desktop,"check_port"):
                     desktop.cold_backup(root,source)

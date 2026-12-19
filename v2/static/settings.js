@@ -1,19 +1,81 @@
 "use strict";
 
 let photoRequest = 0, settingsTab = "";
+const thumbnails = new Map();
+
+function miniature(image) {
+  const scale=Math.min(1,144/Math.max(image.width,image.height));
+  const c=document.createElement("canvas");
+  c.width=Math.max(1,Math.round(image.width*scale));
+  c.height=Math.max(1,Math.round(image.height*scale));
+  c.getContext("2d").drawImage(image,0,0,c.width,c.height);
+  return c.toDataURL("image/jpeg",0.68);
+}
+
+async function readImage(index) {
+  const entry=state.photos[index];
+  const data=await request({op:"settings.readPhoto",index});
+  const image=new Image();
+  image.src=data.image; image.points=data.points; image.key=entry.key;
+  await image.decode();
+  return image;
+}
+
 async function loadPhoto(index = photoIndex) {
-  const current = ++photoRequest;
-  if (index >= state.photos.length) index = 0;
-  photoIndex = index;
-  const entry = state.photos[index];
-  if (!entry) {photo = null;return;}
-  if (photo && photo.src === entry.image) {photo.points = entry.points;return;}
-  const image = new Image();
-  image.src = entry.image;
-  image.points = entry.points;
-  try {await image.decode();}
-  catch {if (current === photoRequest) photo = null;return;}
-  if (current === photoRequest) photo = image;
+  const current=++photoRequest;
+  if(index>=state.photos.length)index=0;
+  photoIndex=index;photo=null;
+  if(!state.photos[index])return;
+  try {
+    const image=await readImage(index);
+    if(current===photoRequest){
+      photo=image;
+      thumbnails.set(image.key,miniature(image));
+    }
+  } catch(e) {
+    if(current===photoRequest) error("Unable to open photograph. Refresh and review. "+e.message);
+  }
+}
+
+function gallery(parent,selectView) {
+  const strip=el(parent,"div","","photo-strip");
+  const entries=state.photos;
+  if(!entries.length)return;
+  const images=entries.map((item,index)=>{
+    const button=btn(strip,item.name,()=>selectView(index),index===photoIndex?"accent":"");
+    const img=new Image();img.alt="";img.loading="lazy";img.decoding="async";
+    button.prepend(img);
+    if(thumbnails.has(item.key))img.src=thumbnails.get(item.key);
+    return img;
+  });
+  async function populate() {
+    if(entries.some(x=>!thumbnails.has(x.key))){
+      const values=await request({op:"settings.thumbnails"});
+      if(!strip.isConnected||entries!==state.photos)return;
+      for(const [key,value] of Object.entries(values))if(value)thumbnails.set(key,value);
+    }
+    for(const [index,item] of entries.entries()){
+      if(!strip.isConnected||entries!==state.photos)return;
+      if(thumbnails.has(item.key))images[index].src=thumbnails.get(item.key);
+      else {
+        // Older installations lack thumbnails. Decode only visible legacy views.
+        const observer=new IntersectionObserver(async records=>{
+          if(!records.some(r=>r.isIntersecting))return;
+          observer.disconnect();
+          try{
+            const image=await readImage(index);
+            if(strip.isConnected&&entries===state.photos){
+              images[index].src=miniature(image);
+              thumbnails.set(item.key,images[index].src);
+            }
+          }catch{images[index].remove();}
+        });
+        observer.observe(images[index]);
+        registerCleanup(()=>observer.disconnect());
+      }
+    }
+  }
+  populate().catch(()=>error("Could not load thumbnails. Refresh and try again."));
 }
 
 function settingsSection(parent,title) {
@@ -130,13 +192,20 @@ async function photoData(file) {
 function photoSettings(parent) {
   const p=settingsSection(parent,"House photographs");
   note(p,"Saved privately on this host. Everyone in the household can see these photographs and area paths.");
+  note(p,state.photos.length+" of "+state.photoLimit+" photographs.");
+  if(state.photos.length>=state.photoLimit)note(p,"All slots are full. An administrator can replace or remove a photograph.");
+  gallery(p,async index=>{await loadPhoto(index);render("Settings");});
   const r=row(p);
-  for(const [index,item] of state.photos.entries()) {
-    btn(r,item.name,async()=>{await loadPhoto(index);render("Settings");},index===photoIndex?"accent":"");
-  }
   if(state.photos.length)btn(r,"Strip view",async()=>{await loadPhoto(-1);render("Settings");});
   const holder=el(p,"div");
-  if(!state.admin)return;
+  if(!state.admin){
+    if(photo) {
+      const preview=el(holder,"img","","house-view");
+      preview.alt=state.photos[photoIndex].name;
+      preview.src=photo.src;
+    }
+    return;
+  }
   function editor(index, image, points, title) {
     holder.replaceChildren();
     const name=field(holder,"View name",title);
@@ -193,19 +262,42 @@ function photoSettings(parent) {
     btn(actions,"Next area",()=>{choose.value=(+choose.value+1)%groups.length;redraw();});
     btn(actions,"Save photograph and paths",async()=>{
       if(points.some(line=>line.length===1))throw Error("Each mapped area needs at least two points.");
-      photoIndex=index??state.photos.length;
-      await send("settings.photo",{index,photo:{name:name.value.trim(),image:image.src,points}});
+      await send("settings.photo",{index,thumbnail:miniature(image),photo:{name:name.value.trim(),image:image.src,points}});
     },"accent");
+    if(index!==null){
+      const file=field(holder,"Replacement photograph","","file");
+      file.accept="image/jpeg,image/png,image/webp";
+      btn(holder,"Replace photograph",async()=>{
+        holder.inert=true;
+        const next=new Image();
+        try{next.src=await photoData(file.files[0]);await next.decode();}
+        finally{holder.inert=false;}
+        const warning=next.width!==image.width||next.height!==image.height?
+          "Dimensions or orientation changed. Check alignment carefully. ":"";
+        if(confirm(warning+"Keep the current paths on this replacement? Review positions before saving."))
+          editor(index,next,points,name.value);
+      });
+      const order=row(holder);
+      for(const [label,target] of [["Move earlier",index-1],["Move later",index+1]]){
+        if(target>=0&&target<state.photos.length)btn(order,label,async()=>{
+          if(!confirm("Move this saved view? Save any edits first or they will be lost."))return;
+          await send("settings.movePhoto",{index,target});
+        });
+      }
+    }
     if(index!==null)btn(actions,"Remove photograph",()=>confirm("Remove this photograph and all its paths?")&&
       send("settings.removePhoto",{index,confirm:true}),"danger");
     redraw();
   }
   if(photo&&state.photos[photoIndex])editor(photoIndex,photo,
-      structuredClone(state.photos[photoIndex].points),state.photos[photoIndex].name);
-  if(state.photos.length<4){
+      structuredClone(photo.points),state.photos[photoIndex].name);
+  if(state.photos.length<state.photoLimit){
     const file=field(p,"New photograph","","file");file.accept="image/jpeg,image/png,image/webp";
     btn(p,"Map new photograph",async()=>{
-      const img=new Image();img.src=await photoData(file.files[0]);await img.decode();
+      holder.inert=true;
+      const img=new Image();
+      try{img.src=await photoData(file.files[0]);await img.decode();}
+      finally{holder.inert=false;}
       editor(null,img,zones().map(g=>state.photos.length?[]:structuredClone(g.points||[])),"");
     });
   }

@@ -16,7 +16,7 @@ import trimlight_library as lib
 import trimlight_storage as storage
 
 SCHEMA = 3
-LIMIT = 32 * 1024 * 1024
+LIMIT = 80 * 1024 * 1024
 NAME = re.compile(r"(?:before-schema-3|household)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{16}\.json")
 
 
@@ -77,7 +77,8 @@ def validate_state(s):
                     for i in u["favorites"]) for name,u in s["users"].items()))
     require(not any(private.get(rule["identity"]) for rule in s["plan"]["rules"]))
     photos, shortcuts = s.get("photos", []), s.get("shortcuts", [])
-    require(type(photos) is list and len(photos)<=4 and type(shortcuts) is list and len(shortcuts)<=32)
+    from .settings import PHOTO_LIMIT, valid_thumbnail
+    require(type(photos) is list and len(photos)<=PHOTO_LIMIT and type(shortcuts) is list and len(shortcuts)<=32)
     if photos or shortcuts:
         from .settings import validate_photo, areas
         require(bool(s["record"]))
@@ -89,6 +90,9 @@ def validate_state(s):
             members = item["groups"]
             require(type(members) is list and members and len(set(members)) == len(members) and
                     all(type(i) is int and 0<=i<len(areas(doc)) for i in members))
+    thumbnails=s.get("thumbnails",{})
+    require(type(thumbnails) is dict and len(thumbnails)<=PHOTO_LIMIT and
+            all(re.fullmatch("[0-9a-f]{64}",k) and valid_thumbnail(v) for k,v in thumbnails.items()))
     designs, simulation = s.get("designs", {}), s.get("simulationOnly", {})
     require(type(designs) is dict and type(simulation) is dict and simulation.keys() <= designs.keys() <= ids)
     if designs:
@@ -122,7 +126,7 @@ def read_archive(file, practice):
 def write_archive(file, s, practice):
     data = dict(version=2, practice=practice, state=validate_state(s))
     raw = lib.encode(dict(data=data, checksum=lib.revision(data)))
-    require(len(raw) <= LIMIT, "Archive exceeds 32 MiB. Preserve the stopped household folder.")
+    require(len(raw) <= LIMIT, "Archive exceeds 80 MiB. Preserve the stopped household folder.")
     with os.fdopen(os.open(file, os.O_CREAT | os.O_EXCL | os.O_WRONLY |
                            getattr(os, "O_BINARY", 0), 0o600), "wb") as stream:
         stream.write(raw)

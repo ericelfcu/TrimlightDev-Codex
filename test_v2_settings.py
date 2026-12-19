@@ -53,7 +53,7 @@ class SettingsTests(unittest.TestCase):
     def test_family_permissions_preferences(self):
         family=self.login("sam")
         self.assertNotIn("members",family)
-        for action in ("shortcut","areas","reset","role","enable","photo","removePhoto","removeShortcut"):
+        for action in ("shortcut","areas","reset","role","enable","photo","movePhoto","removePhoto","removeShortcut"):
             self.assertEqual(self.post("settings."+action,name="admin",confirm=True).status_code,403)
         self.assertEqual(self.post("settings.preferences",brightness=-1).status_code,400)
         colors=["#ff0011","#000000"]
@@ -101,9 +101,55 @@ class SettingsTests(unittest.TestCase):
         self.e=Engine(self.root,Simulator())
         self.connect()
         family=self.login("sam")
-        self.assertEqual(family["photos"],[item,dict(item,name="South")])
+        self.assertEqual([p["name"] for p in family["photos"]],["North","South"])
+        self.assertEqual(self.ok("settings.readPhoto",index=0),item)
+        self.assertEqual(self.ok("settings.readPhoto",index=1),dict(item,name="South"))
         self.assertNotIn("backups", family)
         self.assertNotIn("members", family)
+
+    def test_full_gallery(self):
+        items=[dict(name=f"Side {i}",image=JPEG,points=[[[i,i],[9000,9000]]]) for i in range(15)]
+        for i,item in enumerate(items):
+            view=self.ok("settings.photo",photo=item,**({"thumbnail":JPEG} if i>=4 else {}))
+        self.assertNotIn(JPEG,str(view))
+        self.assertEqual(len(view["photos"]),15)
+        self.assertIn("15",self.post("settings.photo",photo=item).get_json()["error"])
+        self.assertEqual(self.post("settings.photo",index=0,photo=item,thumbnail="bad").status_code,400)
+        self.assertEqual(self.post("settings.movePhoto",index=0,target=15).status_code,400)
+        items[2]=dict(items[2],name="Renamed")
+        self.ok("settings.photo",index=2,photo=items[2])
+        self.ok("settings.movePhoto",index=2,target=0)
+        items.insert(0,items.pop(2))
+        archive=self.ok("backup")
+        self.ok("verify",id=archive["id"])
+        self.ok("recover",id=archive["id"],confirm=True)
+        self.e=Engine(self.root,Simulator())
+        self.connect()
+        self.login("sam")
+        self.assertEqual(list(self.ok("settings.thumbnails").values()),[JPEG])
+        for i,item in enumerate(items):
+            self.assertEqual(self.ok("settings.readPhoto",index=i),item)
+        self.assertEqual(self.post("settings.readPhoto",index=-1).status_code,400)
+        self.assertEqual(self.post("settings.photo",index=0,photo=item).status_code,403)
+        self.login("admin")
+        self.assertEqual(len(self.ok("settings.removePhoto",index=0,confirm=True)["photos"]),14)
+
+    def test_archive_above_previous_ceiling(self):
+        from base64 import b64decode,b64encode
+        from v2 import archives
+        raw=b64decode(JPEG.split(",")[1])
+        # A legal sequence of APP0 segments just below the decoded size limit.
+        block=b"\xff\xe0\xff\xfe"+bytes(65532)
+        image="data:image/jpeg;base64,"+b64encode(raw[:2]+block*31+raw[2:]).decode()
+        with self.e.session() as s:
+            s["photos"]=[dict(name=f"Side {i}",image=image,points=[[[i,i],[9999,9999]]]) for i in range(15)]
+            target=self.root/"large.json"
+            archives.write_archive(target,s,True)
+            self.assertGreater(target.stat().st_size,32*1024*1024)
+            self.assertEqual(archives.read_archive(target,True)["photos"],s["photos"])
+            s["photos"].append(s["photos"][0])
+            with self.assertRaises(lib.LibraryError):
+                archives.validate_state(s)
 
     def test_split_merge_and_boundary_review(self):
         self.ok("settings.shortcut",name="Front",groups=[0])
@@ -139,6 +185,15 @@ class SettingsTests(unittest.TestCase):
         from base64 import b64decode
         from playwright.sync_api import sync_playwright, expect
         failures=[]
+        reads=[]
+        prompts=[]
+        # Seed fourteen mapped views with distinct synthetic JPEG comments (APP0).
+        from base64 import b64encode
+        original=b64decode(JPEG.split(",")[1])
+        for i in range(14):
+            data=original[:2]+b"\xff\xe0\x00\x03"+bytes([i])+original[2:]
+            self.ok("settings.photo",thumbnail=JPEG,photo=dict(name=f"View {i}",
+                image="data:image/jpeg;base64,"+b64encode(data).decode(),points=[[[i,i],[9999,9999]]]))
         client=create(self.e,"practice").test_client()
 
         def route_request(route):
@@ -147,6 +202,8 @@ class SettingsTests(unittest.TestCase):
                 failures.append("unexpected network request")
                 route.abort()
                 return
+            if req.post_data and "settings.readPhoto" in req.post_data:
+                reads.append(req.post_data)
             res=client.open(req.url[len(ORIGIN):],base_url=ORIGIN,method=req.method,data=req.post_data,
                 headers={k:v for k,v in req.headers.items() if k in ("content-type","origin","x-csrf")})
             if res.status_code>=400 and res.status_code!=401:
@@ -160,7 +217,7 @@ class SettingsTests(unittest.TestCase):
             page=browser.new_page(viewport={"width":360,"height":780},offline=True,service_workers="block")
             page.route("**/*",route_request)
             page.on("pageerror",lambda err:failures.append(str(err)))
-            page.on("dialog",lambda d:d.accept())
+            page.on("dialog",lambda d:(prompts.append(d.message),d.accept()))
             page.set_default_timeout(5000)
             page.goto(ORIGIN)
             def click(text):
@@ -170,16 +227,42 @@ class SettingsTests(unittest.TestCase):
             click("Sign in")
             click("Settings")
             page.get_by_text("House photographs",exact=True).click()
+            expect(page.locator(".photo-strip img")).to_have_count(14)
+            self.assertEqual(len(reads),1)
             page.get_by_label("New photograph").set_input_files(
                 dict(name="test.jpg",mimeType="image/jpeg",buffer=b64decode(JPEG.split(",")[1])))
             click("Map new photograph")
+            expect(page.get_by_label("View name")).to_have_value("")
             page.get_by_label("View name").fill("Front view")
             canvas=page.locator("canvas")
             canvas.click(position={"x":10,"y":10})
             canvas.click(position={"x":100,"y":30})
             click("Save photograph and paths")
-            page.wait_for_timeout(300)
-            expect(page.get_by_role("button",name="Front view",exact=True)).to_be_visible(timeout=500)
+            expect(page.get_by_text("15 of 15 photographs.")).to_be_visible()
+            expect(page.get_by_text("All slots are full.",exact=False)).to_be_visible()
+            expect(page.get_by_label("New photograph")).to_have_count(0)
+            expect(page.get_by_label("View name")).to_have_value("Front view")
+            expect(page.locator(".photo-strip img")).to_have_count(15)
+            self.assertEqual(len(reads),2)
+            page.get_by_label("View name").fill("South porch")
+            portrait=page.evaluate("""() => {
+                const c=document.createElement('canvas'); c.width=20; c.height=40;
+                return c.toDataURL('image/png').split(',')[1];
+            }""")
+            page.get_by_label("Replacement photograph").set_input_files(
+                dict(name="new.png",mimeType="image/png",buffer=b64decode(portrait)))
+            click("Replace photograph")
+            expect(page.locator("canvas")).to_have_attribute("height","40")
+            self.assertTrue(any("orientation changed" in q for q in prompts))
+            expect(page.get_by_text("2 points",exact=False)).to_be_visible()
+            click("Save photograph and paths")
+            expect(page.get_by_role("button",name="South porch",exact=True)).to_be_visible()
+            click("Move earlier")
+            expect(page.locator(".photo-strip button").nth(13)).to_have_text("South porch")
+            expect(page.get_by_text("2 points",exact=False)).to_be_visible()
+            click("Remove photograph")
+            expect(page.get_by_text("14 of 15 photographs.")).to_be_visible()
+            expect(page.get_by_role("button",name="South porch",exact=True)).to_have_count(0)
             page.get_by_text("Backups and recovery",exact=True).click()
             click("Create backup")
             expect(page.get_by_text("Verified private backup",exact=False)).to_be_visible()
@@ -187,7 +270,7 @@ class SettingsTests(unittest.TestCase):
             expect(page.get_by_text("Recovered and checked",exact=False)).to_be_visible()
             page.get_by_text("Recent activity",exact=True).click()
             page.get_by_label("Search activity").fill("photo")
-            expect(page.locator("ol li").filter(has_text="photo")).to_have_count(1)
+            expect(page.locator("ol li").filter(has_text="photo").first).to_be_visible()
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
             self.assertEqual(failures,[])
             browser.close()

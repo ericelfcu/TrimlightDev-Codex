@@ -1,4 +1,5 @@
 """Exercise the packaged Caddy with loopback and a synthetic non-controller upstream."""
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler,HTTPServer
 from pathlib import Path
 import subprocess
@@ -28,16 +29,17 @@ with tempfile.TemporaryDirectory() as d:
         text=Path("deploy/pi/Caddyfile").read_text().replace("@KEY@",secret)
         if old:
             text=text.replace("https://trimlight.local, ","")
-        path.write_text(text.replace("192.168.22.63","127.0.0.1").replace("192.168.22.0/24","127.0.0.1/32"))
+        path.write_text(text.replace("bind 192.168.22.63","bind 127.0.0.1").replace("192.168.22.0/24","127.0.0.1/32"))
         proc=subprocess.Popen(["caddy","run","--adapter","caddyfile","--config",str(path)],
                               env={"HOME":d,"XDG_DATA_HOME":d,"PATH":"/usr/bin:/bin"})
         try:
             ca=Path(d)/"caddy/pki/authorities/local/root.crt"
-            host="127.0.0.1"
-            def request(*extra):
+            host="192.168.22.63"
+            def request(*extra, name=None):
+                target=name or host
                 return subprocess.run(["curl","-so","/dev/null","-w","%{http_code}",
-                   "--max-time","2","--resolve",host+":443:127.0.0.1","--cacert",str(ca),
-                   *extra,"https://"+host+"/"],capture_output=True,text=True).stdout
+                   "--max-time","2","--connect-to",target+":443:127.0.0.1:443","--cacert",str(ca),
+                   *extra,"https://"+target+"/"],capture_output=True,text=True).stdout
             for _ in range(60):
                 if proc.poll() is not None:
                     raise AssertionError("Caddy exited")
@@ -51,7 +53,7 @@ with tempfile.TemporaryDirectory() as d:
                 assert request()=="000"
                 continue
             assert ca.read_bytes()==original
-            for host in ("trimlight.local","127.0.0.1","trimlight.local"):
+            for host in ("trimlight.local","192.168.22.63","trimlight.local"):
                 for _ in range(50):
                     if request()=="200":
                         break
@@ -62,6 +64,10 @@ with tempfile.TemporaryDirectory() as d:
                     assert request("-H",spoof+": attacker")=="403",spoof
                 assert request("--interface","127.0.0.2")=="403"
                 print("HTTPS trusted CA, backend headers, spoof and peer checks passed",host)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                both=[pool.submit(request,name=n) for n in ("trimlight.local","192.168.22.63")]
+                assert [task.result() for task in both]==["200","200"]
+            assert ca.read_bytes()==original
         finally:
             proc.terminate()
             proc.wait(timeout=10)

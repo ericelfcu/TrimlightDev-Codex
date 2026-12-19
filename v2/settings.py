@@ -1,6 +1,7 @@
 """Private household preferences, staff controls, and safe logical-area changes."""
 from base64 import b64decode
 from copy import deepcopy
+from hashlib import sha256
 import re
 import secrets
 from flask import abort
@@ -10,13 +11,23 @@ import trimlight_library as lib
 from trimlight_library import require
 
 DEFAULTS = dict(theme="system", brightness=None, colors=[], recent=[])
+PHOTO_LIMIT = 15
 JPEG = "data:image/jpeg;base64,"
+
+
+def image_key(item):
+    return sha256(item["image"].encode("ascii")).hexdigest()
+
+
+def valid_thumbnail(value):
+    return isinstance(value,str) and len(value)<=48_000 and _jpeg(value,160)
 
 
 def info(e, s, user):
     member = s["users"][user]
     result = dict(preferences={**DEFAULTS, **member.get("preferences", {})},
-                  shortcuts=s.get("shortcuts", []), photos=s.get("photos", []))
+                  shortcuts=s.get("shortcuts", []), photoLimit=PHOTO_LIMIT,
+                  photos=[dict(name=p["name"],key=image_key(p)) for p in s.get("photos", [])])
     if member["admin"]:
         result["members"] = [dict(name=name, admin=x["admin"], liveAccess=x.get("liveAccess") is True, disabled=x.get("disabled", False))
                              for name, x in s["users"].items()]
@@ -47,7 +58,7 @@ def reset(member, password):
     member.update(hash=generate_password_hash(password),token=secrets.token_hex(16))
 
 
-def _jpeg(image):
+def _jpeg(image,maximum=1920):
     # The browser decodes and re-encodes photos onto a bounded canvas without EXIF.
     # Never interpret an upload as a filesystem path, HTML, an SVG, or an external URL.
     if not isinstance(image,str) or not image.startswith(JPEG) or len(image)>2_800_000:
@@ -67,7 +78,7 @@ def _jpeg(image):
         if marker==0xda:
             return frame
         if marker in (0xc0, 0xc2):
-            if frame or length<11 or any(not 0<int.from_bytes(data[j:j+2],"big")<=1920
+            if frame or length<11 or any(not 0<int.from_bytes(data[j:j+2],"big")<=maximum
                                         for j in (i+5,i+7)):
                 return False
             frame = True
@@ -156,6 +167,11 @@ def command(e, s, b, user, mode):
     member=s["users"][user]
     op=b["op"].split(".",1)[1]
     message=op
+    if op=="readPhoto":
+        photos=s.get("photos",[])
+        return photos[_index(b["index"],photos)]
+    if op=="thumbnails":
+        return {image_key(p):s.get("thumbnails",{}).get(image_key(p)) for p in s.get("photos",[])}
     if op in ("preferences","colors"):
         preferences(member,b)
     elif op=="password":
@@ -184,15 +200,23 @@ def command(e, s, b, user, mode):
             other["disabled"]=False
         other["token"]=secrets.token_hex(16)
         message+=" · "+name
+    elif op=="movePhoto":
+        photos=s["photos"]
+        source=_index(b["index"],photos)
+        target=_index(b["target"],photos)
+        photos.insert(target,photos.pop(source))
     elif op=="photo":
         photos=s.setdefault("photos",[])
         item=b["photo"]
         validate_photo(item,s["record"]["document"])
         if b.get("index") is None:
-            require(len(photos)<4,"Remove an old photograph first. Four photos fit on this host.")
+            require(len(photos)<PHOTO_LIMIT,"All 15 photograph slots are in use. Replace or remove a view first.")
             photos.append(item)
         else:
             photos[_index(b["index"],photos)]=item
+        if "thumbnail" in b:
+            require(valid_thumbnail(b["thumbnail"]), "Invalid photograph thumbnail.")
+            s.setdefault("thumbnails",{})[image_key(item)]=b["thumbnail"]
     elif op in ("removePhoto","removeShortcut"):
         require(b.get("confirm") is True, "Confirm removal first.")
         items=s["photos" if op=="removePhoto" else "shortcuts"]
@@ -212,6 +236,9 @@ def command(e, s, b, user, mode):
             return impact
     else:
         abort(400)
+    if op in ("photo","removePhoto") and "thumbnails" in s:
+        keep={image_key(p) for p in s["photos"]}
+        s["thumbnails"]={k:v for k,v in s["thumbnails"].items() if k in keep}
     if op!="colors":
         e.note(s, user+" · "+message)
     e.save(s)

@@ -96,14 +96,11 @@ sudo systemctl status trimlight-v2 trimlight-https --no-pager
 
 Enter Client ID and Client Secret only at the two hidden prompts. No secrets belong in the shell, proxy, archive or browser. Enrollment uses systemd-creds with the host key and installs encrypted material atomically under /etc/credstore.encrypted/trimlight-v2. Only the backend unit receives decrypted Edge credentials. Replacement uses the same commands and stops service first. If the host key is lost, re-enroll. No plaintext fallback. Host encryption does not protect against root or theft of an unencrypted disk with its host key. Secure the SSD and restrict sudo.
 
-The default is **https://trimlight.local**. Allow a few seconds for Caddy to issue the first certificate before checking health again. The check verifies the units, database and HTTPS path without requesting Edge. If .local does not resolve, check avahi-daemon, multicast availability and guest isolation. For the entire household to use **https://192.168.22.63** instead run:
+Use **https://trimlight.local** or **https://192.168.22.63** on the same Pi, at the same time. No command is needed to switch URLs. Allow a few seconds for Caddy to issue certificates. Health checks verify both TLS names against the existing household root without contacting Edge. They bypass name resolution. If only the name fails on a client, check avahi-daemon, multicast and guest isolation.
 
-```sh
-sudo trimlight observe 192.168.22.63
-sudo trimlight health
-```
+Sign in separately at each address with the same household account. Each has a host-only secure cookie, session, and CSRF token. Signing out on one leaves the other signed in. Refresh before taking over from another screen. Earlier releases selected just one TLS site and one allowed origin. The legacy address argument to observe is still accepted but both URLs now work. Calling observe restarts the service in read-only mode.
 
-There is one canonical origin. Switching reverts to observation and ends sessions. Return with `sudo trimlight observe trimlight.local`. Neither the hostname nor the IP should be forwarded through your router. Do not use public DNS, a tunnel, HTTP or port 8765. Only clients on 192.168.22.0/24 should be able to reach the private IPv4 TLS listener. Isolate guests and do not NAT other networks into this subnet.
+Neither the hostname nor the IP should be forwarded through your router. Do not use public DNS, a tunnel, HTTP or port 8765. Only clients on 192.168.22.0/24 should be able to reach the private IPv4 TLS listener. Isolate guests and do not NAT other networks into this subnet.
 
 ## 4 · Household certificate trust
 
@@ -224,6 +221,12 @@ if ($LASTEXITCODE) { throw 'Restore failed. Stop.' }
 
 Use http://127.0.0.1:8765 locally, with your existing Windows vault entry or fresh Windows enrollment. Verify the controller and wiring again. Only when the Pi is stopped, close observation and deliberately use the same serve command with `--mode control`. If no Pi edits need saving, the original untouched Windows installation is an alternative after stopping the Pi. Do not run both.
 
+### House photographs
+
+Settings → House photographs supports 15 shared views. Swipe the thumbnail row to choose a view. Each view has its own paths, even for the same area. Administrators can select a new file and choose Map new photograph, edit View name or paths, or select a replacement. Check alignment after every replacement, including crops and rotations. Save photograph and paths commits the edit. Save before moving a view earlier or later. Removal deletes that view and its paths after confirmation. At capacity, replace a view or remove one before adding another.
+
+The browser accepts JPEG, PNG or WebP up to 12 MiB, scales to 1600 pixels on the longest side and submits one JPEG at a time (2 MiB maximum after conversion). The server retains its 1920 pixel bound. Only the selected photo and small thumbnails are normally transferred. Visible legacy thumbnails can require an initial full read until an administrator saves that view. Archives now accept 80 MiB to accommodate base64 images and mappings. Check SSD space for retained backups. SQLite still stores the household as one document, so large collections increase host memory and disk work. Use a matching or newer Windows build for recovery.
+
 ## 7 · Upgrade and rollback
 
 Record the active release with `readlink /opt/trimlight-v2/current`. Check health, resolve pending work and take an off-device backup first. Inform other users and stop new commands. Follow section 1 with the new reviewed checksum and filename, skipping OS setup. Versioned code and offline wheels are staged separately. On a change of version, the installer disables both services, stops the backup timer, creates a verified upgrade backup with the outgoing software, and requires the incoming code to validate the database before switching the current symlink. It leaves controller service stopped in observation configuration. Check `sudo trimlight check`, then `sudo trimlight observe`, health and controller review. Repeat explicit manual cutover. No native mode or scheduling changes are performed by the installer.
@@ -231,6 +234,16 @@ Record the active release with `readlink /opt/trimlight-v2/current`. Check healt
 To roll back code, repeat section 1 with the saved previous tarball and checksum. Do not manually point old code at an incompatible database. An unknown schema or failed backup stops the operation. Check the current link, logs and timer state. If the link did not change, start observation with the current compatible version and re-enable the timer with `sudo systemctl enable --now trimlight-backup.timer`. If data rollback is necessary, use the previous version's compatible pre-upgrade snapshot and isolated recovery procedure. Keep the failed database and all newer backups.
 
 ## Deployment review and limits
+
+The previous 90ec8ae release supports at most four views and 32 MiB per archive. Test rollback before adding views. Never delete data to force a downgrade. If newer changes are incompatible, stay on this release and keep both backups. For compatible data use the already installed trusted release directory as the installer source. This selects the earlier IP-only deployment if the runtime was originally IP-based. Explicitly select the IP when starting old observation.
+
+```sh
+old=/opt/trimlight-v2/releases/90ec8ae707c3a3a9a85aa400ed3141bf2f0ca7dd
+sudo trimlight backup && sudo sh "$old/deploy/pi/install.sh" &&
+  sudo trimlight check && sudo trimlight observe 192.168.22.63
+```
+
+Verify health and review before manual cutover. The installer never removes the existing TLS directory. Compare the public root fingerprint before and after the upgrade with `sudo trimlight certificate | openssl x509 -noout -fingerprint -sha256`. Stop on any change.
 
 The Windows lighting logic and native controller write formats are unchanged. The service has no physical scheduler worker. The gateway is a separate identity, has no Edge credential and supplies a private marker to a loopback-only backend. Exact HTTPS origins, secure host cookies, CSRF and authorization remain enforced. Background backup jobs have no network access. Root, the service account and users with filesystem or sudo access remain trusted. Same-host process locking does not coordinate the vendor app or a second host. Health checks are on demand. There is no external outage notification.
 
