@@ -1,0 +1,209 @@
+"""Private instance, one serialized controller, no native configuration writers."""
+from copy import deepcopy
+import getpass
+import warnings
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+import center_backup
+import trimlight_library as lib
+from trimlight_edge import Controller, EdgeAPI, fingerprint, EdgeError
+from trimlight_safety import require_live
+from trimlight_simulator import pattern
+from .engine import Engine, safe
+
+SIM = fingerprint("local-v2")
+
+
+class Simulator:
+    automation_allowed = True
+
+    def bind(self, state, save):
+        self.state, self.save = state, save
+        if state["simulated"] is None:
+            state["simulated"] = dict(switchState=0, currentEffect=pattern([0xffffff]), effects=[],
+                                      daily=[dict(id=i, enable=False) for i in range(2)], calendar=[])
+
+    def devices(self):
+        return [dict(key=SIM, name="Practice lights", online=True)]
+
+    def read(self):
+        return {}, deepcopy(self.state["simulated"])
+
+    def apply(self, row, data, target, native):
+        data["switchState"] = target["mode"]
+        if target["mode"] == 1:
+            data["currentEffect"] = target["effect"]
+        self.state["simulated"] = data
+        self.save(self.state)
+        return data
+
+
+class GuardedAPI(EdgeAPI):
+    """Also protect calendar and wiring during the existing multi-step ACT flow."""
+    guard = None
+
+    def read(self, device):
+        data = super().read(device)
+        if self.guard is not None and (not manual_state(data) or settings(data) != self.guard):
+            raise EdgeError("Controller ownership changed")
+        return data
+
+
+def settings(data):
+    return lib.revision([data.get(k) for k in ("daily","calendar","effects","ports","colorOrder","ic")])
+
+
+class Physical(Controller):
+    def __init__(self, api, writable=False, *, simulated=False):
+        super().__init__(api, set())
+        self.writable = writable
+        self.automation_allowed = simulated is True and not isinstance(api, EdgeAPI)
+
+    @property
+    def manual_only(self):
+        return not self.automation_allowed
+
+    def bind(self, s, save):
+        self.pins = {s["pin"]} if s["pin"] else set()
+
+    def apply(self, row, data, target, native):
+        if self.manual_only and target["mode"] == 1 and target["effect"] != "resume" and data["switchState"] != 1:
+            raise EdgeError("Explicit Manual transition required")
+        if not self.writable or not (manual_state(data) if self.manual_only else safe(data)):
+            raise EdgeError("Observation only or native timer active")
+        self.api.guard = settings(data)
+        try:
+            return super().apply(row, data, target, native)
+        finally:
+            self.api.guard = None
+
+
+def vault():
+    if sys.platform == "win32":
+        from keyring.backends.Windows import WinVaultKeyring
+        raw = WinVaultKeyring().get_password("Trimlight V2", "edge")
+    else:
+        raw = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "edge").read_bytes()
+    client, secret = json.loads(raw)
+    return client, secret
+
+
+def enroll():
+    require_live()
+    if not sys.stdin.isatty():
+        raise ValueError("Interactive enrollment required")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        client = getpass.getpass("Client ID: ")
+        secret = getpass.getpass("Client secret: ")
+    if not re.fullmatch(r"[!-~]{1,256}", client) or not 1 <= len(secret) <= 2048:
+        raise ValueError("Invalid credentials")
+    raw = json.dumps([client, secret])
+    if sys.platform == "win32":
+        from keyring.backends.Windows import WinVaultKeyring
+        store = WinVaultKeyring()
+        if store.get_password("Trimlight V2", "edge") is not None:
+            if input("Replace this Windows user's existing V2 credential? Type REPLACE: ") != "REPLACE":
+                raise SystemExit("Enrollment cancelled. Credential unchanged.")
+        store.set_password("Trimlight V2", "edge", raw)
+    else:
+        dest = Path("/etc/credstore.encrypted/trimlight-v2")
+        dest.parent.mkdir(mode=0o700, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=dest.parent) as work:
+            tmp = Path(work) / "edge"
+            subprocess.run(["systemd-creds","encrypt","--with-key=host","--name=edge","-",str(tmp)],
+                           input=raw.encode(), check=True)
+            os.replace(tmp, dest)
+
+
+def open_engine(root, mode):
+    if mode == "practice":
+        return Engine(root / "practice", Simulator())
+    require_live()
+    if mode not in ("observe", "control") or os.environ.get("SSLKEYLOGFILE"):
+        raise ValueError("Invalid environment")
+    os.environ["TRIMLIGHT_LIVE"] = "1"
+    engine = Engine(root / "edge", Physical(GuardedAPI(keys=vault), mode == "control"))
+    with engine.session() as state:
+        if state["review"] or state["authority"]:
+            state.update(authority=False, review=None, playback=None, conflict=True,
+                         held="Review the live controller before any command.")
+            engine.save(state)
+    return engine
+
+
+def migrate(engine, file, key):
+    """Cold, one-way copy into a fresh household. Preserve all other plans for export."""
+    from .archives import import_v1
+    archive = center_backup.read(file)
+    with engine.session() as s:
+        import_v1(engine, s, archive, key)
+
+
+def backup(engine, file):
+    """Private, exclusive local archive. No vault credentials or application sessions."""
+    from .archives import write_archive
+    with engine.session() as s:
+        write_archive(file, s, isinstance(engine.controller, Simulator))
+
+
+def restore_household(engine, file):
+    """Never modify a nonempty household or restore scheduling authority."""
+    from .archives import read_archive, restore
+    saved = read_archive(file, isinstance(engine.controller, Simulator))
+    with engine.session() as s:
+        restore(engine, s, saved)
+
+
+def manual_state(data):
+    """Manual access accepts known native rules without taking ownership."""
+    rows = data.get("daily")
+    return (type(rows) is list and len(rows)==2 and
+            all(type(r) is dict and type(r.get("id")) is int and
+                type(r.get("enable")) is bool for r in rows) and
+            {r["id"] for r in rows} == {0,1} and
+            type(data.get("calendar")) is list and
+            all(type(r) is dict for r in data["calendar"]) and
+            type(data.get("effects")) is list and
+            type(data.get("switchState")) is int and data["switchState"] in (0,1,2))
+
+
+def wiring(s, data):
+    zones = lib.zones(s["record"]["document"]["zones"])
+    ports = data.get("ports")
+    if (not isinstance(ports,list) or not ports or
+            not all(type(p) is dict and all(type(p.get(k)) is int for k in ("id","start","end"))
+                    and 1 <= p["start"] <= p["end"] for p in ports)
+            or len({p["id"] for p in ports}) != len(ports)
+            or not any(p["start"]==1 and p["end"]>=zones[-1]["End"] for p in ports)):
+        return None
+    return lib.revision([s["pin"],zones,ports,data.get("ic"),data.get("colorOrder")])
+
+
+def prepare_live(root, archive):
+    """Offline one-way copy from a trusted practice backup. Never open the vault."""
+    from .archives import read_archive, restore, validate_state
+    import secrets
+    saved = read_archive(archive, True)
+    lib.require(saved["record"] and not saved["pending"] and
+                any(u["admin"] and not u.get("disabled") for u in saved["users"].values()),
+                "Resolve pending practice commands and check administrator access first.")
+    saved.update(simulated=None, pin=None, review=None, playback=None, manual=None,
+                 pending=None, activeIdentity=None, playbackOwner=None, devices=[],
+                 native=[], nativeRaw=[], conflict=True, cursor=0, baseline=None,
+                 authority=False, approvedWiring=None)
+    for u in saved["users"].values():
+        u.pop("liveAccess",None)
+        u["token"] = secrets.token_hex(16)
+    validate_state(saved)
+    dest = root / "edge"
+    dest.mkdir(mode=0o700, parents=True, exist_ok=False)
+    engine = Engine(dest, Physical(None))
+    with engine.session() as state:
+        restore(engine, state, saved)

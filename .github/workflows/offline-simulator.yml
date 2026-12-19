@@ -1,9 +1,9 @@
 name: Offline simulator
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feature/trimlight-control-center-v1]
   push:
-    branches: [main]
+    branches: [main, feature/trimlight-control-center-v1]
 permissions:
   contents: read
 jobs:
@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.14"
       - run: python -m pip install -r requirements-companion.txt "playwright>=1.50,<2"
       - run: python -m playwright install chromium
       - name: Import offline modules and check startup with a mocked listener
@@ -43,6 +43,47 @@ jobs:
                   print(f"::error title=Offline test failure::{test.id()} {detail}")
               print(f"::notice::{result.testsRun} tests, {len(result.skipped)} skipped")
               sys.exit(not result.wasSuccessful() or bool(result.skipped) or not result.testsRun)
+      - name: Validate standalone service and portable import
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sh -n deploy/v2/install.sh
+          sed "s|/opt/trimlight-v2/env/bin/python|$(command -v python)|" deploy/v2/trimlight-v2.service > "$RUNNER_TEMP/trimlight-v2.service"
+          systemd-analyze verify "$RUNNER_TEMP/trimlight-v2.service"
+          python deploy/v2/package.py Trimlight-V2-Practice.zip
+          unzip -q Trimlight-V2-Practice.zip -d "$RUNNER_TEMP/practice"
+          cd "$RUNNER_TEMP/practice"
+          python -c "import v2.__main__, v2.web, v2.designer, waitress"
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: Trimlight-V2-Practice
+          # Retain the practice download for existing users.
+          path: Trimlight-V2-Practice.zip
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: Trimlight-V2-Manual
+          path: Trimlight-V2-Practice.zip
+      - name: Check Windows household package and launcher offline interlock
+        if: matrix.os == 'windows-latest'
+        shell: python {0}
+        run: |
+          import os, subprocess, sys, tempfile, zipfile
+          subprocess.run([sys.executable,"deploy/v2/package.py","Trimlight-V2-Household.zip"],check=True)
+          with tempfile.TemporaryDirectory(prefix="Live Household ") as folder:
+              with zipfile.ZipFile("Trimlight-V2-Household.zip") as bundle:
+                  bundle.extractall(folder)
+              subprocess.run([sys.executable,"-m","venv","--system-site-packages","--without-pip",".venv"],cwd=folder,check=True)
+              result=subprocess.run(["cmd.exe","/d","/c","StartTrimlight.cmd"],cwd=folder,
+                  input="x",capture_output=True,text=True,timeout=30,env=dict(os.environ,TRIMLIGHT_OFFLINE="1"))
+              if result.returncode!=1 or "Offline safety flag present" not in result.stdout:
+                  raise RuntimeError("Launcher did not reach the expected offline refusal: "+result.stdout+result.stderr)
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows-latest'
+        with:
+          name: Trimlight-V2-Household
+          path: Trimlight-V2-Household.zip
+          if-no-files-found: error
       - name: Build allowlisted household package
         run: python build_home.py
       - name: Keep review package
@@ -82,7 +123,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.14"
       - run: python -m pip install -r requirements-companion.txt "playwright>=1.50,<2"
       - run: python -m playwright install --with-deps webkit
       - name: Check phone flow with WebKit and synthetic controller
@@ -95,3 +136,61 @@ jobs:
           for test, trace in result.errors + result.failures:
               print("::error::" + trace[-1500:].replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D"))
           sys.exit(not result.wasSuccessful() or bool(result.skipped) or result.testsRun != 1)
+  practice-browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      TRIMLIGHT_OFFLINE: "1"
+      V2_BROWSER: ${{ matrix.browser }}
+      V2_SHOTS: practice-screens
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -r requirements-companion.txt "playwright>=1.50,<2"
+      - run: python -m playwright install --with-deps ${{ matrix.browser }}
+      - name: Exercise practice workflows
+        shell: python {0}
+        run: |
+          import sys, unittest
+          sys.path.insert(0, ".")
+          suite = unittest.defaultTestLoader.loadTestsFromNames([
+              "test_v2_acceptance.AcceptanceTests.test_browser",
+              "test_v2_studio.StudioBrowserTests.test_custom_groups"])
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          for test, trace in result.errors + result.failures:
+              print("::error::" + trace[-1500:].replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D"))
+          sys.exit(not result.wasSuccessful() or bool(result.skipped) or result.testsRun != 2)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: V2-screens-${{ matrix.browser }}
+          path: practice-screens
+          if-no-files-found: error
+  raspberry-pi:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Build Python 3.13 native ARM64 Debian release
+        run: |
+          docker build -t trimlight-pi:ci deploy/pi
+          mkdir -p pi-output
+          set -o pipefail
+          docker run --network none --rm -e TRIMLIGHT_OFFLINE=1 -v "$PWD:/src:ro" -v "$PWD/pi-output:/out" trimlight-pi:ci sh /src/deploy/pi/ci.sh "$(git rev-parse HEAD)" 2>&1 | tee "$RUNNER_TEMP/pi-log" || { echo "::error::$(tail -16 "$RUNNER_TEMP/pi-log" | cut -c1-160 | tr "\n" " ")"; exit 1; }
+          cat pi-output/*.sha256 >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::$(cat pi-output/*.sha256)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Trimlight-Pi-aarch64
+          path: pi-output
+          if-no-files-found: error

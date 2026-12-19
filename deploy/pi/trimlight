@@ -1,0 +1,80 @@
+#!/bin/sh
+set -eu
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[ "$(id -u)" = 0 ] || { echo 'Run with sudo.'; exit 1; }
+base=/opt/trimlight-v2/current
+conf=/etc/trimlight-v2
+data=/var/lib/trimlight-v2
+ca=/var/lib/trimlight-tls/caddy/pki/authorities/local/root.crt
+cd "$base"
+exec 9>/run/trimlight-admin.lock
+flock -n 9 || { echo 'Another maintenance task is running.'; exit 1; }
+service() {
+    runuser -u trimlight-v2 -- env -i PATH="$PATH" "$base/env/bin/python" -E -s -B -m v2.pi "$@"
+}
+configure() {
+    case "$1" in trimlight.local|192.168.22.63) ;; *) exit 2;; esac
+    case "$2" in observe|control) ;; *) exit 2;; esac
+    /usr/bin/python3 -I - "$1" <<'PYTHON'
+from pathlib import Path
+import sys
+conf=Path("/etc/trimlight-v2")
+template=Path("deploy/pi/Caddyfile").read_text()
+(conf/"Caddyfile.new").write_text(template.replace("@HOST@",sys.argv[1]).replace("@KEY@",(conf/"proxy").read_text().strip()))
+PYTHON
+    mv "$conf/Caddyfile.new" "$conf/Caddyfile"
+    printf 'V2_ORIGIN=https://%s\nMODE=%s\n' "$1" "$2" > "$conf/runtime.new"
+    mv "$conf/runtime.new" "$conf/runtime"
+}
+host() { sed -n 's|^V2_ORIGIN=https://||p' "$conf/runtime"; }
+stop() { systemctl stop trimlight-https.service trimlight-v2.service; }
+start() {
+    systemctl enable trimlight-v2.service trimlight-https.service
+    systemctl restart trimlight-v2.service
+    systemctl restart trimlight-https.service
+    echo 'Check sudo trimlight health before use.'
+}
+case "${1:-}" in
+    configure-install) configure "${2:-trimlight.local}" observe ;;
+    import)
+        [ ! -e "$data/edge" ] || { echo 'Destination exists. No overwrite.'; exit 1; }
+        service import
+        systemctl enable --now trimlight-backup.timer ;;
+    check|restore-test) service "$1" ;;
+    enroll)
+        [ -z "${TRIMLIGHT_OFFLINE+x}" ] || exit 1
+        service check
+        stop
+        configure "$(host)" observe
+        env -i PATH="$PATH" "$base/env/bin/python" -E -s -B -m v2 enroll
+        echo 'Encrypted. Start observation explicitly.' ;;
+    observe)
+        service check
+        configure "${2:-$(host)}" observe
+        start ;;
+    control)
+        [ "$(sed -n 's/^MODE=//p' "$conf/runtime")" = observe ] || exit 1
+        service ready
+        printf 'Stop Windows and all other writers. Type WINDOWS STOPPED to enable manual control: '
+        read -r reply
+        [ "$reply" = 'WINDOWS STOPPED' ] && [ -t 0 ] || exit 1
+        stop
+        service ready
+        configure "$(host)" control
+        start ;;
+    stop)
+        systemctl disable --now trimlight-https.service trimlight-v2.service
+        configure "$(host)" observe ;;
+    backup) service backup manual ;;
+    portable) service backup portable ;;
+    health)
+        systemctl is-active --quiet trimlight-v2.service
+        systemctl is-active --quiet trimlight-https.service
+        service check
+        name=$(host)
+        curl --fail --silent --show-error --noproxy '*' --max-time 12 --cacert "$ca" --resolve "$name:443:192.168.22.63" "https://$name/" -o /dev/null
+        echo "HTTPS healthy https://$name · no controller request" ;;
+    certificate) runuser -u trimlight-tls -- cat "$ca" ;;
+    *) echo 'Use import, check, enroll, observe [trimlight.local|192.168.22.63], control, health, stop, backup, portable, restore-test or certificate.'; exit 2 ;;
+esac

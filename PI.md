@@ -1,0 +1,154 @@
+# Trimlight Household for Raspberry Pi 5
+
+Dedicated Raspberry Pi OS Lite (64-bit Trixie, Python 3.13), ext4, Ethernet, host trimlight, reserved 192.168.22.63/24. No HA, Docker or Python 3.14 on the Pi. Use the existing SSH alias trimlight. Run only on the dedicated host. No router changes, UPnP, public DNS or external admin site. Do not install on the Home Assistant machine.
+
+## 1 · Transfer and install
+
+Download the **Trimlight-Pi-aarch64** artifact from the reviewed GitHub Actions run to Downloads. Extract and check the inner tarball against the SHA-256 in the PR/run (a bundled checksum alone cannot authenticate a download).
+
+Windows PowerShell, once per release, choosing a fresh extraction destination:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$release = "$HOME\Downloads\TrimlightPi-$(Get-Date -Format yyyyMMdd-HHmmss)"
+Expand-Archive "$HOME\Downloads\Trimlight-Pi-aarch64.zip" $release
+Set-Location $release
+$tar = Get-Item .\trimlight-pi-*.tar.gz
+$hash = (Get-FileHash -Algorithm SHA256 $tar.FullName).Hash
+$expected = (Read-Host 'Paste the 64-character SHA256 from the release report').Trim()
+if ($hash -ne $expected) { throw 'Package mismatch' }
+ssh trimlight 'umask 077; mkdir -p ~/trimlight-inbox'
+if ($LASTEXITCODE) { throw 'SSH failed' }
+scp $tar.FullName "$($tar.FullName).sha256" trimlight:trimlight-inbox/
+if ($LASTEXITCODE) { throw 'Transfer failed' }
+$tar.BaseName
+ssh trimlight
+```
+
+On the Pi check the reserved address, host, synchronized clock and free space. For a **fresh dedicated Pi only**, first verify no previous proxy, listener on 80/443/8765, or existing Trimlight installation. If another application is using these ports stop and investigate. Mask Debian's stock Caddy units before installing Caddy to prevent a default public listener. Do not disable an existing proxy on a shared host.
+
+```sh
+hostname
+ip -4 -br address
+timedatectl
+df -h /var/lib
+sudo ss -ltnp
+sudo systemctl mask caddy.service caddy-api.service
+sudo apt-get update
+sudo apt-get install -y caddy avahi-daemon
+sudo systemctl enable --now avahi-daemon
+```
+
+For installation and future upgrades, choose the exact newly downloaded filename. Run these commands in the Pi SSH shell. Keep each extracted tree for rollback.
+
+```sh
+cd ~/trimlight-inbox
+ls trimlight-pi-*.tar.gz
+read -r -p 'Exact tar.gz filename: ' pkg
+sha256sum -c "$pkg.sha256" && tar xzf "$pkg" && sudo sh "${pkg%.tar.gz}/deploy/pi/install.sh"
+```
+
+Require “Installed” or “Already installed”. Application code is root-owned under /opt/trimlight-v2/releases/COMMIT. The current link selects the virtual environment. All Python wheels are bundled. The services are stopped on first install. No secrets, enrollment or commands are generated for Edge. Repeating the identical installation verifies the package without restarting a running server.
+
+## 2 · Cold transfer of your existing live household
+
+On Windows resolve any uncertain commands, check native rules and make a note of mode and schedule times. Sign out and stop the Windows app using Ctrl+C. Keep it stopped from this point. Keep the full original Windows household intact. Do not transfer the database, Credential Manager contents, lock files, practice store or the whole data folder.
+
+```powershell
+Set-Location C:\TrimlightDev\Trimlight-V2-Household
+$backup = "$HOME\Trimlight-V2-Live\pi-$(Get-Date -Format yyyyMMdd-HHmmss).json"
+& .\.venv\Scripts\python.exe -E -s -B -m v2.desktop backup $backup
+if ($LASTEXITCODE) { throw 'Resolve backup failure first' }
+Get-FileHash -Algorithm SHA256 $backup
+ssh trimlight 'umask 077; mkdir -m 700 ~/trimlight-transfer'
+if ($LASTEXITCODE) { throw 'Check for an existing transfer before proceeding' }
+scp $backup trimlight:trimlight-transfer/windows.json
+if ($LASTEXITCODE) { throw 'Transfer failed' }
+ssh trimlight
+```
+
+Pi, compare the printed digest with Windows before importing:
+
+```sh
+cd ~/trimlight-transfer
+chmod 600 windows.json
+sha256sum windows.json
+sudo trimlight restore-test < windows.json
+sudo trimlight import < windows.json
+sudo trimlight check
+```
+
+The rehearsal uses a disposable database. Import refuses a nonempty destination, a practice archive, bad checksum, invalid records, unknown schema or pending commands. Check counts including 18 zones and 387 bulbs, member and preset totals, photo and schedule counts. The restore compares all persisted fields and runs SQLite integrity checks. Verify favorites, private ownership, grouped effects, photo paths, account roles and the enabled flags against Windows during observation. No automatic synchronization occurs.
+
+Only the verified logical household crosses platforms. Login hashes, family live grants, history and the archived library are retained. Sessions rotate. Controller selection, approval, prior manual and scheduler cursors, simulated/current playback, discovery and native caches are invalidated. The source fingerprint remains a constraint against selecting a different controller. Native definitions are reread from Edge. Browser-only photos, old backup folders, Windows paths outside the logical household and secrets are not transferred. Keep any originals. Treat archives as private, signed-in household data including password hashes. Checksums detect damage, not authorship. After verification remove the private transfer copy from the inbox or keep it under restricted access.
+
+## 3 · Masked enrollment and observation
+
+In a private interactive SSH session (no transcript, screen sharing or recorded terminal), as ericee:
+
+```sh
+sudo trimlight enroll
+sudo trimlight observe
+sudo trimlight health
+sudo systemctl status trimlight-v2 trimlight-https --no-pager
+```
+
+Enter Client ID and Client Secret only at the two hidden prompts. No secrets belong in the shell, proxy, archive or browser. Enrollment uses systemd-creds with the host key and installs encrypted material atomically under /etc/credstore.encrypted/trimlight-v2. Only the backend unit receives decrypted Edge credentials. Replacement uses the same commands and stops service first. If the host key is lost, re-enroll. No plaintext fallback. Host encryption does not protect against root or theft of an unencrypted disk with its host key. Secure the SSD and restrict sudo.
+
+The default is **https://trimlight.local**. Allow a few seconds for Caddy to issue the first certificate before checking health again. The check verifies the units, database and HTTPS path without requesting Edge. If .local does not resolve, check avahi-daemon, multicast availability and guest isolation. For the entire household to use **https://192.168.22.63** instead run:
+
+```sh
+sudo trimlight observe 192.168.22.63
+sudo trimlight health
+```
+
+There is one canonical origin. Switching reverts to observation and ends sessions. Return with `sudo trimlight observe trimlight.local`. Neither the hostname nor the IP should be forwarded through your router. Do not use public DNS, a tunnel, HTTP or port 8765. Only clients on 192.168.22.0/24 should be able to reach the private IPv4 TLS listener. Isolate guests and do not NAT other networks into this subnet.
+
+## 4 · Household certificate trust
+
+Caddy renews the short-lived server certificate under its local authority. Export **only the public root** using the trusted SSH session:
+
+```sh
+umask 077
+sudo trimlight certificate | openssl x509 -outform DER -out ~/trimlight-home.cer
+sha256sum ~/trimlight-home.cer
+```
+
+On Windows:
+
+```powershell
+scp trimlight:trimlight-home.cer "$HOME\Downloads\trimlight-home.cer"
+Get-FileHash "$HOME\Downloads\trimlight-home.cer" -Algorithm SHA256
+```
+
+Compare that hash with the trusted SSH output. Only after an exact match, install for the current Windows user:
+
+```powershell
+Import-Certificate -FilePath "$HOME\Downloads\trimlight-home.cer" -CertStoreLocation Cert:\CurrentUser\Root
+```
+
+- Windows Chrome and Edge normally use this trust store. Firefox may need a separate Authorities import or enterprise roots enabled.
+- Transfer the verified .cer privately by USB or a trusted device transfer. On Android search Settings for **Install a certificate → CA certificate**, choose the file and confirm with the device PIN. Samsung menu names vary. Some apps ignore user roots. Use a browser that honors them.
+- On iPhone or iPad open the verified certificate, install the downloaded profile in Settings → General → VPN & Device Management, then enable full trust in General → About → Certificate Trust Settings. Use Safari. Managed devices may prohibit this.
+- Confirm a clean HTTPS connection without clicking through a warning. Sign in individually. Add to Home Screen from the browser menu or Safari Share sheet. Never distribute the private CA key. An installed CA can vouch for other domains too. Protect the Pi and remove trust from every device after compromise, decommissioning or CA replacement. Leaf renewal requires no phone action. A rebuilt CA requires a new verified root distribution.
+
+## 5 · Supervised cutover
+
+1. Use the chosen HTTPS URL. Check **LIVE · read only** with the existing admin login. Compare accounts, groups, 18 areas, 387 bulbs, favorites, photo paths and enabled/disabled rules before controller selection.
+2. Settings → Controller and automation safety → Find controllers. Select only your own matching controller. Review state. Check name, fingerprint suffix, firmware and port ranges against Windows. Port capacity is not proof of bulb layout. Confirm **Verify controller and layout** only after checking the installation. Missing or inconsistent state is a stop condition.
+3. Record the native mode, enabled daily count and calendar entries. Keep the Windows instance stopped, close other writers and disable unattended Windows startup if configured. No cross-host lock exists. Recheck that there are no pending outcomes.
+4. In SSH run `sudo trimlight control`, read the warning and type `WINDOWS STOPPED` only if true. Check `sudo trimlight health`. This grants manual operation to approved accounts. It never takes schedule ownership. On reboot the chosen service mode persists but a fresh controller review is required.
+5. Sign in again and **Review controller**. Confirm one supervised transition to Manual if needed. The prior effect may turn on. Separately activate one supported design such as CandyCane. Check readback and actual lights. Check one authorized family account, confirm access restrictions, then return explicitly to the desired mode (Native Timer for native rules). Recheck daily and calendar counts. The command guard compares complete native schedule structures. Counts alone cannot prove equality. For a full independent comparison use your read-only diagnostic snapshots before/after. Never change native schedules to make a test pass.
+6. Reboot only when safe with no pending command. Check health, sign in, review state and confirm no unintended playback. Test a phone on trusted Wi-Fi and deny access from outside the subnet. On an uncertain outcome, never replay automatically. Inspect actual lights, have an administrator review and reconcile. Do not move a pending intent to another host to clear it. No claim of native app repair.
+
+Operational commands on the Pi:
+
+```sh
+sudo trimlight health
+sudo systemctl list-timers trimlight-backup.timer
+sudo journalctl -u trimlight-v2 -u trimlight-https -u trimlight-backup -n 60 --no-pager
+sudo systemctl restart trimlight-v2
+sudo trimlight stop
+```
+
+Use these independently. Restart signs everyone out. Stop disables the lighting server across reboot and resets startup to observation, leaving backups enabled. Neither changes physical mode. Use observe again to start. If startup repeatedly fails, inspect local logs privately, confirm time/address, available disk, credentials and installed revision, fix the problem and use `sudo systemctl reset-failed trimlight-v2 trimlight-https` before starting observation. Never paste private journals, archives or proxy configuration into support chats.

@@ -1,0 +1,419 @@
+"use strict";
+const $=q=>document.querySelector(q), main=$("main"), nav=$("nav");
+let cleanup=[], photoIndex=0, selected="", areaIndex=0, priorUser, prevAreas=new Map();
+function registerCleanup(fn){cleanup.push(fn);}
+let state, csrf, page="Home", busy=false, photo, previewId=0, timer;
+function el(parent,tag,text,cls){
+  const node=document.createElement(tag);
+  if(text!==undefined)node.textContent=text;
+  if(cls)node.className=cls;
+  parent.append(node);return node;
+}
+const row=p=>el(p,"div","","row"), note=(p,t)=>el(p,"p",t);
+function panel(p,t){const a=el(p,"section");if(t)el(a,"h2",t);return a;}
+function btn(p,t,fn,cls){
+  const b=el(p,"button",t,cls);b.type="button";
+  b.onclick=async()=>{try{await fn();}catch(e){error(e.message);}};return b;
+}
+function field(p,t,v="",type="text"){
+  const l=el(p,"label",t), i=el(l,"input");i.type=type;
+  if(type==="checkbox")i.checked=Boolean(v);else i.value=v;
+  return i;
+}
+function select(p,t,items,val){
+  const s=el(el(p,"label",t),"select");
+  for(const [value,label] of items)el(s,"option",label).value=value;
+  if(val!==undefined)s.value=val;
+  return s;
+}
+const error=t=>$("#error").textContent=t;
+async function request(body){
+  const res=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF":csrf||""},
+    body:JSON.stringify({...body,revision:state?.revision})});
+  if(res.status===401&&state){location.reload();throw Error("Session expired");}
+  if(!res.ok){const problem=await res.json().catch(()=>null);if(problem?.error)throw Error(problem.error);}
+  if(!res.ok)throw Error(({401:"Check your account and password.",403:"Access denied or session invalid.",
+    409:"State changed, name taken or a schedule depends on this item. Refresh and review before trying again.",
+    422:"This layout exceeds 30 segments. Simplify your colors or groups.",429:"Too many attempts. Wait one minute."})[res.status]||
+    "Check inputs, overlapping times, controller connectivity and native timers. Review state before another command.");
+  return res.json();
+}
+async function send(op,body={},destination=page){
+  if(busy)throw Error("A request is pending. Wait for its result.");
+  busy=true;error("");
+  try{
+    const data=await request({op,...body});
+    if(op==="logout"){location.reload();return;}
+    const previous=state;
+    [state,csrf]=data;
+    if(!previous || previous.user!==state.user || JSON.stringify(previous.photos)!==JSON.stringify(state.photos)){
+      photoIndex=0;photo=null;if(state.photos.length)await loadPhoto(0);
+    }
+    if(previous?.user!==state.user){selected="";areaIndex=0;prevAreas.clear();}
+    if(op==="activate"&&body.identity&&body.identity!=="off")selected=body.identity;
+    if(op==="activate"&&body.zone!==undefined)prevAreas.set(body.zone,{index:body.zone,color:body.color,level:body.level});
+    render(destination);
+  }finally{busy=false;}
+}
+$("#login").onsubmit=async e=>{
+  e.preventDefault();
+  try{await send("login",{name:$("#user").value,password:$("#pass").value});}
+  catch(e){error(e.message);}
+};
+$("#logout").onclick=()=>send("logout").catch(e=>error(e.message));
+const doc=()=>state.record.document;
+const zones=()=>doc().groups||doc().zones.map(z=>({name:z.Name,ranges:[[z.Start,z.End]],description:"",points:[]}));
+const size=()=>Math.max(...doc().zones.map(z=>z.End));
+const identities=()=>Object.entries(state.record.identities);
+const title=id=>identities().find(([,v])=>v===id)?.[0]||state.native.find(x=>x.scheduleID===id)?.name||(id==="off"?"Off":"Unavailable");
+const liveReady=()=>state.liveAccess&&state.verified&&state.ready&&!state.pending&&!state.conflict;
+const controls=()=>state.mode==="practice"?state.ready&&!state.pending&&!state.conflict:liveReady()&&state.playback?.mode===1&&!state.playback.unknown;
+function livePanel(p){
+  if(state.mode==="practice")return;
+  if(!state.admin&&!state.liveAccess){note(p,"Ask an administrator to allow live lighting in Household members.");return;}
+  const c=state.controller;
+  if(!c){
+    if(!state.pending)note(p,state.admin?"Open Settings → Controller and automation safety to select and review your lights.":
+      state.ready?"Ask an administrator to verify the controller and layout.":"Choose Review controller to check the approved lights.");
+    return;
+  }
+  if(state.admin)note(p,c.name+" · "+state.pin.slice(-8)+" · "+c.firmware);
+  if(c.daily!==null)note(p,c.daily+" enabled daily rules · "+c.calendar+" calendar entries. Manual and Off can interrupt native timers. Return to Native Timer when finished.");
+  if(!state.verified&&!state.conflict)note(p,"Verify the controller and bulb layout in Settings.");
+  if(!liveReady())return;
+  const mode=state.playback.mode, actions=row(p);
+  for(const [target,label,warning] of [
+    [1,"Switch to Manual","The previous lighting may turn on immediately. Native timer playback can stop. Choose your preset separately afterward."],
+    [0,"Turn off","This can interrupt native timers until you return to Native Timer."],
+    [2,"Return to Native Timer","Native rules may immediately switch the lights on or off."]]){
+    if(target!==mode)btn(actions,label,()=>{
+      if(confirm(label+" on "+c.name+"? "+warning+" No saved rules will be edited."))return send("switch",{target,confirm:true},"Home");
+    },target===0?"danger":"");
+  }
+  if(mode!==1)note(p,"Switch to Manual before applying an effect.");
+}
+function activate(identity,brightness){
+  const t=state.mode==="practice"?"Practice":"Change physical lights";
+  if(state.mode==="practice"||confirm(t+" · "+title(identity)+(brightness===undefined?"":" at brightness "+brightness)+"?"))
+    return send("activate",{identity,brightness,confirm:true},"Home");
+}
+function render(target){
+  for(const dispose of cleanup.splice(0))dispose();
+  error("");document.documentElement.dataset.theme=state.preferences.theme;
+  page=target;previewId++;clearInterval(timer);main.replaceChildren();nav.replaceChildren();
+  $("#logout").hidden=false;
+  $("#mode").textContent=({practice:"Practice · simulated lights",observe:"LIVE · read only",control:"LIVE · physical lights"})[state.mode]+" · "+state.user;
+  if(!state.record){if(state.admin)setup();else note(main,"Ask an administrator to complete setup.");return;}
+  const views={Home:home,Presets:library,Create:designer,Schedules:schedules,Settings:settings};
+  for(const name of Object.keys(views))btn(nav,name,()=>render(name)).setAttribute("aria-current",String(name===page));
+  if(state.held)note(main,state.held);
+  if(state.mode!=="practice"&&state.pending)note(main,"Outcome uncertain. Do not repeat. Review state, check the lights and reconcile in Settings.");
+  if(state.mode!=="practice"&&state.ready&&!state.pending)note(main,"Controller readback only. Confirm the lights visually.");
+  if(state.pending)note(main,"Unconfirmed operation. Ask an administrator to review.");
+  el(main,"h1",target);views[target]();
+}
+function setup(){
+  setupImport(main);
+  const p=panel(main,"Set up your home");
+  note(p,"For an existing household, use the migration tool before creating a new layout.");
+  const zone=field(p,"Time zone",Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const count=field(p,"Installed bulbs","","number"), runs=el(p,"div");
+  function add(){
+    const r=row(runs);field(r,"Zone name");field(r,"Bulbs","","number");btn(r,"Remove",()=>r.remove());
+  }
+  add();btn(p,"Add zone",add);
+  btn(p,"Save layout",()=>{
+    let end=0;
+    const zones=[...runs.children].map((r,i)=>{
+      const [a,b]=r.querySelectorAll("input"),n=Number(b.value);
+      return {Name:a.value,Zone:i+1,Start:end+1,End:end+=n,Count:n};
+    });
+    if(end!==Number(count.value))throw Error("Zone counts must equal installed bulbs.");
+    return send("setup",{zones,zone:zone.value},"Settings");
+  },"accent");
+}
+function draw(canvas,frame,map=zones(),offset=0){
+  const cols=32, ctx=canvas.getContext("2d");
+  canvas.width=800;
+  canvas.height=photo?Math.round(800*photo.height/photo.width):Math.ceil(frame.length/cols)*25+12;
+  if(photo)ctx.drawImage(photo,0,0,800,canvas.height);
+  const dot=(x,y,i)=>{
+    ctx.beginPath();ctx.arc(x,y,photo?3:8,0,2*Math.PI);
+    ctx.fillStyle="#"+(frame[(i+offset)%frame.length]||0).toString(16).padStart(6,"0");
+    ctx.fill();ctx.strokeStyle="#73839a";ctx.stroke();
+  };
+  if(!photo){frame.forEach((_,i)=>dot(i%cols*25+13,Math.floor(i/cols)*25+15,i));return;}
+  for(const group of map){
+    const pts=photo.points?.[map.indexOf(group)]||group.points||[];
+    if(!pts.length)continue;
+    const bulbs=group.ranges.flatMap(([a,b])=>Array.from({length:b-a+1},(_,i)=>i+a-1));
+    bulbs.forEach((bulb,i)=>{
+      const t=i*(pts.length-1)/Math.max(1,bulbs.length-1), a=Math.floor(t),b=Math.min(a+1,pts.length-1);
+      const at=k=>(pts[a][k]+(pts[b][k]-pts[a][k])*(t-a))/10000;
+      dot(at(0)*800,at(1)*canvas.height,bulb);
+    });
+  }
+}
+const motions=["Static","Chase forward","Chase backward","Middle out","Outside in","Stars","Breath","Comet forward","Comet backward","Comet out","Comet in","Wave forward","Wave backward","Wave out","Wave in","Strobe","Solid fade"];
+const hex=n=>"#"+(n||0).toString(16).padStart(6,"0");
+const percent=x=>Math.round(x/2.55)+"%";
+function formatTime(iso){
+  const fmt=new Intl.DateTimeFormat("en-US",{timeZone:state.plan.zone,weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit",hour12:true});
+  return fmt.format(new Date(iso));
+}
+function rangeField(p,label,v,max=255){
+  const input=field(p,label,v,"range");input.max=max;input.value=v;
+  const out=el(input.parentElement,"output");
+  const sync=()=>out.textContent=Math.round(100*input.value/max)+"%";
+  input.addEventListener("input",sync);sync();return input;
+}
+function colorPicker(p,label,value,onChange=()=>{}){
+  const box=el(p,"div","","picker"), swatches=el(box,"div","","palette");
+  const input=field(box,label,value);input.maxLength=7;input.pattern="#[0-9A-Fa-f]{6}";
+  const details=el(box,"details");el(details,"summary","RGB & saved colors");
+  const rgb=row(details), channels=["Red","Green","Blue"].map(ch=>field(rgb,ch,0,"number"));
+  const prefs=state.preferences;
+  const palette=["#ff0000","#ff8000","#ffe100","#00ff00","#00ccff","#0000ff","#9900ff","#ff4599","#ffffff","#000000"];
+  const saved=el(details,"div","","palette");
+  function swatch(parent,c){
+    const b=btn(parent,"",()=>{input.value=c;input.dispatchEvent(new Event("input",{bubbles:true}));});
+    b.title=c;b.setAttribute("aria-label","Use "+c);
+    const cv=el(b,"canvas");cv.width=cv.height=36;
+    const ctx=cv.getContext("2d");ctx.fillStyle=c;ctx.fillRect(0,0,36,36);
+  }
+  palette.forEach(c=>swatch(swatches,c));
+  function updateSaved(){
+    saved.replaceChildren();
+    for(const c of new Set([...prefs.colors,...prefs.recent]))swatch(saved,c);
+  }
+  function sync(){
+    if(!/^#[0-9a-f]{6}$/i.test(input.value)){input.setCustomValidity("Use # and six hexadecimal digits");return;}
+    input.setCustomValidity("");
+    channels.forEach((v,i)=>v.value=parseInt(input.value.slice(1+i*2,3+i*2),16));
+    for(const b of box.querySelectorAll("button[title]"))b.setAttribute("aria-pressed",String(b.title===input.value.toLowerCase()));
+  }
+  channels.forEach(v=>{v.min=0;v.max=255;v.oninput=()=>{
+    if(channels.every(c=>c.value!==""&&c.validity.valid)){
+      input.value="#"+channels.map(c=>(+c.value).toString(16).padStart(2,"0")).join("");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    }
+  };});
+  input.addEventListener("input",()=>{sync();onChange(input.value);});
+  btn(details,"Save or remove color",async()=>{
+    if(!input.reportValidity())return;
+    const c=input.value.toLowerCase();
+    const colors=prefs.colors.includes(c)?prefs.colors.filter(x=>x!==c):[c,...prefs.colors].slice(0,16);
+    const [fresh]=await request({op:"settings.colors",colors});
+    prefs.colors=colors;state.revision=fresh.revision;updateSaved();sync();
+  });
+  updateSaved();sync();return input;
+}
+function scaleColor(c,b){
+  return [16,8,0].reduce((v,k)=>v+(Math.floor(((c>>k)&255)*b/255)<<k),0);
+}
+function animate(canvas,data,speed,brightness){
+  const base=data.baseFrame||data.frame;
+  const level=data.baseFrame?(brightness??data.brightness??255):255;
+  const tracks=data.tracks?.length?data.tracks:[{start:1,end:base.length,mode:data.motion??0,speed:speed??data.speed??64}];
+  let n=0;
+  function paint(){
+    const frame=base.map(c=>scaleColor(c,level));
+    for(const t of tracks){
+      const len=t.end-t.start+1, tick=n*(.1+(t.speed??64)/95)*(data.tracks?.length?(1+speed)/(1+data.speed):1), m=t.mode;
+      if(!m||m===15)continue;
+      for(let j=0;j<len;j++){
+        const i=t.start-1+j, distance=Math.abs(j-len/2);
+        const sign=[2,4,8,10,12,14].includes(m)?-1:1;
+        const path=[3,4,9,10,13,14].includes(m)?distance:j;
+        let k=(Math.floor(path-sign*tick)%len+len)%len;
+        let c=base[t.start-1+k], intensity=1;
+        if(m===5){c=base[i];intensity=(Math.sin(j*394.73+tick)>0.8)?1:.18;}
+        if(m===6||m===16){c=m===6?base[i]:base[t.start-1+Math.floor(tick/6)%len];intensity=.55+.45*Math.cos(tick/2);}
+        if(m>=7&&m<=10)intensity=Math.exp(-k/6);
+        if(m>=11&&m<=14)intensity=.6+.4*Math.sin(k/3);
+        frame[i]=scaleColor(c,level*intensity);
+      }
+    }
+    draw(canvas,frame);n++;
+  }
+  paint();
+  if(!tracks.some(t=>t.mode&&t.mode!==15))return ()=>{};
+  const id=setInterval(()=>{if(!canvas.isConnected)clearInterval(id);else paint();},90);
+  const stop=()=>clearInterval(id);registerCleanup(stop);return stop;
+}
+function thumbnail(p,name){
+  const card=state.cards[state.record.identities[name]];
+  if(!card?.colors.length)return;
+  const cv=el(p,"canvas","","thumb");cv.width=480;cv.height=42;
+  const ctx=cv.getContext("2d");
+  for(let i=0;i<24;i++){
+    ctx.fillStyle=hex(card.colors[i%card.colors.length]);ctx.beginPath();ctx.arc(i*20+10,21,6,0,Math.PI*2);
+    ctx.shadowBlur=10;ctx.shadowColor=ctx.fillStyle;ctx.fill();
+  }
+  cv.setAttribute("aria-label",name+" · pattern sample");
+  return cv;
+}
+function boundaries(parent){
+  const details=el(parent,"details");el(details,"summary","Bulb ranges · "+size()+" lights");
+  for(const z of doc().zones)note(details,z.Name+" · "+z.Start+"–"+z.End+" ("+z.Count+")");
+}
+function photoChoice(p,redraw){
+  if(!state.photos.length)return;
+  const choice=select(p,"View",[[-1,"LED strip"],...state.photos.map((x,i)=>[i,x.name])],photo?photoIndex:-1);
+  choice.onchange=async()=>{photoIndex=+choice.value;if(photoIndex<0)photo=null;else await loadPhoto(photoIndex);redraw();};
+}
+function areaControl(p,a){
+  const box=el(p,"details");el(box,"summary","Individual areas");
+  const layout=doc().zones.slice().sort((x,y)=>x.Zone-y.Zone);
+  if(!layout[areaIndex])areaIndex=0;
+  const z=select(box,"Area",layout.map((x,i)=>[i,x.Name+" · "+x.Start+"–"+x.End]),areaIndex);
+  const form=el(box,"div");
+  function populate(){
+    form.replaceChildren();areaIndex=+z.value;
+    const zone=layout[areaIndex],frame=lightingFrame(a).slice(zone.Start-1,zone.End);
+    const uniform=frame.every(c=>c===frame[0]);
+    const prevArea=prevAreas.get(areaIndex);
+    const last=prevArea?.index===areaIndex&&uniform&&scaleColor(parseInt(prevArea.color.slice(1),16),prevArea.level)===frame[0]?prevArea:null;
+    note(form,uniform?(frame[0]?"Current color "+hex(frame[0]):"Currently off"):"Mixed pattern · only this range will change.");
+    const c=colorPicker(form,"Area color",last?.color||hex(frame[0]||0xffffff));
+    const level=rangeField(form,"Area brightness",last?.level??255);
+    const sw=el(form,"canvas","","thumb");sw.width=300;sw.height=16;
+    function paint(){
+      const ctx=sw.getContext("2d");ctx.fillStyle=hex(scaleColor(parseInt(c.value.slice(1),16),+level.value));ctx.fillRect(0,0,300,16);
+    }
+    c.addEventListener("input",paint);level.addEventListener("input",paint);paint();
+    btn(form,"Apply area color",async()=>{
+      if(!c.reportValidity())return;
+      if(state.mode!=="practice"&&!confirm("Change the physical lights in "+zone.Name+"?"))return;
+      await send("activate",{zone:areaIndex,level:+level.value,color:c.value,confirm:true},"Home");
+      const section=main.querySelector("details.area");if(section)section.open=true;
+    },"accent");
+  }
+  box.className="area";z.onchange=populate;populate();
+}
+function lightingFrame(a){
+  const f=[],fx=a?.effect;
+  if(fx?.category===1)for(const x of fx.pixels)f.push(...Array(x.count).fill(x.disable?0:scaleColor(x.color,fx.brightness)));
+  return Array.from({length:size()},(_,i)=>f[i%f.length]||0);
+}
+function home(){
+  const a=state.playback, on=a?.mode===1, name=a?.personal?"Personal lighting":state.activeIdentity?title(state.activeIdentity):"Custom lighting";
+  const top=el(main,"div","","dashboard"), p=panel(top,on?"Active · "+name:a?.mode===2?"Native Timer":a?.mode===0||state.mode==="practice"?"Lights off":"Review lighting");
+  p.classList.add("hero");
+  if(a?.unknown)note(p,"Manual · unknown effect. Only Off and Native Timer are available.");
+  else if(!a?.personal){
+  if(on)el(p,"small",percent(a.effect.brightness)+" brightness · "+(motions[a.effect.mode]||"Controller effect"));
+  if(state.mode!=="practice"&&(!a||a.mode===2||a.effect?.category===0)){
+    note(p,"Exact bulb output unavailable. Check the physical lights.");
+  }else{
+  const canvas=el(p,"canvas");
+  const redraw=()=>draw(canvas,lightingFrame(a));redraw();photoChoice(p,redraw);
+  }
+  if(on&&a.effect.pixels?.length>30)note(p,"Simulation only · "+a.effect.pixels.length+" runs exceed the 30-segment limit. Select a solid area or shorten the pattern for physical use.");
+  if(on&&(a.effect.mode||a.effect.tracks))note(p,"Static reference · motion is simulated in Preview.");
+  }else note(p,"Personal pattern hidden. Choose another preset or turn off.");
+  livePanel(p);
+  const power=row(p);
+  if(state.mode==="practice"&&controls()){
+    if(on)btn(power,"Turn off",()=>activate("off"),"danger");
+    else if(identities().length)btn(power,"Turn on",()=>activate(selected||identities()[0][1],state.preferences.brightness??undefined),"accent");
+  }
+  btn(power,state.mode==="practice"?"Refresh":"Refresh dashboard",()=>send("state"));
+  if((state.admin&&state.pin)||(state.liveAccess&&!state.pending))btn(power,"Review controller",()=>send("review"));
+  boundaries(p);
+  if(on&&!a.personal&&!a.unknown&&state.mode==="control")note(p,"Manual · "+(a.effect.category===1?"Custom":"Built-in")+" "+a.effect.mode+" · speed "+a.effect.speed);
+  if(on&&!a.personal&&state.mode==="practice")el(p,"small","Brightness "+a.effect.brightness+" / 255 · Mode "+a.effect.mode,"technical");
+  const side=el(top,"div");
+  if(controls()){
+    const options=panel(side,"Quick controls");
+    if(identities().length){
+      if(!identities().some(([,id])=>id===selected))selected=state.activeIdentity&&identities().some(([,id])=>id===state.activeIdentity)?state.activeIdentity:identities()[0][1];
+      const choose=select(options,"Choose preset",identities().map(([n,id])=>[id,n]),selected);
+      const use=field(options,"Override saved brightness",state.preferences.brightness!==null,"checkbox");
+      const level=rangeField(options,"Preset brightness",state.preferences.brightness??255);
+      function sync(){level.parentElement.hidden=!use.checked;}
+      choose.onchange=()=>{selected=choose.value;};use.onchange=sync;sync();
+      btn(options,"Apply Preset",()=>activate(choose.value,use.checked?+level.value:undefined),"accent");
+    }
+    if(on&&!a.personal){
+      if(state.mode==="control"&&a.effect.category===1&&a.effect.mode){
+        const speed=rangeField(options,"Current speed",a.effect.speed);
+        btn(options,"Apply speed",()=>confirm("Change physical animation speed?")&&send("activate",{adjust:true,speed:+speed.value,confirm:true}));
+      }
+      const b=rangeField(options,"Current brightness",a.effect.brightness);
+      btn(options,"Apply brightness",()=> (state.mode==="practice"||confirm("Change physical brightness?"))&&send("activate",{adjust:true,brightness:+b.value,confirm:true}));
+    }
+    if(!on||(!a.personal&&!a.effect.mode&&!a.effect.tracks&&a.effect.category===1))areaControl(options,a);
+    else note(options,"Choose static lighting or turn off before changing one area.");
+  }
+  scheduleSummary(panel(side,state.authority?"Automation on":"Automation paused"));
+  el(main,"h2","Favorites");
+  const list=el(main,"div","","grid");
+  for(const [n,id] of identities())if(state.favorites.includes(id)){
+    const b=btn(list,n,()=>controls()?activate(id,state.preferences.brightness??undefined):show(n),"favcard");
+    b.setAttribute("aria-label",n);thumbnail(b,n);
+  }
+  if(!list.children.length){const empty=panel(list,"Make this space yours");note(empty,"Select a star in Presets for quick access here.");btn(empty,"Browse presets",()=>render("Presets"));}
+}
+async function show(name){
+  const result=await request({op:"preview",name});
+  const dlg=el(main,"dialog"),p=panel(dlg,name);dlg.setAttribute("aria-label",name);
+  let stop=()=>{};dlg.onclose=()=>{stop();dlg.remove();};
+  btn(p,"Close",()=>dlg.close());
+  if(result.builtin||!result.frame?.length)note(p,"Controller effect. Exact preview unavailable.");
+  else{
+    const canvas=el(p,"canvas"), level=rangeField(p,"Preview brightness",result.brightness??255),speed=rangeField(p,"Preview speed",result.speed??64);
+    const play=field(p,"Simulate movement",!matchMedia("(prefers-reduced-motion: reduce)").matches,"checkbox");
+    const paint=()=>{stop();stop=animate(canvas,play.checked?result:{...result,motion:0,tracks:[]},+speed.value,+level.value);};
+    for(const c of [level,speed,play])c.oninput=paint;
+    note(p,result.reason||"Local preview only. Animation timing is illustrative.");
+    photoChoice(p,paint);boundaries(p);paint();
+  }
+  dlg.showModal();
+}
+function library(){
+  const filters=row(main),filter=field(filters,"Search","","search");
+  const scope=select(filters,"Collection",["All","My Presets","Shared","Favorites"].map(x=>[x,x]));
+  const categories=new Set(Object.values(doc().presets).map(r=>r.Category||"Uncategorized"));
+  const category=select(filters,"Category",[["","All categories"],...[...categories].map(x=>[x,x])]);
+  const grid=el(main,"div","","grid");
+  function populate(){
+    grid.replaceChildren();
+    for(const [name,id] of identities()){
+      const mine=state.owners[id]===state.user,raw=doc().presets[name],fav=state.favorites.includes(id),priv=state.private[id],card=state.cards[id];
+      if(!name.toLowerCase().includes(filter.value.toLowerCase())||category.value&&category.value!==(raw.Category||"Uncategorized")||
+         scope.value==="My Presets"&&!mine||scope.value==="Shared"&&priv||scope.value==="Favorites"&&!fav)continue;
+      const p=panel(grid), head=row(p);el(head,"h2",name);
+      const star=btn(head,fav?"★":"☆",async()=>{
+        const [fresh]=await request({op:"favorite",identity:id});state=fresh;error("");populate();
+      },fav?"star chosen":"star");
+      star.setAttribute("aria-label",(fav?"Remove favorite ":"Favorite ")+name);
+      el(p,"small",(priv?"Personal":"Shared")+" · "+(state.owners[id]||"Household")+" · "+(raw.Category||"Uncategorized"));
+      thumbnail(p,name);
+      note(p,(motions[card.motion]||"Controller")+" · "+card.lit+" of "+size()+" bulbs lit");
+      if(state.simulationOnly[id])note(p,state.simulationOnly[id]);
+      const r=row(p);
+      btn(r,"Preview",()=>show(name));
+      if(controls()&&(!state.simulationOnly[id]||state.mode==="practice"))btn(r,"Activate",()=>activate(id,state.preferences.brightness??undefined),"accent");
+      btn(r,"Duplicate",()=>{const n=prompt("Name your personal copy");if(n)return send("create",{source:name,name:n});});
+      if(state.admin||mine){
+        btn(r,"Edit",()=>{render("Create");main.replaceChildren();designer(name);});
+        if(mine)btn(r,priv?"Share":"Make personal",()=>confirm("Change visibility of "+name+"?")&&send("share",{name,shared:!!priv}));
+        btn(r,"Delete",()=>confirm("Delete "+name+"?")&&send("delete",{source:name,name,confirm:name}),"danger");
+      }
+    }
+    if(scope.value==="All"&&!category.value)for(const item of state.native){
+      if(!item.name.toLowerCase().includes(filter.value.toLowerCase()))continue;
+      const p=panel(grid,item.name);el(p,"small","Controller · "+item.id);
+      if(item.local)btn(p,"Save local copy",()=>{const n=prompt("Local name",item.name);if(n)return send("create",{native:item.scheduleID,name:n});});
+      else note(p,"Original retained. Unsupported or incomplete definition.");
+      if(item.playable&&controls())btn(p,"Activate",()=>activate(item.scheduleID));
+    }
+    if(!grid.children.length)note(grid,"No matching presets. Try another filter or create your first design.");
+  }
+  filter.oninput=scope.onchange=category.onchange=populate;populate();
+}
+window.addEventListener("DOMContentLoaded",async()=>{
+  try{[state,csrf]=await request({op:"state"});if(state.photos.length)await loadPhoto(0);render("Home");}
+  catch{ /* Sign in on a new browser session. */ }
+});
