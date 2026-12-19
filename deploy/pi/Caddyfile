@@ -2,12 +2,12 @@
     admin off
     auto_https disable_redirects
     skip_install_trust
-    default_sni @HOST@
+    default_sni 192.168.22.63
     servers {
         protocols h1 h2
     }
 }
-https://@HOST@ {
+https://trimlight.local, https://192.168.22.63 {
     bind 192.168.22.63
     tls internal
     @outside not remote_ip 192.168.22.0/24
@@ -24,6 +24,8 @@ https://@HOST@ {
     respond @xfp 403
     @real header X-Real-IP *
     respond @real 403
+    @port header X-Forwarded-Port *
+    respond @port 403
     reverse_proxy 127.0.0.1:8765 {
         header_up -X-Forwarded-For
         header_up -X-Forwarded-Host
@@ -36,4 +38,10 @@ https://@HOST@ {
             dial_timeout 3s
         }
     }
+}
+
+# Explicitly reject a foreign HTTP Host even on an established TLS connection.
+:443 {
+    bind 192.168.22.63
+    respond 403
 }

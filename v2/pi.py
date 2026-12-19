@@ -152,7 +152,7 @@ def serve(root,mode):
             require(state["pin"] and state.get("approvedWiring"), "Verify in observation first")
         engine=platform.open_engine(root,mode)
         require(not engine.controller.automation_allowed)
-        app=create(engine,mode)
+        app=create(engine,mode,pi_hosts=HOSTS)
         server=create_server(app,host="127.0.0.1",port=8765,
                              max_request_body_size=13*1024*1024)
         stopping=threading.Event()

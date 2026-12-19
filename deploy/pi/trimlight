@@ -16,12 +16,11 @@ service() {
 configure() {
     case "$1" in trimlight.local|192.168.22.63) ;; *) exit 2;; esac
     case "$2" in observe|control) ;; *) exit 2;; esac
-    /usr/bin/python3 -I - "$1" <<'PYTHON'
+    /usr/bin/python3 -I - <<'PYTHON'
 from pathlib import Path
-import sys
 conf=Path("/etc/trimlight-v2")
 template=Path("deploy/pi/Caddyfile").read_text()
-(conf/"Caddyfile.new").write_text(template.replace("@HOST@",sys.argv[1]).replace("@KEY@",(conf/"proxy").read_text().strip()))
+(conf/"Caddyfile.new").write_text(template.replace("@KEY@",(conf/"proxy").read_text().strip()))
 PYTHON
     mv "$conf/Caddyfile.new" "$conf/Caddyfile"
     printf 'V2_ORIGIN=https://%s\nMODE=%s\n' "$1" "$2" > "$conf/runtime.new"
@@ -72,9 +71,10 @@ case "${1:-}" in
         systemctl is-active --quiet trimlight-v2.service
         systemctl is-active --quiet trimlight-https.service
         service check
-        name=$(host)
-        curl --fail --silent --show-error --noproxy '*' --max-time 12 --cacert "$ca" --resolve "$name:443:192.168.22.63" "https://$name/" -o /dev/null
-        echo "HTTPS healthy https://$name · no controller request" ;;
+        for name in trimlight.local 192.168.22.63; do
+            curl --fail --silent --show-error --noproxy '*' --max-time 12 --cacert "$ca" --resolve "$name:443:192.168.22.63" "https://$name/" -o /dev/null
+            echo "HTTPS healthy https://$name · no controller request"
+        done ;;
     certificate) runuser -u trimlight-tls -- cat "$ca" ;;
     *) echo 'Use import, check, enroll, observe [trimlight.local|192.168.22.63], control, health, stop, backup, portable, restore-test or certificate.'; exit 2 ;;
 esac

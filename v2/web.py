@@ -218,7 +218,7 @@ def command(e,s,b,user,mode):
     e.save(s)
 
 
-def create(engine,mode):
+def create(engine,mode,*,pi_hosts=None):
     app=Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"]=12*1024*1024
     origin=os.environ.get("V2_ORIGIN","http://127.0.0.1:8765")
@@ -227,17 +227,25 @@ def create(engine,mode):
     if origin!="http://127.0.0.1:8765" and not (re.fullmatch(r"https://[a-z0-9.-]+(:[0-9]+)?",origin)
                                               and len(proxy)>=32):
         raise ValueError("Invalid origin or proxy key")
+    hosts={origin.split("//")[1]}
+    if pi_hosts is not None:
+        if not secure or not hosts.issubset(pi_hosts):
+            raise ValueError("Invalid appliance origin")
+        hosts=set(pi_hosts)
     cookie="__Host-v2" if secure else "v2"
     sessions={}
     failures=[]
 
     @app.before_request
     def guard():
-        if (request.remote_addr!="127.0.0.1" or request.host!=origin.split("//")[1]
-                or any(h.lower().startswith(("forwarded","x-forwarded")) for h in request.headers.keys())
+        if (request.remote_addr!="127.0.0.1" or request.headers.get("Host") not in hosts
+                or any(h.lower().startswith(("forwarded","x-forwarded","x-real-ip")) for h in request.headers.keys())
                 or secure and not secrets.compare_digest(request.headers.get("X-V2-Proxy",""),proxy)):
             abort(403)
-        if request.method=="POST" and (request.headers.get("Origin")!=origin or request.mimetype!="application/json"):
+        expected=("https://" if secure else "http://")+request.headers["Host"]
+        if "Origin" in request.headers and request.headers["Origin"]!=expected:
+            abort(403)
+        if request.method=="POST" and ("Origin" not in request.headers or request.mimetype!="application/json"):
             abort(403)
 
     @app.after_request
@@ -282,12 +290,13 @@ def create(engine,mode):
                     if not u or u.get("disabled") or not check_password_hash(u["hash"],body["password"]):
                         failures.append(t)
                         abort(401)
-                    sessions.pop(sid,None)
+                    if sid in sessions and sessions[sid][4]==request.host:
+                        sessions.pop(sid)
                     sid=secrets.token_urlsafe(32)
-                    sessions[sid]=(name,u["token"],t+3600,secrets.token_urlsafe(32))
-                if sid not in sessions:
+                    sessions[sid]=(name,u["token"],t+3600,secrets.token_urlsafe(32),request.host)
+                if sid not in sessions or sessions[sid][4]!=request.host:
                     abort(401)
-                name,token,_,csrf=sessions[sid]
+                name,token,_,csrf,_=sessions[sid]
                 if name not in s["users"] or s["users"][name].get("disabled") or s["users"][name]["token"]!=token:
                     abort(401)
                 if op not in ("login","state"):

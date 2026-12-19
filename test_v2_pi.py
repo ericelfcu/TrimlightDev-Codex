@@ -72,7 +72,7 @@ class ApplianceTests(unittest.TestCase):
             s.update(self.s)
             e.save(s)
         with patch.dict(os.environ,{"V2_ORIGIN":origin,"V2_PROXY_KEY":proxy}):
-            client=web.create(e,"observe").test_client()
+            client=web.create(e,"observe",pi_hosts=pi.HOSTS).test_client()
         headers={"Origin":origin,"X-V2-Proxy":proxy}
         login=dict(op="login",name="family",password=PASSWORD)
         for change in ({"Origin":"http://trimlight.local"},{"X-V2-Proxy":"wrong"},
@@ -83,6 +83,16 @@ class ApplianceTests(unittest.TestCase):
         for token in ("Secure","HttpOnly","SameSite=Strict","__Host-v2"):
             self.assertIn(token,res.headers["Set-Cookie"])
         self.assertNotIn("pin",state)
+        alternate="https://192.168.22.63"
+        other=headers|{"Origin":alternate}
+        for url,h in ((origin,other),(alternate,headers),(origin,headers|{"X-Real-IP":"bogus"}),
+                      (origin,headers|{"Host":"trimlight.local:8443"})):
+            self.assertEqual(client.post("/api",base_url=url,json=login,headers=h).status_code,403)
+        client.set_cookie("__Host-v2",client.get_cookie("__Host-v2",domain="trimlight.local").value,
+                          domain="192.168.22.63")
+        self.assertEqual(client.post("/api",base_url=alternate,json={"op":"state"},headers=other).status_code,401)
+        self.assertEqual(client.post("/api",base_url=alternate,json=login,headers=other).status_code,200)
+        self.assertEqual(client.post("/api",base_url=origin,json={"op":"state"},headers=headers).status_code,200)
         for op in ("favorite","switch","approve"):
             extra={} if op=="favorite" else {"X-CSRF":csrf}
             self.assertEqual(client.post("/api",base_url=origin,headers=headers|extra,
