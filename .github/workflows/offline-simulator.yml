@@ -173,7 +173,27 @@ jobs:
           name: V2-screens-${{ matrix.browser }}
           path: practice-screens
           if-no-files-found: error
+  windows-export:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    env:
+      TRIMLIGHT_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -r requirements-companion.txt
+      - run: python -B -m deploy.pi.ci_transfer send
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-windows-fixture
+          path: ci-win.json
+          retention-days: 1
   raspberry-pi:
+    needs: windows-export
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
@@ -181,6 +201,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-windows-fixture
       - name: Build Python 3.13 native ARM64 Debian release
         run: |
           docker build -t trimlight-pi:ci deploy/pi
@@ -192,5 +215,34 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Trimlight-Pi-aarch64
-          path: pi-output
+          path: |
+            pi-output/*.tar.gz
+            pi-output/*.sha256
+            pi-output/PI.md
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-pi-fixture
+          path: pi-output/ci-return.json
+          retention-days: 1
+  windows-recovery:
+    runs-on: windows-latest
+    needs: raspberry-pi
+    timeout-minutes: 8
+    env:
+      TRIMLIGHT_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -r requirements-companion.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-windows-fixture
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-pi-fixture
+      - run: python -B -m deploy.pi.ci_transfer return

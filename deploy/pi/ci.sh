@@ -24,14 +24,7 @@ test "$(systemd-creds decrypt --name=edge /tmp/fixture.cred -)" = synthetic
 python3 /src/deploy/pi/ci_proxy.py
 export PYTHONPATH=/src
 env/bin/python -B -m unittest -v test_v2_pi test_v2_engine test_v2_schedule
-env/bin/python -B - <<'PY'
-from test_v2_pi import ApplianceTests
-from v2 import archives
-from pathlib import Path
-t=ApplianceTests()
-t.setUp()
-archives.write_archive(Path('/tmp/synthetic.json'),t.s,False)
-PY
+cp /src/ci-win.json /tmp/synthetic.json
 /usr/local/sbin/trimlight import </tmp/synthetic.json
 /usr/local/sbin/trimlight check
 /usr/local/sbin/trimlight backup
@@ -50,3 +43,5 @@ test "$(readlink /opt/trimlight-v2/current)" = "/opt/trimlight-v2/releases/$1"
 test "$(find /var/lib/trimlight-v2/snapshots -name 'upgrade-*.json' | wc -l)" = 2
 grep -qx MODE=observe /etc/trimlight-v2/runtime
 /usr/local/sbin/trimlight check
+cp "$(/usr/local/sbin/trimlight portable)" /out/ci-return.json
+chmod 644 /out/ci-return.json
