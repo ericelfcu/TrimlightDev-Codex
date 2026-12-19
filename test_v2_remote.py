@@ -89,7 +89,7 @@ class RemoteTests(unittest.TestCase):
             self.assertNotIn(KEY,res.text)
         self.assertEqual(self.post(c,url=LAN).status_code,200)
         self.assertEqual(self.post(c).status_code,200)
-        for changed in ({"time":0},{"connected":False},{"gateway":False},{"serve":False},
+        for changed in ({"time":time.monotonic()-96},{"time":time.monotonic()+120},{"connected":False},{"gateway":False},{"serve":False},
                         {"host":"bad.invalid"},{"configured":False}):
             self.publish(**changed)
             self.assertEqual(self.post(c).status_code,403)
