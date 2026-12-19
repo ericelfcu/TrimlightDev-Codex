@@ -36,6 +36,15 @@ sudo systemctl stop "$unit"
 sudo test -s "$conf/gateway.json"
 test "$(sudo systemctl show -p ActiveState --value "$unit")" = inactive
 echo "::notice::Missing HOME rejected before Caddy launch. Automatic restart cancelled before credential cleanup."
+# Exercise systemd credential handling separately from the HOME failure.
+printf '[Service]\nLoadCredential=probe:/etc/trimlight-v2/no-such-file\n' | sudo tee "/run/systemd/system/$unit.d/test.conf" >/dev/null
+sudo systemctl daemon-reload
+if sudo systemctl start "$unit"; then exit 1; fi
+sudo test ! -S "$sock"
+sudo systemctl show -p ExecStartPre,ExecMainStatus "$unit" | grep -E 'status=243|ExecMainStatus=243' >/dev/null
+sudo systemctl stop "$unit"
+sudo systemctl reset-failed "$unit" || true
+echo '::notice::Real systemd missing credential 243 reproduced'
 sudo rm "/run/systemd/system/$unit.d/test.conf"
 sudo systemctl daemon-reload
 # Start the unmodified shipped unit twice; no proxy configuration is printed.

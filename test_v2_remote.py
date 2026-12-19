@@ -252,3 +252,7 @@ class RemoteTests(unittest.TestCase):
         with self.assertRaisesRegex(access.Failure,"REMOTE-03"):
             access.manage(["on",NAME])
         self.assertEqual(self.config,access.serve_config(NAME))
+
+    def test_preflight_credential_failure(self):
+        with patch.object(access,"execute",side_effect=[b"0",b"status=243/CREDENTIALS"]):
+            self.assertEqual(access.startup_error().code,5)

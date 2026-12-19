@@ -1,6 +1,7 @@
 """Root CLI and periodic status publisher. No web input, app database or Edge access."""
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import socket
@@ -137,6 +138,10 @@ def refresh():
 def startup_error():
     try:
         if execute(SYSTEMCTL,"show","--property=ExecMainStatus","--value",UNIT).strip()==b"243":
+            return Failure(5)
+        # LoadCredential also applies to ExecStartPre. Do not print unit metadata.
+        pre=execute(SYSTEMCTL,"show","--property=ExecStartPre","--value",UNIT)
+        if re.search(rb"\bstatus=243\b",pre):
             return Failure(5)
     except ERRORS:
         pass

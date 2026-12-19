@@ -2,7 +2,72 @@
 
 The dedicated Pi retains both LAN origins and the household CA. Remote access defaults to off. The remote endpoint uses Tailscale Serve over HTTPS, a protected Unix socket and an isolated Caddy gateway. A separate credential binds that gateway to the approved MagicDNS host. No new LAN port, second lighting process, router rule, Funnel or scheduler is needed.
 
-## 1. Upgrade the running Pi from fe30cf8
+## Existing ad2c549 installation with an enrolled Pi
+
+Use LAN SSH. Keep Tailscale installed, signed in and tagged. Keep all other lighting writers stopped. Do **not** run tailscale up, reset Serve, migrate, reinstall certificates or re-enroll Edge. This procedure assumes your previous remote initialization failed and there are no other Serve services. Check `sudo tailscale serve status` before continuing. Leave unrelated configurations alone. If anything is listed, see the ownership note below.
+
+1. Resolve any pending commands. Record the current link, counts and CA fingerprint as in section 1. Take a verified backup and a protected off-device copy. Stop the **old** access timer and gateway before upgrading to avoid the old cleanup race. These steps do not stop LAN HTTPS.
+
+```sh
+sudo systemctl stop trimlight-access.timer trimlight-access.service
+sudo systemctl disable --now trimlight-remote.service
+sudo systemctl is-active trimlight-remote.service
+```
+
+Expect inactive or failed with no running gateway. Do not manually remove credentials. Use PI.md section 1's Windows checksum and transfer block and the extraction/installer block only. This is an in-place code update. The installer re-enables the access timer. Resume observation, verify local HTTPS and use **Review controller** before resuming supervised manual control as described below. If an installer step fails, check the current release link before proceeding.
+
+2. With the new software installed, run the following from the Pi. No controller write is required.
+
+```sh
+sudo trimlight remote off
+sudo tailscale serve status
+sudo tailscale status --json --peers=false | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))'
+read -r -p 'Exact verified Pi hostname ending in .ts.net: ' tsname
+sudo trimlight remote on "$tsname"
+sudo tailscale serve status
+sudo systemctl is-active trimlight-remote.service trimlight-access.timer
+sudo trimlight health
+```
+
+Confirm tailnet-only HTTPS 443 with the exact Unix target. Check the phone using section 5. Stop at the first error. Re-running `on` rotates the gateway key, so remote users must sign in again.
+
+### Diagnosis and recovery
+
+| Code | Check |
+| --- | --- |
+| REMOTE-01 | Running, online, MagicDNS, device authorization and exact Pi hostname |
+| REMOTE-02 | The name must appear in the node's certificate domains |
+| REMOTE-03 | No unowned Serve, Funnel, foreground handlers, or different approved hostname |
+| REMOTE-04 | Free space and root access to the private configuration directory |
+| REMOTE-05 | systemd credential setup, including exit 243, owner and mode of the gateway source |
+| REMOTE-06 | Caddy executable, service startup and HOME pointing at the private runtime directory |
+| REMOTE-07 | Private directory 0700, same-owner Unix socket and listening gateway |
+| REMOTE-08 | Serve command error or timeout. Check status before trying anything else |
+| REMOTE-09 | Exact readback of the exclusive HTTPS route |
+| REMOTE-10 | Final identity, route, service, socket and status report checks |
+| REMOTE-11 | Cleanup could not be confirmed. Check service and Serve status from LAN, then repeat remote off when the daemon is available |
+
+Do not display or share gateway JSON, status files, environment dumps, private journal content or credentials. Report the REMOTE code. For a safely filtered service check use `sudo systemctl show trimlight-remote -p ActiveState -p SubState -p ExecMainStatus -p Result`. The original missing HOME was observed on the Pi. The subsequent 243 failure is consistent with restarting while the source file disappeared. The journal alone cannot prove that ordering.
+
+Cleanup revokes the report and persistent authorization before synchronously stopping the unit. Credential removal follows a successful stop. A non-secret ownership record supports later cleanup if tailscaled is unreachable. An offline daemon or changed foreign configuration may leave a pointer to a stopped socket. Never use serve reset. An exact old orphan without an ownership record requires operator verification before using the removal command in section 6. Scheduled health checks skip lock contention without renewing authorization. The existing 95-second expiry still applies.
+
+### Rollback to ad2c549
+
+Only after successful remote shutdown, verified empty Serve status and backup, use LAN SSH. The old build has the HOME and cleanup defects. Keep its remote gateway disabled.
+
+```sh
+old=/opt/trimlight-v2/releases/ad2c5498071ee9bcfe43a38bbf5a4b8d8c1a8575
+test -f "$old/deploy/pi/install.sh" &&
+sudo trimlight backup &&
+sudo trimlight remote off &&
+sudo systemctl stop trimlight-access.timer trimlight-access.service &&
+sudo sh "$old/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight observe
+```
+
+Verify health, fingerprint and readback before manual cutover. No Tailscale logout or household restore is required.
+
+## 1. Upgrade the running Pi from fe30cf8 or ad2c549
 
 Use the usual Windows SSH alias `trimlight` on your home LAN. Leave the Windows lighting server stopped. Finish pending commands and ask everyone to pause changes. Keep the current household and certificates. **Skip first installation, import, enrollment and certificate installation.** Use [PI.md](PI.md) section 6 to keep a protected off-device recovery copy. In the Pi shell:
 
@@ -90,7 +155,7 @@ Proceed only for trixie and arm64. For a new installation:
 )
 ```
 
-Use the latest stable version supporting HTTPS Serve over Unix sockets. The implementation targets [v1.106.7 CLI semantics](https://github.com/tailscale/tailscale/blob/v1.106.7/cmd/tailscale/cli/serve_v2.go) and its [Serve proxy behavior](https://github.com/tailscale/tailscale/blob/v1.106.7/ipn/ipnlocal/serve.go). A version without this support cannot be substituted with a public listener.
+Use the latest stable version supporting HTTPS Serve over Unix sockets. The implementation targets [v1.106.6 CLI semantics](https://github.com/tailscale/tailscale/blob/v1.106.6/cmd/tailscale/cli/serve_v2.go) and its [Serve proxy behavior](https://github.com/tailscale/tailscale/blob/v1.106.6/ipn/ipnlocal/serve.go). A version without this support cannot be substituted with a public listener.
 
 From the admin console **DNS**, enable [MagicDNS](https://tailscale.com/kb/1081/magicdns) and [HTTPS certificates](https://tailscale.com/kb/1153/enabling-https). Certificate Transparency logs can publicly reveal the machine and tailnet DNS name. Choose neutral names first. This does not publish the application. Serve manages the publicly trusted leaf certificate and renewal. A client with a current standard trust store needs no household CA for this URL. The private CA still applies to both LAN addresses.
 
@@ -173,4 +238,4 @@ Verify local health, CA fingerprint, data and controller readback, then repeat t
 
 [Serve](https://tailscale.com/kb/1312/serve) terminates private TLS. The gateway accepts only the private Unix socket under a mode 0700 runtime directory. Serve supplies the original hostname, HTTPS protocol and source address. Caddy rejects Funnel indicators and spoofed gateway headers and strips identity metadata. The loopback backend independently checks the gateway secret, permitted Tailscale address ranges, exact hostname, origin, session and roles. Local Caddy retains its own key and LAN peer check. The root status task checks the node and exact exclusive Serve config roughly every 30 seconds. Reports expire after 95 seconds. This check does not measure external certificate validity, cellular connectivity or policy correctness. Protect root, local service identities, tailscaled and the tailnet administrator account. Service recovery cannot provide continuous remote availability during outages.
 
-Tests use mocked status and requests, real isolated Caddy processes, synthetic ARM64 households and simulated system management. They do not join a tailnet, issue public certificates or verify the owner's network, phones, real boot or physical lights.
+The ARM64 workflow runs the shipped unit under the disposable Ubuntu runner's actual systemd with Debian Trixie Caddy, synthetic credentials, missing-HOME preflight, restart cancellation and private socket assertions. The original Caddy message is host-dependent. The separate Debian Trixie Docker installer test still stubs systemctl. The pinned Tailscale 1.106.6 ARM64 CLI sends its actual Serve requests to a fake Unix LocalAPI. The tagged daemon source uses localhost as upstream Host, sets forwarded host, HTTPS protocol and peer address, and marks Funnel. Tests simulate those headers with real Caddy. The root daemon can reach the private socket through the 0700 runtime directory. All household data in tests is synthetic. These tests do not join a tailnet, issue public certificates or verify the owner's network, phones, real boot or physical lights.
