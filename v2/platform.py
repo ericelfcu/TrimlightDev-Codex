@@ -62,6 +62,7 @@ def settings(data):
 class Physical(Controller):
     def __init__(self, api, writable=False, *, simulated=False):
         super().__init__(api, set())
+        self.pi_scheduler = False
         self.writable = writable
         self.automation_allowed = simulated is True and not isinstance(api, EdgeAPI)
 
@@ -72,8 +73,10 @@ class Physical(Controller):
     def bind(self, s, save):
         self.pins = {s["pin"]} if s["pin"] else set()
 
-    def apply(self, row, data, target, native):
-        if self.manual_only and target["mode"] == 1 and target["effect"] != "resume" and data["switchState"] != 1:
+    def apply(self, row, data, target, native, *, scheduled=False):
+        if scheduled and (not self.pi_scheduler or not safe(data) or target["mode"] not in (0,1)):
+            raise EdgeError("Unsafe scheduled transition")
+        if not scheduled and self.manual_only and target["mode"] == 1 and target["effect"] != "resume" and data["switchState"] != 1:
             raise EdgeError("Explicit Manual transition required")
         if not self.writable or not (manual_state(data) if self.manual_only else safe(data)):
             raise EdgeError("Observation only or native timer active")
@@ -122,16 +125,18 @@ def enroll():
             os.replace(tmp, dest)
 
 
-def open_engine(root, mode):
+def open_engine(root, mode, *, pi_scheduler=False):
     if mode == "practice":
         return Engine(root / "practice", Simulator())
     require_live()
     if mode not in ("observe", "control") or os.environ.get("SSLKEYLOGFILE"):
         raise ValueError("Invalid environment")
     os.environ["TRIMLIGHT_LIVE"] = "1"
-    engine = Engine(root / "edge", Physical(GuardedAPI(keys=vault), mode == "control"))
+    device = Physical(GuardedAPI(keys=vault), mode == "control")
+    device.pi_scheduler = pi_scheduler and mode == "control"
+    engine = Engine(root / "edge", device)
     with engine.session() as state:
-        if state["review"] or state["authority"]:
+        if not state["authority"] and state["review"]:
             state.update(authority=False, review=None, playback=None, conflict=True,
                          held="Review the live controller before any command.")
             engine.save(state)

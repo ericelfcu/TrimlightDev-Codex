@@ -76,6 +76,7 @@ def view(e,s,user,mode):
                 designs=subset("designs"),owners=subset("owners"),private=subset("private"),
                 simulationOnly=subset("simulationOnly"),activeIdentity=active,cards=cards,
                 native=s.get("native",[]),ready=bool(s["review"]),conflict=s.get("conflict",False))
+    result["scheduleAccess"]=u.get("scheduleAccess") is True
     result["liveAccess"]=mode=="control" and lighting.permitted(u)
     if result["liveAccess"] and not u["admin"]:
         result["verified"]=bool(s["review"] and s.get("approvedWiring") and
@@ -116,7 +117,7 @@ def command(e,s,b,user,mode):
     live=mode=="control" and lighting.permitted(u)
     if mode!="practice" and op in ("activate","switch") and not live:
         abort(403)
-    if not admin and mode!="practice" and op=="toggle":
+    if not admin and mode!="practice" and op=="toggle" and not (live and u.get("scheduleAccess") is True and getattr(e.controller,"pi_scheduler",False)):
         abort(403)
     family_command=live and op in ("review","switch")
     if not admin and family_command and (not s.get("approvedWiring") or not s["pin"] or s["pending"]):
@@ -129,7 +130,7 @@ def command(e,s,b,user,mode):
         abort(403)
     if op in ("backup","verify","recover","import"):
         return archives.command(e,s,b,user,mode)
-    if op in ("toggle","plan","validatePlan","approve","pause","reconcile"):
+    if op in ("toggle","plan","validatePlan","approve","pause","reconcile","resumeNow","timerBackup"):
         return scheduling.command(e,s,b,user,mode)
     if op=="setup":
         configure(e,s,b,mode)
@@ -141,7 +142,7 @@ def command(e,s,b,user,mode):
         if b["name"]==user:
             abort(403)
         other=s["users"][b["name"]]
-        other.update(disabled=True,liveAccess=False,token=secrets.token_hex(16))
+        other.update(disabled=True,scheduleAccess=False,liveAccess=False,token=secrets.token_hex(16))
     elif op=="discover":
         s["devices"]=e.controller.devices()
     elif op=="select":
@@ -189,8 +190,9 @@ def command(e,s,b,user,mode):
                 daily=sum(r["enable"] for r in data["daily"]) if manual_state(data) else None,
                 calendar=len(data["calendar"]) if manual_state(data) else None,
                 ports=[[p["id"],p["start"],p["end"]] for p in data["ports"]] if s["reviewWiring"] else [])
-            s["held"]=("Incomplete native settings or port coverage. Control blocked." if s["conflict"]
-                       else "V2 automation locked. Native rules remain stored.")
+            if not changed and not s["pending"]:
+                s["held"]=("Incomplete native settings or port coverage. Control blocked." if s["conflict"]
+                           else None if s["authority"] else "V2 automation locked. Native rules remain stored.")
     elif op=="groups":
         if s["authority"] or s["pending"]:
             abort(409)

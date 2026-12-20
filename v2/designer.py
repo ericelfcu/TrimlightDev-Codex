@@ -21,6 +21,17 @@ def runs(frame):
     return pixels
 
 
+def repeat_unit(frame):
+    """Shortest prefix repeating exactly through the final installed bulb."""
+    borders = [0] * len(frame)
+    for i in range(1,len(frame)):
+        n = borders[i-1]
+        while n and frame[n] != frame[i]:
+            n = borders[n-1]
+        borders[i] = n + int(frame[n] == frame[i])
+    return frame[:len(frame)-borders[-1]]
+
+
 def report(frame, power, mode, speed, segments, tracks, reason=""):
     if segments > 30:
         reason += f" This frame needs {segments} segments. Edge accepts 30. Use longer color runs."
@@ -34,7 +45,7 @@ def compile_design(doc, draft):
     groups = doc.get("groups") or lib.initial_groups(layout)
     size = layout[-1]["End"]
     lib.require(isinstance(draft, dict) and set(draft) <=
-                {"areas","whole","independent","brightness","mode","speed"}, "Review the design fields.")
+                {"areas","whole","independent","brightness","mode","speed","offset","continuous","overrides"}, "Review the design fields.")
     lib.require(len(lib.encode(draft)) <= 64*1024, "Design is too large. Use fewer steps.")
     rows = draft.get("areas")
     lib.require(isinstance(rows,list) and 1 <= len(rows) <= len(groups),
@@ -47,6 +58,11 @@ def compile_design(doc, draft):
     whole, independent = draft.get("whole"), draft.get("independent", False)
     lib.require(type(whole) is bool and type(independent) is bool and
                 (not whole or len(rows)==1 and not independent), "Use one sequence for Whole House.")
+    offset = draft.get("offset",0)
+    continuous = draft.get("continuous",False)
+    edits = draft.get("overrides",[])
+    lib.require(type(offset) is int and 0 <= offset < size and type(continuous) is bool and
+                isinstance(edits,list) and len(edits)<=size, "Check offset and bulb edits.")
     for area in rows:
         lib.require(isinstance(area, dict) and area.keys() <= {"name","groups","steps","mode","speed"},
                     "Check group name, areas and colors.")
@@ -67,26 +83,45 @@ def compile_design(doc, draft):
                         type(step["count"]) is int and 1 <= step["count"] <= 60,
                         "Enter 1–60 bulbs per color.")
             sequence.extend([lib.color(step["color"])]*step["count"])
+        shift = offset % len(sequence)
+        sequence = sequence[-shift:] + sequence[:-shift]
         if whole:
             frame = [sequence[i % len(sequence)] for i in range(size)]
             continue
         lib.require(isinstance(area.get("groups"),list) and area["groups"],
                     "Choose at least one area in each group.")
+        positions = []
         for index in area["groups"]:
             lib.require(type(index) is int and 0 <= index < len(groups), "Select an existing area.")
             lib.require(index not in assigned, "An area belongs to two groups. Remove one assignment.")
             assigned.add(index)
             for start, end in groups[index]["ranges"]:
+                positions.extend(range(start-1,end))
                 for i in range(start-1, end):
                     frame[i] = sequence[(i-start+1) % len(sequence)]
                 if independent:
                     tracks.append(dict(start=start, end=end, mode=lib.number(area.get("mode"),0,16),
                                        speed=lib.number(area.get("speed"))))
-    if whole:
+        if continuous:
+            for n,i in enumerate(sorted(positions)):
+                frame[i] = sequence[n % len(sequence)]
+    touched = set()
+    for entry in edits:
+        lib.require(type(entry) is list and len(entry)==3, "Use start, end and color.")
+        a,b,color = entry
+        lib.require(type(a) is int and type(b) is int and 1<=a<=b<=size and
+                    touched.isdisjoint(range(a,b+1)), "Check for overlapping or invalid bulb edits.")
+        touched.update(range(a,b+1))
+        frame[a-1:b] = [lib.color(color)]*(b-a+1)
+    if whole and not offset and not edits:
         colors = [step["color"] for step in steps]
         counts = [[step["count"], False] for step in steps]
     else:
-        pixels = runs(frame)
+        # Never infer a shorter animation cycle from one visible frame.
+        unit = sequence if whole and not edits else frame
+        if not mode and not independent and ("continuous" in draft or edits):
+            unit = repeat_unit(unit)
+        pixels = runs(unit)
         colors = [f'#{p["color"]:06X}' for p in pixels]
         counts = [[p["count"],False] for p in pixels]
     reason = "Independent movement is simulation only. Edge needs one shared movement and speed." if independent else ""

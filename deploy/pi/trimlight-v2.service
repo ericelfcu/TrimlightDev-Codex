@@ -1,5 +1,5 @@
 [Unit]
-Description=Trimlight Household (manual only)
+Description=Trimlight Household (scheduling by approval)
 After=network-online.target time-sync.target
 Wants=network-online.target time-sync.target
 StartLimitIntervalSec=300

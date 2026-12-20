@@ -1,7 +1,7 @@
 """Validate, forecast and administer effective schedule boundaries.
 
 The calendar, browser forecast and worker use the same UTC event stream.
-No scheduled command can be approved by this API outside practice.
+Live scheduling requires explicit approval on the managed Pi.
 """
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -181,19 +181,26 @@ def info(e,s,mode):
     status = "Running" if s["authority"] else "Paused"
     if not any(r["enabled"] for r in plan["rules"]):
         status+=" · No enabled schedules"
-    if mode=="practice":
+    pi=mode=="control" and getattr(e.controller,"pi_scheduler",False) is True
+    if pi:
+        native="Both daily rules must be disabled, calendar empty and mode Manual or Off. No native rules are edited."
+    elif mode=="practice":
         native="Practice only. Real controller timers are untouched."
     elif s.get("conflict"):
         native="Native timer, calendar or incomplete state detected. Automation blocked."
     else:
         native="Physical automation unavailable. Native rules stay on the controller."
-    return dict(plan=plan,next=next_action,weekEvents=week_events,nativeStatus=native,
+    hit=winner(plan,instant) if s["authority"] else None
+    return dict(piScheduler=pi,timerBackup=bool(s.get("timerBackup")),
+                currentRule=plan["rules"][hit[1]]["identity"] if hit else "off",
+                plan=plan,next=next_action,weekEvents=week_events,nativeStatus=native,
                 scheduleNow=instant.astimezone(week.timezone(plan["zone"])).isoformat(),
                 automationStatus=status)
 
 
 def command(e,s,b,user,mode):
-    from .engine import events
+    from .engine import events, binding, pi_enabled
+    pi=mode=="control" and pi_enabled(e.controller)
     op=b["op"]
     if not s["users"][user]["admin"] and op!="toggle":
         abort(403)
@@ -207,8 +214,32 @@ def command(e,s,b,user,mode):
             abort(403)
         return e.reconcile(s)
     require(not s["pending"],"Review and reconcile the interrupted command first.")
+    if op=="timerBackup":
+        if not pi or s["authority"] or b.get("confirm") is not True:
+            abort(403)
+        from .lighting import manual_read
+        from .archives import snapshot
+        _,data=manual_read(e,s)
+        s["nativeRules"]={key:data[key] for key in ("daily","calendar","switchState")}
+        s["timerBackup"]=snapshot(e,s,"native-rules")
+        e.note(s,"Verified timer backup "+s["timerBackup"])
+        return e.save(s)
+    if op=="resumeNow":
+        if not pi or not s["authority"] or b.get("confirm") is not True:
+            abort(403)
+        row,data=e.review(s,True)
+        now=e.clock()
+        last=datetime.fromtimestamp(s["cursor"],UTC)
+        require(0 <= (now-last).total_seconds() <= 172800 and not list(events(s["plan"],last,now)),
+                "An event may be due. Refresh first.")
+        hit=winner(s["plan"],now)
+        rule=s["plan"]["rules"][hit[1]] if hit else {"identity":"off"}
+        require(b.get("identity")==rule["identity"],"Schedule changed. Refresh first.")
+        target,native=target_for(s,rule,data,False)
+        e.note(s,user+" resumed current schedule")
+        return e.dispatch(s,target,native,row,data,now.timestamp(),rule["identity"])
     if op=="approve":
-        if not practice or b.get("confirm") is not True:
+        if not (practice or pi and b.get("handoff")=="PI OWNS LIGHTS") or b.get("confirm") is not True:
             abort(403)
         require(not s["authority"],"Automation is already running.")
         require(any(r["enabled"] for r in s["plan"]["rules"]),"Enable at least one schedule before resuming.")
@@ -216,7 +247,16 @@ def command(e,s,b,user,mode):
         # V1 migrated plans can say 'native'. Only explicit approval changes
         # application ownership. No native timer command is ever issued.
         s["plan"]["owner"]="dashboard"
-        e.note(s,user+" approved practice automation")
+        if pi:
+            from .archives import read_archive, private_directory, NAME
+
+            name=s.get("timerBackup")
+            require(isinstance(name,str) and NAME.fullmatch(name) and name.startswith("native-rules-"),
+                    "Back up native timers before handoff.")
+            prior=read_archive(private_directory(e.root/"backups")/name,False)
+            require(prior["pin"]==s["pin"] and prior.get("nativeRules")==s.get("nativeRules")
+                    and prior.get("approvedWiring")==s.get("approvedWiring"),"Verify the native timer backup.")
+        e.note(s,user+" approved "+("Pi" if pi else "practice")+" automation")
         return e.approve(s)
     if op=="validatePlan":
         try:
@@ -235,7 +275,7 @@ def command(e,s,b,user,mode):
         if s["authority"]:
             instant=e.clock()
             last=datetime.fromtimestamp(s["cursor"],UTC)
-            require(0 <= (instant-last).total_seconds() <= 120 and not list(events(s["plan"],last,instant)),
+            require(0 <= (instant-last).total_seconds() <= (172800 if pi else 120) and not list(events(s["plan"],last,instant)),
                     "An event is due or overdue. Refresh and review before toggling.")
             require(winner(plan,instant)==winner(s["plan"],instant),
                     "This would change an active window. Wait until it ends or ask an administrator to pause.")
@@ -247,5 +287,11 @@ def command(e,s,b,user,mode):
         message=user+" saved schedule definitions"
     preflight(plan,s,practice)
     s["plan"]=plan
+    if pi and s["authority"]:
+        require(any(r["enabled"] for r in plan["rules"]),"Ask an administrator to pause before disabling the last window.")
+        # The prior plan has been scanned up to this instant. Never backfill
+        # a newly enabled rule from the previous idle checkpoint.
+        s["cursor"]=instant.timestamp()
+        s["piApproval"]=binding(s)
     e.note(s,message)
     e.save(s)

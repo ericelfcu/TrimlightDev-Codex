@@ -29,7 +29,7 @@ def info(e, s, user):
                   shortcuts=s.get("shortcuts", []), photoLimit=PHOTO_LIMIT,
                   photos=[dict(name=p["name"],key=image_key(p)) for p in s.get("photos", [])])
     if member["admin"]:
-        result["members"] = [dict(name=name, admin=x["admin"], liveAccess=x.get("liveAccess") is True, disabled=x.get("disabled", False))
+        result["members"] = [dict(name=name, admin=x["admin"], scheduleAccess=x.get("scheduleAccess") is True, liveAccess=x.get("liveAccess") is True, disabled=x.get("disabled", False))
                              for name, x in s["users"].items()]
     return result
 
@@ -180,14 +180,21 @@ def command(e, s, b, user, mode):
         reset(member,b["password"])
     elif not member["admin"]:
         abort(403)
-    elif op in ("reset","enable","role","liveAccess"):
+    elif op in ("reset","enable","role","liveAccess","scheduleAccess"):
         name=b["name"]
         if name==user or b.get("confirm") is not True:
             abort(403)
         other=s["users"][name]
+        if op=="scheduleAccess":
+            if (mode!="control" or not getattr(e.controller,"pi_scheduler",False) or other["admin"]
+                    or other.get("disabled") or not other.get("liveAccess") or type(b.get("allow")) is not bool):
+                abort(403)
+            other["scheduleAccess"]=b["allow"]
+            message="Granted schedule switches" if b["allow"] else "Revoked schedule switches"
         if op=="liveAccess":
             if mode!="control" or other["admin"] or other.get("disabled") or type(b.get("allow")) is not bool:
                 abort(403)
+            other["scheduleAccess"]=False
             other["liveAccess"]=b["allow"]
             message="Granted live lighting" if b["allow"] else "Revoked live lighting"
         if op=="reset":
@@ -195,6 +202,7 @@ def command(e, s, b, user, mode):
         if op=="role":
             require(type(b["admin"]) is bool, "Select a role.")
             other["admin"]=b["admin"]
+            other["scheduleAccess"]=False
             other["liveAccess"]=False
         if op=="enable":
             other["disabled"]=False

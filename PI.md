@@ -1,5 +1,7 @@
 # Trimlight Household for Raspberry Pi 5
 
+For an existing **92d8289** household use the upgrade and acceptance section at the end of this guide. Leave the existing remote gateway enrolled.
+
 For the optional private remote gateway and the in-place upgrade from ad2c549 or fe30cf8, follow [TAILSCALE.md](TAILSCALE.md). Local-only households can leave Tailscale uninstalled.
 
 Dedicated Raspberry Pi OS Lite (64-bit Trixie, Python 3.13), ext4, Ethernet, host trimlight, reserved 192.168.22.63/24. No HA, Docker or Python 3.14 on the Pi. Use the existing SSH alias trimlight. Run only on the dedicated host. No router changes, UPnP, public DNS or external admin site. Do not install on the Home Assistant machine.
@@ -137,7 +139,7 @@ Import-Certificate -FilePath "$HOME\Downloads\trimlight-home.cer" -CertStoreLoca
 1. Use the chosen HTTPS URL. Check **LIVE · read only** with the existing admin login. Compare accounts, groups, 18 areas, 387 bulbs, favorites, photo paths and enabled/disabled rules before controller selection.
 2. Settings → Controller and automation safety → Find controllers. Select only your own matching controller. Review state. Check name, fingerprint suffix, firmware and port ranges against Windows. Port capacity is not proof of bulb layout. Confirm **Verify controller and layout** only after checking the installation. Missing or inconsistent state is a stop condition.
 3. Record the native mode, enabled daily count and calendar entries. Keep the Windows instance stopped, close other writers and disable unattended Windows startup if configured. No cross-host lock exists. Recheck that there are no pending outcomes.
-4. In SSH run `sudo trimlight control`, read the warning and type `WINDOWS STOPPED` only if true. Check `sudo trimlight health`. This grants manual operation to approved accounts. It never takes schedule ownership. On reboot the chosen service mode persists but a fresh controller review is required.
+4. In SSH run `sudo trimlight control`, read the warning and type `WINDOWS STOPPED` only if true. Check `sudo trimlight health`. This grants manual operation to approved accounts. It never takes schedule ownership. On reboot the chosen service mode persists. Without explicit Pi authority a fresh controller review is required.
 5. Sign in again and **Review controller**. Confirm one supervised transition to Manual if needed. The prior effect may turn on. Separately activate one supported design such as CandyCane. Check readback and actual lights. Check one authorized family account, confirm access restrictions, then return explicitly to the desired mode (Native Timer for native rules). Recheck daily and calendar counts. The command guard compares complete native schedule structures. Counts alone cannot prove equality. For a full independent comparison use your read-only diagnostic snapshots before/after. Never change native schedules to make a test pass.
 6. Reboot only when safe with no pending command. Check health, sign in, review state and confirm no unintended playback. Test a phone on trusted Wi-Fi and deny access from outside the subnet. On an uncertain outcome, never replay automatically. Inspect actual lights, have an administrator review and reconcile. Do not move a pending intent to another host to clear it. No claim of native app repair.
 
@@ -247,6 +249,64 @@ sudo trimlight backup && sudo sh "$old/deploy/pi/install.sh" &&
 
 Verify health and review before manual cutover. The installer never removes the existing TLS directory. Compare the public root fingerprint before and after the upgrade with `sudo trimlight certificate | openssl x509 -noout -fingerprint -sha256`. Stop on any change.
 
-The Windows lighting logic and native controller write formats are unchanged. The service has no physical scheduler worker. The gateway is a separate identity, has no Edge credential and supplies a private marker to a loopback-only backend. Exact HTTPS origins, secure host cookies, CSRF and authorization remain enforced. Background backup jobs have no network access. Root, the service account and users with filesystem or sudo access remain trusted. Same-host process locking does not coordinate the vendor app or a second host. Health checks are on demand. There is no external outage notification.
+The Windows lighting logic and native controller write formats are unchanged. Only Pi control mode can run approved physical schedules. The gateway is a separate identity, has no Edge credential and supplies a private marker to a loopback-only backend. Exact HTTPS origins, secure host cookies, CSRF and authorization remain enforced. Background backup jobs have no network access. Root, the service account and users with filesystem or sudo access remain trusted. Same-host process locking does not coordinate the vendor app or a second host. Health checks are on demand. There is no external outage notification.
 
-CI exercises real ARM64 Debian containers and Windows with synthetic households, a local TLS test backend and simulated service management. It does not prove PID 1 startup, reboot, mDNS, firewall behavior, mobile trust enrollment, actual device readback or your data. Test those items before relying on the Pi. Do not grant scheduling authority.
+CI exercises real ARM64 Debian containers and Windows with synthetic households, a local TLS test backend and simulated service management. It does not prove PID 1 startup, reboot, mDNS, firewall behavior, mobile trust enrollment, actual device readback or your data. Test those items before relying on the Pi. Leave schedules paused until owner acceptance of the handoff below.
+
+## Upgrade and acceptance from 92d8289
+
+Use local SSH. Keep Windows and other lighting writers stopped. Never share backups, credentials or private controller details. No Tailscale setup, enrollment, household import, certificate replacement or physical change is part of this upgrade.
+
+1. Resolve pending commands. If updating again later, pause Pi automation first. Arrange manual Off coverage during maintenance. Check disk space, counts, release and certificate fingerprint. Save the verified backup off the Pi following the backup section above.
+
+```sh
+readlink /opt/trimlight-v2/current
+df -h /var/lib
+sudo trimlight health
+sudo trimlight certificate | openssl x509 -noout -fingerprint -sha256
+sudo trimlight backup
+timedatectl show -p NTPSynchronized --value
+```
+
+2. Download the matching ARM64 artifact. Follow only the Windows transfer and Pi extraction/installer blocks in section 1. Skip fresh host configuration. Check for successful installation before proceeding.
+
+```sh
+sudo trimlight check && sudo trimlight observe
+sudo trimlight health
+sudo trimlight remote refresh
+sudo trimlight certificate | openssl x509 -noout -fingerprint -sha256
+```
+
+3. Compare counts and fingerprint. Test https://trimlight.local and https://192.168.22.63, then the existing remote URL from cellular with Tailscale connected. Use Home → Review controller and check the selected device, mode and native counts. Stop on differences. With all other writers stopped use `sudo trimlight control`, confirm WINDOWS STOPPED only if true and run `sudo trimlight health`. Sign in again and review. Schedules remain paused by default.
+
+### Focused owner checks
+
+- Check Home in each mode during supervised use. Switch to Manual may turn on prior lighting. Turn off can interrupt native playback. Return to Native Timer is on Home when outside Timer and Pi scheduling is paused. No saved timer is edited.
+- Create → Accent lighting sets the current sequence to warm white ×1 and Black / Off ×3. Adjust both counts, brightness and wrapping right offset. At offset zero expect bulbs 1, 5, 9 through 385 lit, 97 of 387. Custom Areas restart per range unless continuous is checked (ascending selected bulbs per group). Advanced bulb edits use absolute or area-relative numbers and can override unselected areas. Restore pattern removes the selected edits. Save and reopen. Check shared and personal visibility.
+- Only with owner approval, compare a static accent physically at two brightness levels, especially the last bulb and boundaries. Black uses active RGB zero with positive count, never padding. Check readback and visually confirm dark gaps. Test movement separately under supervision. Positions move with the pattern. Controller mode-specific behavior is unverified. Stop on disagreement. Preview-only designs retain their exact draft when more than 30 runs of up to 60 bulbs are needed. No independent physical animation.
+- Verify Settings → Household members. Schedule switches are an optional additional grant for live family members. They cannot transfer ownership, edit windows or change an active window. Review history after changes. Refresh Home after events to see the latest readback.
+
+### Optional physical scheduling handoff — separate owner decision
+
+Until explicitly authorized leave the controller on its existing schedule. There is no verified live daily/calendar write or automatic restore contract here. The simulator's daily/save operation is insufficient evidence. Do not experiment with writes. If the official app is unavailable, calendar entries exist or a native rule cannot be safely restored, **stop and retain native ownership**.
+
+1. With other writers stopped, check clock synchronization (yes), time zone, dates, weekday selection, seasonal repeats, overnight windows, priorities, solar coordinates and offsets. Review the forecast. Use shared compatible designs or reviewed native IDs. Higher priority wins and an underlying window may resume. The last window ends in Off. The forecast covers Pi events only.
+2. In Schedules review then Back up native timers. This verifies a private archive under /var/lib/trimlight-v2/edge/backups including the approved controller reference, daily and calendar rows and switch state. Check Settings backups and record original enabled flags and times separately. Keep a protected copy. Only after separate physical approval and with a verified way back may the owner disable the two daily rules as needed in the official app. Never delete rules. Confirm empty calendar, both rules disabled and explicitly choose Manual or Off. Review again.
+3. Approve Pi scheduling as admin only when ready to allow unattended physical writes including Off → Manual. Type PI OWNS LIGHTS. Approval verifies the backup and live state, snapshots the household and begins with future boundaries. Resume Schedule on Home explicitly applies the winning window now or Off outside a window. Pause stops future events including Off without changing playback. To return ownership, pause first, restore the recorded flags in the official app, review and explicitly Return to Native Timer. Verify the original rows and playback. No other scheduler should run concurrently.
+4. Supervise a short start, family change and end. For a 17:00–23:00 window a 19:00 household change persists until 23:00 Off. Check next day's start. Verify reboot between boundaries with no immediate replay, then check the next event. Only the approved Pi instance retains ownership across ordinary restarts. Backups restore paused. A fresh controller comparison is required before every delivery. External app changes can pause execution. There is no distributed lock against an outside writer between read and send.
+5. A single event under 60 seconds old may still run after restart. Multiple or stale events, failed reads, unsafe timers, clock failures and ambiguous writes pause automation. Never assume Off ran. Inspect lights, review and reconcile pending outcomes in Settings, explicitly turn off if needed and reapprove future events only after correcting the problem. Read retries are bounded. Writes are never retried. There is no offline delivery or external alert. Check the Pi clock and event history regularly.
+
+### Rollback to 92d8289
+
+Pause automation, resolve pending outcomes and back up again. Older code cannot validate extended drafts. Before switching, verify the current data with the older reader. Stop on any failure. Keep the newer installation and all backups intact if incompatible. Use isolated recovery of the pre-upgrade copy in that case, with explicit owner approval for any loss of subsequent edits.
+
+```sh
+old=/opt/trimlight-v2/releases/92d8289a94be2c2862dc2a707a92b1df43bc205d
+sudo trimlight backup &&
+cd "$old" &&
+sudo -u trimlight-v2 ./env/bin/python -E -s -B -m v2.pi check &&
+sudo sh "$old/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight observe
+```
+
+Recheck HTTPS, remote status, certificate, data and controller before manual cutover. Code rollback does not restore native timer flags.

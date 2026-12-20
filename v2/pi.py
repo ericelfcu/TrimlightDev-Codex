@@ -1,4 +1,4 @@
-"""Linux appliance commands. Only an authenticated browser action can use Edge."""
+"""Linux appliance commands. Edge requires a household command or an approved Pi schedule."""
 from contextlib import contextmanager, closing
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -11,6 +11,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import subprocess
 
 import trimlight_storage as storage
 from . import archives, platform
@@ -136,6 +137,15 @@ def summary(s):
           "automation locked",not s["authority"],flush=True)
 
 
+def synchronized():
+    try:
+        status=subprocess.run(["/usr/bin/timedatectl","show","-p","NTPSynchronized","--value"],
+                              check=True,timeout=3,capture_output=True)
+        return status.stdout.strip()==b"yes"
+    except (OSError,subprocess.SubprocessError):
+        return False
+
+
 def serve(root,mode):
     from waitress import create_server
     from .web import create
@@ -147,11 +157,12 @@ def serve(root,mode):
     os.environ["V2_PROXY_KEY"]=token
     with singleton(root):
         state=read_state(root)
-        require(not state["authority"] and state["record"] and not state["simulated"])
+        require(state["record"] and not state["simulated"])
         if mode=="control":
             require(state["pin"] and state.get("approvedWiring"), "Verify in observation first")
-        engine=platform.open_engine(root,mode)
+        engine=platform.open_engine(root,mode,pi_scheduler=True)
         require(not engine.controller.automation_allowed)
+        engine.controller.clock_ready=synchronized
         app=create(engine,mode,pi_hosts=HOSTS)
         server=create_server(app,host="127.0.0.1",port=8765,
                              max_request_body_size=13*1024*1024)
@@ -159,9 +170,15 @@ def serve(root,mode):
         worker=threading.Thread(target=server.run,daemon=True)
         signal.signal(signal.SIGTERM,lambda *_: stopping.set())
         worker.start()
-        print("Trimlight ready:",mode,"loopback only, physical scheduling locked",flush=True)
+        print("Trimlight ready:",mode,"loopback only, scheduling requires explicit approval",flush=True)
         try:
+            minute=None
             while not stopping.wait(1):
+                # All boundaries (including solar offsets) are minute-aligned.
+                current=int(engine.clock().timestamp()//60)
+                if mode=="control" and engine.running and current!=minute:
+                    engine.tick()
+                    minute=current
                 if not worker.is_alive():
                     raise RuntimeError("HTTP listener exited")
         finally:
@@ -188,6 +205,9 @@ def main(args):
         require(len(rest) in (1,2))
         print(backup(root,rest[0],int(rest[1]) if len(rest)==2 else 14),flush=True)
         return
+    elif command=="upgrade-check":
+        state=read_state(root)
+        require(not state["pending"] and not state["authority"],"Pause and reconcile before upgrading")
     elif command=="ready":
         state=read_state(root)
         require(state["pin"] and state.get("approvedWiring") and state.get("reviewWiring")==state["approvedWiring"]

@@ -84,7 +84,8 @@ function livePanel(p){
     return;
   }
   if(state.admin)note(p,c.name+" · "+state.pin.slice(-8)+" · "+c.firmware);
-  if(c.daily!==null)note(p,c.daily+" enabled daily rules · "+c.calendar+" calendar entries. Manual and Off can interrupt native timers. Return to Native Timer when finished.");
+  if(c.daily!==null)note(p,c.daily+" enabled daily rules · "+c.calendar+" calendar entries."+
+    (state.authority?" Manual changes last until the next scheduled action.":" Manual and Off can interrupt native timers. Return to Native Timer when finished."));
   if(!state.verified&&!state.conflict)note(p,"Verify the controller and bulb layout in Settings.");
   if(!liveReady())return;
   const mode=state.playback.mode, actions=row(p);
@@ -92,11 +93,19 @@ function livePanel(p){
     [1,"Switch to Manual","The previous lighting may turn on immediately. Native timer playback can stop. Choose your preset separately afterward."],
     [0,"Turn off","This can interrupt native timers until you return to Native Timer."],
     [2,"Return to Native Timer","Native rules may immediately switch the lights on or off."]]){
-    if(target!==mode)btn(actions,label,()=>{
+    if(target!==mode&&!(target===2&&state.authority))btn(actions,label,()=>{
       if(confirm(label+" on "+c.name+"? "+warning+" No saved rules will be edited."))return send("switch",{target,confirm:true},"Home");
     },target===0?"danger":"");
   }
-  if(mode!==1)note(p,"Switch to Manual before applying an effect.");
+  if(state.piScheduler&&state.authority&&state.admin){
+    btn(actions,"Resume Schedule",()=>{
+      const name=state.currentRule==="off"?"turn the lights off":"activate "+title(state.currentRule)+" in Manual mode";
+      if(confirm("Resume the current schedule and "+name+" now?"))return send("resumeNow",{confirm:true,identity:state.currentRule});
+    });
+    note(p,"Pause Pi automation in Schedules before returning to Native Timer.");
+  }
+  if(mode===0)note(p,"Turn on with Switch to Manual. The last pattern may appear.");
+  if(mode===2)note(p,"Switch to Manual before applying an effect.");
 }
 function activate(identity,brightness){
   const t=state.mode==="practice"?"Practice":"Change physical lights";
@@ -188,6 +197,7 @@ function colorPicker(p,label,value,onChange=()=>{}){
     const ctx=cv.getContext("2d");ctx.fillStyle=c;ctx.fillRect(0,0,36,36);
   }
   palette.forEach(c=>swatch(swatches,c));
+  btn(box,"Black / Off",()=>{input.value="#000000";input.dispatchEvent(new Event("input",{bubbles:true}));});
   function updateSaved(){
     saved.replaceChildren();
     for(const c of new Set([...prefs.colors,...prefs.recent]))swatch(saved,c);
@@ -287,7 +297,7 @@ function areaControl(p,a){
     const prevArea=prevAreas.get(areaIndex);
     const last=prevArea?.index===areaIndex&&uniform&&scaleColor(parseInt(prevArea.color.slice(1),16),prevArea.level)===frame[0]?prevArea:null;
     note(form,uniform?(frame[0]?"Current color "+hex(frame[0]):"Currently off"):"Mixed pattern · only this range will change.");
-    const c=colorPicker(form,"Area color",last?.color||hex(frame[0]||0xffffff));
+    const c=colorPicker(form,"Area color",last?.color||hex(frame[0]??0xffffff));
     const level=rangeField(form,"Area brightness",last?.level??255);
     const sw=el(form,"canvas","","thumb");sw.width=300;sw.height=16;
     function paint(){
@@ -312,6 +322,8 @@ function home(){
   const a=state.playback, on=a?.mode===1, name=a?.personal?"Personal lighting":state.activeIdentity?title(state.activeIdentity):"Custom lighting";
   const top=el(main,"div","","dashboard"), p=panel(top,on?"Active · "+name:a?.mode===2?"Native Timer":a?.mode===0||state.mode==="practice"?"Lights off":"Review lighting");
   p.classList.add("hero");
+  if(state.mode!=="practice")el(p,"strong", (on?"Manual Control":a?.mode===2?"Timer":a?.mode===0?"Off":"Awaiting review")+
+    " · "+(state.authority?"Raspberry Pi scheduling"+(state.manual?" · Manual override":""):a?.mode===2?"Native controller scheduling":"No active scheduling owner"));
   if(a?.unknown)note(p,"Manual · unknown effect. Only Off and Native Timer are available.");
   else if(!a?.personal){
   if(on)el(p,"small",percent(a.effect.brightness)+" brightness · "+(motions[a.effect.mode]||"Controller effect"));

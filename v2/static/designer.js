@@ -23,6 +23,49 @@ function designer(source){
   const sequence=panel(studio,legacy?"2 · Saved colors":"2 · Build your color pattern");
   const coverage=note(sequence,""), areaList=el(sequence,"div");
   const more=btn(sequence,"Add group",()=>{add();update();});
+  const edits=new Map();
+  for(const [a,b,c] of saved?.overrides||[])for(let i=a;i<=b;i++)edits.set(i,c);
+  let offset,continuous,strip,drawStrip;
+  if(!legacy){
+    offset=field(sequence,"Starting offset · shift right by bulbs",saved?.offset??0,"number");
+    offset.min=0;offset.max=doc().zones.at(-1).End-1;
+    continuous=field(sequence,"Continue across selected areas in bulb order",saved?.continuous,"checkbox");
+    note(sequence,"Offset wraps the pattern. Unchecked restarts at each selected range.");
+    const advanced=el(sequence,"details");
+    el(advanced,"summary","Advanced · individual bulbs");
+    note(advanced,"Edits apply to the starting pattern, including outside selected areas. Movement can shift colors.");
+    const relative=select(advanced,"Number from",[["","Whole house"],...groups.map((g,i)=>[i,g.name])],"");
+    relative.setAttribute("aria-label","Number from");
+    const range=row(advanced), first=field(range,"First bulb",1,"number"),last=field(range,"Through bulb",1,"number");
+    const pick=colorPicker(advanced,"Bulb edit color","#ffffff");
+    const controls=row(advanced);
+    const indices=()=>relative.value===""?Array.from({length:doc().zones.at(-1).End},(_,i)=>i+1):
+      groups[+relative.value].ranges.flatMap(([a,b])=>Array.from({length:b-a+1},(_,i)=>a+i));
+    function edit(color){
+      const ids=indices(),a=+first.value,b=+last.value;
+      if(!Number.isInteger(a)||!Number.isInteger(b)||a<1||b<a||b>ids.length)throw Error("Choose a range from 1 to "+ids.length);
+      if(color!==null&&!/^#[0-9a-f]{6}$/i.test(color))throw Error("Choose a valid color.");
+      for(const id of ids.slice(a-1,b))if(color===null)edits.delete(id);else edits.set(id,color);
+      update();
+    }
+    btn(controls,"Paint bulbs",()=>edit(pick.value));
+    btn(controls,"Darken bulbs",()=>edit("#000000"));
+    btn(controls,"Restore pattern",()=>edit(null));
+    const count=note(advanced,"");
+    strip=el(advanced,"div","","row");
+    drawStrip=frame=>{
+      strip.replaceChildren();
+      count.textContent=edits.size+" edited · tap a bulb to select its position";
+      indices().forEach((id,i)=>{
+        const button=btn(strip,String(i+1),()=>{first.value=last.value=i+1;});
+        button.title="House bulb "+id;
+        const dot=el(button,"canvas");dot.width=dot.height=16;
+        const ctx=dot.getContext("2d");ctx.fillStyle=hex(frame[id-1]);ctx.fillRect(0,0,16,16);
+        button.classList.toggle("accent",edits.has(id));
+      });
+    };
+    advanced.ontoggle=()=>{if(advanced.open)update();};
+  }
   const motion=panel(studio,"3 · Fine-tune the lights");
   const brightness=rangeField(motion,"Brightness",saved?.brightness??old?.Brightness??128);
   const independent=field(motion,"Animate groups independently · simulation only",saved?.independent??false,"checkbox");
@@ -51,7 +94,12 @@ function designer(source){
   btn(saveRow,"Cancel",()=>render("Presets"));
   function editorData(){
     const whole=scope.value==="whole";
-    return {whole,independent:!whole&&independent.checked,mode:+mode.value,speed:+speed.value,
+    const overrides=[];
+    for(const [id,c] of [...edits].sort(([a],[b])=>a-b)){
+      const last=overrides.at(-1);
+      if(last&&last[1]+1===id&&last[2]===c)last[1]=id;else overrides.push([id,id,c]);
+    }
+    return {whole,offset:+offset.value,continuous:continuous.checked,overrides,independent:!whole&&independent.checked,mode:+mode.value,speed:+speed.value,
       brightness:+brightness.value,areas:activeBlocks().map(x=>x.read())};
   }
   function activeBlocks(){
@@ -104,6 +152,10 @@ function designer(source){
       sequence.push({p,read:()=>({color:color.value,count:Number(length.value)})});
     }
     if(area)area.steps.forEach(x=>step(x.color,x.count));else step();
+    btn(inside,"Accent lighting",()=>{
+      if(!confirm("Replace this group’s colors with warm white and Black / Off? Adjust the two bulb counts for lit and unlit spacing."))return;
+      steps.replaceChildren();sequence.length=0;step("#ffdbac",1);step("#000000",3);update();
+    });
     btn(inside,"Add color",()=>{step("#ffffff");update();});
     const remove=btn(inside,"Remove group",()=>{group.remove();update();});
     blocks.push({group,title,assignment,label,groupMotion,remove,checks,read:()=>({
@@ -122,6 +174,7 @@ function designer(source){
     independent.parentElement.hidden=whole;
     sharedMotion.hidden=!whole&&independent.checked;
     if(!legacy){
+      continuous.parentElement.hidden=whole;
       more.hidden=whole;
       const active=activeBlocks();
       const assigned=new Set(active.flatMap(x=>x.read().groups));
@@ -162,9 +215,10 @@ function designer(source){
           if(playing&&moves&&!flash)stop=animate(canvas,result,result.speed,result.brightness)||(()=>{});
           else draw(canvas,result.frame);
         }
+        if(strip?.parentElement.open)drawStrip(result.frame);
         const on=result.frame.filter(Boolean).length;
         status.textContent=result.builtin?"Exact built-in preview unavailable.":result.frame.length+" bulbs · "+on+" lit · "+
-          (result.frame.length-on)+" unlit"+(moves?" · Motion sketch only, not firmware playback":"")+
+          (result.frame.length-on)+" unlit"+(moves?" · Motion sketch only. Dark positions may move or vary by firmware.":"")+
           (flash?". Flashing disabled.":"")+(result.reason?" · Simulation only. "+result.reason:"");
         budget.textContent=result.segments+" / 30 segments · "+(result.compatible?"Within format limits. Physical behavior requires verification.":"Practice only.");
         ready=true;save.disabled=false;if(copy)copy.disabled=false;

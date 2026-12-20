@@ -31,7 +31,7 @@ test "$before" = "$(sha256sum /run/trimlight-access/status)"
 /usr/local/sbin/trimlight remote tick
 test "$before" != "$(sha256sum /run/trimlight-access/status)"
 export PYTHONPATH=/src
-env/bin/python -B -m unittest -v test_v2_pi test_v2_remote test_v2_engine test_v2_schedule
+env/bin/python -B -m unittest -v test_v2_pi test_v2_remote test_v2_engine test_v2_schedule test_v2_pi_schedule test_v2_design
 cp /src/ci-win.json /tmp/synthetic.json
 /usr/local/sbin/trimlight import </tmp/synthetic.json
 /usr/local/sbin/trimlight check

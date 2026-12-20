@@ -60,7 +60,7 @@ def permitted(member):
 
 
 def manual_read(e,s):
-    lib.require(not s["authority"] and not s["pending"] and s.get("approvedWiring")
+    lib.require(not s["pending"] and s.get("approvedWiring")
                 and s["review"], "Review and verify the controller in Settings first.")
     row,data=e.review(s)
     lib.require(manual_state(data) and digest(data)==s["review"] and

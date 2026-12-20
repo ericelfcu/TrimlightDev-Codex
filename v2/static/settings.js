@@ -150,6 +150,10 @@ function membersSettings(parent) {
     if(m.name===state.user)continue;
     const actions=row(card);
     if(state.mode==="control"&&!m.admin&&!m.disabled){
+      if(state.piScheduler&&m.liveAccess)btn(actions,m.scheduleAccess?"Revoke schedule switches":"Allow schedule switches",()=>{
+        if(confirm("Change permission to enable or disable future windows for "+m.name+"? Their session will end."))
+          return send("settings.scheduleAccess",{name:m.name,allow:!m.scheduleAccess,confirm:true});
+      });
       note(card,m.liveAccess?"Can operate physical lights":"Live control off");
       btn(actions,m.liveAccess?"Revoke live control":"Allow live control",()=>{
         const prompt=m.liveAccess?"Remove physical lighting access for ":"Allow physical lights, including Off, Manual and Native Timer, for ";

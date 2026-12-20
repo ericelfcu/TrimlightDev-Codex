@@ -78,6 +78,20 @@ def initial():
                 record=None, review=None, baseline=None, history=[], simulated=None)
 
 
+def pi_enabled(controller):
+    return getattr(controller, "pi_scheduler", False) is True
+
+
+def check_clock(controller):
+    check = getattr(controller,"clock_ready",None)
+    if pi_enabled(controller) and check and not check():
+        raise ScheduleError("Pi clock not synchronized. Check network time and review scheduling.")
+
+
+def binding(s):
+    return lib.revision([s["pin"], s.get("approvedWiring"), s["plan"]])
+
+
 class Engine:
     def __init__(self, directory, controller, clock=now, pause=time.sleep):
         self.root = Path(directory).absolute()
@@ -89,7 +103,10 @@ class Engine:
         self.controller, self.clock, self.pause = controller, clock, pause
         self.lock = threading.RLock()
         with self.session() as s:
-            if s["authority"] and not getattr(controller,"automation_allowed", False):
+            self.running = s["authority"]
+            if s["authority"] and not (getattr(controller,"automation_allowed", False) or
+                    pi_enabled(controller) and s.get("piApproval")==binding(s) and s["review"]
+                    and s["plan"]["owner"]=="dashboard"):
                 s.update(authority=False,held="Physical automation is locked. No schedules will run.")
                 self.note(s,s["held"])
                 self.save(s)
@@ -120,6 +137,8 @@ class Engine:
             self.db.execute("INSERT OR REPLACE INTO household VALUES(1,?)",
                             (json.dumps(s, allow_nan=False, separators=(",", ":")),))
 
+        self.running = s["authority"]
+
     def note(self, s, message):
         s["history"] = [[self.clock().isoformat(), message]] + s["history"][:499]
 
@@ -142,33 +161,50 @@ class Engine:
         return current(self, data)
 
     def approve(self, s):
-        if s["authority"] or not getattr(self.controller,"automation_allowed", False):
+        if s["authority"] or not (getattr(self.controller,"automation_allowed", False) or pi_enabled(self.controller)):
             raise ScheduleError("Already running or physical automation locked.")
         if s["pending"] or not s["record"] or not s["pin"] or s["plan"]["owner"] != "dashboard":
             raise ScheduleError("Set up and review the controller before resuming.")
-        self.review(s, True)
-        s.update(authority=True, held=None, cursor=self.clock().timestamp())
+        _, data = self.review(s, True)
+        if pi_enabled(self.controller):
+            from .platform import wiring
+            from .archives import snapshot
+            if not s.get("approvedWiring") or wiring(s,data)!=s["approvedWiring"] or not s.get("timerBackup"):
+                raise ScheduleError("Save a timer backup and verify the approved wiring first.")
+            check_clock(self.controller)
+            snapshot(self,s,"before-automation")
+            self.review(s,True)
+            s["piApproval"]=binding(s)
+        s.update(authority=True, held=None, manual=None, cursor=self.clock().timestamp())
         self.note(s, "Scheduling ownership accepted")
         self.save(s)
 
     def dispatch(self, s, target, native, row, data, when=None, identity=None):
         from .platform import manual_state, wiring
         physical = getattr(self.controller, "manual_only", False)
-        valid = manual_state if physical else safe
-        if physical and (when is not None or s["authority"] or not s["pin"] or
+        valid = manual_state if physical and not s["authority"] else safe
+        if physical and s["authority"] and (target["mode"]==2 or not pi_enabled(self.controller)
+                or s.get("piApproval")!=binding(s)):
+            raise ScheduleError("Pause Pi scheduling before returning to the native timer.")
+        if physical and (not s["pin"] or
                          not s.get("approvedWiring") or wiring(s,data)!=s["approvedWiring"]):
             raise ScheduleError("Verify the selected live controller and wiring in Settings.")
         if not getattr(self.controller,"writable",True) or s["pending"] or digest(data) != s["review"] or not valid(data):
             raise ValueError("Review playback and native timers")
+        if when:
+            check_clock(self.controller)
         stamp = self.clock().timestamp()
         if not when and s["authority"]:
             last = datetime.fromtimestamp(s["cursor"], UTC)
             current = datetime.fromtimestamp(stamp, UTC)
             if current-last > timedelta(days=2) or next(events(s["plan"],last,current),None):
                 raise ScheduleError("A scheduled change is due. Refresh and check lighting before another command.")
-        if when and (not getattr(self.controller,"automation_allowed", False) or
+        if when and (not (getattr(self.controller,"automation_allowed", False) or pi_enabled(self.controller)) or
                      not s["authority"] or not 0 <= stamp - when < 60):
             raise ValueError("Event expired")
+        if when and next(events(s["plan"],datetime.fromtimestamp(when,UTC),
+                                datetime.fromtimestamp(stamp,UTC)),None):
+            raise ScheduleError("Schedule changed during verification. Check lights.")
         if stamp < s["cursor"]:
             raise ValueError("Clock moved backwards")
         # A partial adjustment retains the original pattern, even after deletion.
@@ -189,7 +225,8 @@ class Engine:
         self.note(s, "Dispatch intent " + ("scheduled" if when else "manual"))
         self.save(s)
         try:
-            result = self.controller.apply(row, data, target, native)
+            options = {"scheduled": True} if physical and when else {}
+            result = self.controller.apply(row, data, target, native, **options)
             actual = self.current(result)
             matched = actual == target
             if physical and target.get("effect")=="resume":
@@ -234,7 +271,7 @@ class Engine:
     def tick(self):
         with self.session() as s:
             if (not s["authority"] or s["pending"] or not getattr(self.controller, "writable", True)
-                    or not getattr(self.controller, "automation_allowed", False)):
+                    or not (getattr(self.controller, "automation_allowed", False) or pi_enabled(self.controller))):
                 return
             instant = self.clock()
             last = datetime.fromtimestamp(s["cursor"], UTC)
@@ -250,13 +287,17 @@ class Engine:
                     raise ValueError("Long outage")
                 due = list(events(s["plan"], last, instant))
                 if not due:
-                    if instant - last >= timedelta(minutes=1):
+                    # The database includes the photo gallery. Avoid rewriting it
+                    # every minute on SD storage. Re-scan idle time after restart.
+                    checkpoint = timedelta(hours=6) if pi_enabled(self.controller) else timedelta(minutes=1)
+                    if instant - last >= checkpoint:
                         s["cursor"] = instant.timestamp()
                         self.save(s, public=False)
                     return
                 when, rule = due[-1]
                 if len(due) > 1 or instant - when >= timedelta(minutes=1):
-                    raise ValueError("Stale")
+                    raise ScheduleError("Missed Off. Check lights and turn off manually if needed before reapproval."
+                                        if rule["identity"]=="off" else "Stale events. Review lights and approve future events again.")
                 row, data = self.review(s, True)
                 from .platform import Simulator
                 target, native = target_for(s, rule, data, isinstance(self.controller, Simulator))
@@ -264,7 +305,8 @@ class Engine:
                                                  if key == rule["identity"]), rule["identity"][:12])
                 self.note(s, "Due " + name + " " + when.isoformat())
                 self.dispatch(s, target, native, row, data, when.timestamp(), rule["identity"])
-            except Exception:
-                s.update(authority=False, held="Missed boundary, failed read or changed ownership. Check lights and timers.")
+            except Exception as exc:
+                message = str(exc) if isinstance(exc, ScheduleError) else "Missed boundary, failed read or changed ownership. Check lights and timers."
+                s.update(authority=False, held=message)
                 self.note(s, s["held"])
                 self.save(s)

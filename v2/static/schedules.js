@@ -16,11 +16,11 @@ function scheduleBoundary(rule,key) {
 function scheduleSummary(parent) {
   const enabled=state.plan.rules.filter(r=>r.enabled).length;
   const nextEvent=state.next;
-  if(!enabled)note(parent,"No enabled schedules. Your lights will stay under manual control.");
+  if(!enabled)note(parent,"No enabled app schedules.");
   else if(nextEvent){
     const when=formatTime(nextEvent.time);
     const action=nextEvent.identity==="off"?"Turn lights off":"Start "+title(nextEvent.identity);
-    el(parent,"h3",action+" · "+when);
+    el(parent,"h3",(state.authority?"":"Paused · ")+action+" · "+when);
     if(state.authority&&state.manual)note(parent,"Manual override lasts until "+when+".");
   }else note(parent,"No scheduled change in the next 370 days.");
   if(!state.authority)note(parent,"Automation is paused. Scheduled actions, including Off, will not run.");
@@ -80,6 +80,14 @@ function schedules(){
       resume.disabled=!total||!!state.pending||!!state.conflict;
       if(!total)note(card,"Enable a schedule before resuming automation.");
       if(state.pending||state.conflict)note(card,"Review controller state and resolve conflicts before resuming.");
+    }else if(state.piScheduler){
+      note(card,"To transfer scheduling to this Pi, first review and back up the controller. Only after owner approval, disable both native daily timers separately in the official app. Stop if any calendar entries exist. Select Manual or Off, then review again.");
+      btn(actions,"Review controller",()=>send("review"));
+      btn(actions,state.timerBackup?"Save another timer backup":"Back up native timers",()=>send("timerBackup",{confirm:true})).disabled=!state.verified||state.pending;
+      btn(actions,"Approve Pi scheduling",()=>{
+        const handoff=prompt("Authorize future physical changes, including switching from Off to Manual and after reboot. No immediate playback. Stop other schedulers first. Type PI OWNS LIGHTS to confirm.");
+        if(handoff==="PI OWNS LIGHTS")return send("approve",{confirm:true,handoff});
+      }).disabled=!state.timerBackup||!total||!state.verified||state.pending||state.conflict||state.controller?.daily!==0||state.controller?.calendar!==0||state.playback?.mode===2;
     }else note(card,"Physical automation is locked pending supervised acceptance.");
   }
   btn(actions,"Refresh",()=>send("state"));
@@ -113,7 +121,7 @@ function schedules(){
     el(controls,"span",rule.enabled?"Enabled":"Disabled",rule.enabled?"schedule-badge active":"schedule-badge");
     el(controls,"span","Priority "+(rule.priority||0));
     const action=rule.enabled?"Disable":"Enable";
-    if(state.admin||state.mode==="practice")btn(controls,action,()=>{
+    if(state.admin||state.mode==="practice"||state.piScheduler&&state.liveAccess&&state.scheduleAccess)btn(controls,action,()=>{
       if(confirm(action+" “"+name+"”? "+(state.authority?"This changes upcoming automatic events.":"Automation stays paused.")))
         return send("toggle",{index,enabled:!rule.enabled});
     });

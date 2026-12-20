@@ -62,6 +62,7 @@ flock -n 9
 name=trimlight.local
 if [ -L "$base/current" ]; then
     name=$(sed -n 's|^V2_ORIGIN=https://||p' "$conf/runtime")
+    if [ -e "$data/edge" ]; then as_app "$dest" upgrade-check; fi
     systemctl disable --now trimlight-https.service trimlight-v2.service
     systemctl stop trimlight-backup.timer trimlight-backup.service
     if [ -e "$data/edge" ]; then

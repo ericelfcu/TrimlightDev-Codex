@@ -17,7 +17,7 @@ import trimlight_storage as storage
 
 SCHEMA = 3
 LIMIT = 80 * 1024 * 1024
-NAME = re.compile(r"(?:before-schema-3|household)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{16}\.json")
+NAME = re.compile(r"(?:before-schema-3|household|native-rules|before-automation)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{16}\.json")
 
 
 def require(ok, reason="Invalid household archive. Use the verified original."):
@@ -60,7 +60,7 @@ def validate_state(s):
         require(isinstance(u["token"], str) and isinstance(u["hash"], str) and u["hash"])
         require(type(u["favorites"]) is list and all(type(i) is str for i in u["favorites"]))
         require(type(u.get("disabled", False)) is bool)
-        require(type(u.get("liveAccess",False)) is bool)
+        require(type(u.get("liveAccess",False)) is bool and type(u.get("scheduleAccess",False)) is bool)
         if "preferences" in u:
             from .settings import preferences
             require(type(u["preferences"]) is dict)
