@@ -273,6 +273,8 @@ def owner(s):
         return "Recovery Required"
     if s["authority"]:
         return "Raspberry Pi"
+    if s.get("isolation"):
+        return "Paused"
     if s.get("nativeChanged") or s.get("piManaged"):
         return "Transition Pending"
     if s["review"] and (s.get("playback") or {}).get("mode")==2:
@@ -281,9 +283,69 @@ def owner(s):
 
 
 def info(e,s):
-    return dict(current=s.get("nativeRead"),at=s.get("nativeReadAt"),
+    return dict(primary=bool(s.get("hostApproval")),isolated=bool(s.get("isolation")),current=s.get("nativeRead"),at=s.get("nativeReadAt"),
                 original=s.get("nativeRules"),captured=s.get("nativeCaptured"),
                 checksum=s.get("nativeChecksum"),backup=s.get("timerBackup"),
                 changed=s.get("nativeChanged",[]),proof=s.get("nativeProof",[]),
                 pending=bool(s.get("nativeIntent")),managed=bool(s.get("piManaged")),
                 window=stage(e,s),drift=drift(s) or bool(s.get("nativeBaseline") and s.get("nativeFixed")!=s["nativeBaseline"]))
+
+
+# Mode ownership is separate from the optional native-flag handoff.
+def configuration(data):
+    return lib.revision([fixed(data), data.get("daily"), data.get("calendar"), data.get("state")])
+
+
+def isolated(s,data):
+    return (manual_state(data) and type(data.get("state")) is int and data["state"]==0
+            and configuration(data)==s.get("isolation") and s.get("hostApproval")
+            and s.get("approvedWiring") and wiring(s,data)==s["approvedWiring"])
+
+
+def primary(e,s,b,user):
+    from .lighting import manual_read
+    from .scheduling import preflight
+    from .engine import binding
+    require(not s["authority"] and not s.get("piManaged") and not s.get("nativeChanged")
+            and not s.get("nativeIntent") and s.get("hostApproval") and not s["pending"],
+            "Finish recovery and designate this Pi first.")
+    require(any(r["enabled"] for r in s["plan"]["rules"]),"Enable a schedule first.")
+    preflight(s["plan"],s,False)
+    _,data=manual_read(e,s)
+    check_clock(e.controller)
+    local_date(data,e.clock(),s["plan"]["zone"])
+    require(type(data.get("state")) is int and data["state"]==0 and
+            s.get("nativeRead")==rules(data) and fixed(data)==s.get("nativeFixed"),
+            "Review controller configuration and mode again.")
+    timers=any(flags(data).values()) or bool(data["calendar"])
+    required="ISOLATION VERIFIED" if timers else "PI OWNS LIGHTS"
+    require(b.get("handoff")==required and b.get("confirm") is True,
+            "Verify Manual and Off across native boundaries before approval.")
+    s["plan"]["owner"]="dashboard"
+    s["isolation"]=configuration(data)
+    copy=archives.snapshot(e,s,"before-automation")
+    _,last=manual_read(e,s)
+    require(isolated(s,last),"Controller settings changed. Review again.")
+    check_clock(e.controller)
+    local_date(last,e.clock(),s["plan"]["zone"])
+    s.update(piApproval=binding(s),authority=True,scheduleFault=None,held=None,
+             manual=None,cursor=e.clock().timestamp())
+    e.note(s,user+" approved mode scheduling · "+required+" · "+copy)
+    e.save(s)
+
+
+def return_timer(e,s,b,user):
+    from .lighting import manual_read
+    require(s.get("isolation") and b.get("confirm") is True,"Confirm release of application authority.")
+    # Release before any network request, including a failed read or an ambiguous switch.
+    s.update(authority=False,piApproval=None,manual=None,held="Scheduling released. Verify Native Timer.")
+    e.note(s,user+" relinquished application scheduling")
+    e.save(s)
+    row,data=manual_read(e,s)
+    require(isolated(s,data),"Settings changed. Scheduling stopped. Inspect native rules.")
+    if data["switchState"]!=2:
+        if not e.dispatch(s,dict(mode=2,effect=None),None,row,data):
+            return
+    s.update(isolation=None,manual=None,scheduleFault=None,held="Native Timer confirmed. Application scheduling released.")
+    e.note(s,s["held"])
+    e.save(s)

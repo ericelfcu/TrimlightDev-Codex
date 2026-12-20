@@ -134,6 +134,14 @@ class LiveManual(unittest.TestCase):
 
     def test_phone_confirmation(self):
         self.device.pi_scheduler=True
+        self.device.clock_ready=lambda: True
+        from datetime import datetime,timezone
+        self.engine.clock=lambda:datetime(2027,1,1,16,0,tzinfo=timezone.utc)
+        self.api.data.update(state=0,currentDatetime=dict(year=27,month=1,day=1,hours=16,minutes=0,seconds=0))
+        with self.engine.session() as s:
+            s.update(hostApproval="demo",plan=dict(owner="dashboard",zone="UTC",rules=[
+                dict(identity=self.ids["CandyCane"],days=list(range(7)),start="17:00",end="23:00",enabled=True)]))
+            self.engine.save(s)
         import shutil
         from playwright.sync_api import sync_playwright, expect
         client=create(self.engine,"control").test_client()
@@ -166,7 +174,7 @@ class LiveManual(unittest.TestCase):
             page.once("dialog",lambda d:d.dismiss())
             button("Switch to Manual").click()
             self.assertFalse(self.api.writes)
-            page.on("dialog",lambda d:d.accept())
+            page.on("dialog",lambda d:d.accept("ISOLATION VERIFIED") if d.type=="prompt" else d.accept())
             button("Switch to Manual").click()
             expect(button("Apply Preset")).to_be_visible()
             self.assertEqual(self.api.writes,[("mode",1)])
@@ -177,11 +185,19 @@ class LiveManual(unittest.TestCase):
             expect(button("Switch to Manual")).to_be_visible()
             self.assertEqual([w[0] for w in self.api.writes],["mode","preview","mode"])
             button("Schedules").click()
+            page.get_by_text("Advanced · Native schedule details",exact=False).click()
             expect(page.get_by_text("Daily slot 0",exact=True)).to_be_visible()
             button("Back up native timers").click()
             expect(button("Create new baseline")).to_be_visible()
             expect(button("Approve Pi scheduling")).to_be_disabled()
             expect(button("Review disable")).to_have_count(0)
+            button("Enable Application Scheduling").click()
+            button("Pause Application Scheduling").click()
+            button("Resume Application Scheduling").click()
+            expect(button("Pause Application Scheduling")).to_be_visible()
+            button("Return to Native Timer").click()
+            expect(button("Enable Application Scheduling")).to_be_visible()
+            self.assertEqual(len(self.api.writes),3)
             button("Settings").click()
             page.get_by_text("Household members",exact=True).click()
             button("Allow live control").click()

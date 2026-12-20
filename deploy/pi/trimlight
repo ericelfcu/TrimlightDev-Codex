@@ -64,7 +64,12 @@ case "${1:-}" in
         shift
         install -d -o root -g trimlight-v2 -m2750 /run/trimlight-access
         exec /usr/bin/python3 -I -B deploy/pi/access.py "$@" ;;
-    configure-install) configure "${2:-trimlight.local}" observe ;;
+    configure-install)
+        if [ "${3:-}" = control ] && service authorized; then
+            configure "${2:-trimlight.local}" control
+        else
+            configure "${2:-trimlight.local}" observe
+        fi ;;
     import)
         [ ! -e "$data/edge" ] || { echo 'Destination exists. No overwrite.'; exit 1; }
         service import
@@ -75,6 +80,7 @@ case "${1:-}" in
         service check
         stop
         configure "$(host)" observe
+        service release
         env -i PATH="$PATH" "$base/env/bin/python" -E -s -B -m v2 enroll
         echo 'Encrypted. Start observation explicitly.' ;;
     observe)
@@ -84,13 +90,27 @@ case "${1:-}" in
     control)
         [ "$(sed -n 's/^MODE=//p' "$conf/runtime")" = observe ] || exit 1
         service ready
-        printf 'Stop Windows and all other writers. Type WINDOWS STOPPED to enable manual control: '
-        read -r reply
-        [ "$reply" = 'WINDOWS STOPPED' ] && [ -t 0 ] || exit 1
-        stop
-        service ready
+        if ! service authorized; then
+            printf 'Stop Windows and all other writers. Type DESIGNATE PI to authorize this board: '
+            read -r reply
+            [ "$reply" = 'DESIGNATE PI' ] && [ -t 0 ] || exit 1
+            stop
+            service designate
+        else
+            stop
+            service ready
+        fi
         configure "$(host)" control
         start ;;
+    release)
+        [ -t 0 ] || exit 1
+        printf 'Pause scheduling and stop all writers. Type RELEASE PI to transfer manual control: '
+        read -r reply
+        [ "$reply" = 'RELEASE PI' ] || exit 1
+        stop
+        configure "$(host)" observe
+        service release
+        echo "Pi stopped. Verify before starting Windows." ;;
     stop)
         systemctl disable --now trimlight-https.service trimlight-v2.service
         configure "$(host)" observe ;;

@@ -220,3 +220,129 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(native.payload(data,0,False,utc,"America/Chicago")["currentDate"],dict(month=12,day=31))
         with self.assertRaises(ValueError):
             native.payload(data,0,False,utc.replace(hour=6,minute=0),"America/Chicago")
+
+    def enable_primary(self):
+        self.step("switch",target=2,confirm=True)
+        self.step("review")
+        self.consent=dict(confirm=True,handoff="ISOLATION VERIFIED")
+        self.step("primary",400,**self.consent)
+        with self.engine.session() as s:
+            s["hostApproval"]="synthetic-pi"
+            self.engine.save(s)
+        self.login("control")
+        self.step("primary",400,**self.handoff)
+        self.step("primary",**self.consent)
+        self.assertTrue(self.engine.running)
+        self.api.log.clear()
+
+    def boundary(self,hour):
+        self.now=self.now.replace(hour=hour,minute=0)
+        self.engine.tick()
+        self.engine.tick()
+
+    def test_primary_timer_override_reboot_and_return(self):
+        from datetime import timedelta
+        self.enable_primary()
+        start=len(self.api.writes)
+        self.boundary(17)
+        self.assertEqual([w[0] for w in self.api.writes[start:]],["mode","preview"])
+        self.boundary(19)
+        self.login("control")
+        self.step("settings.liveAccess",name="sam",allow=True,confirm=True)
+        self.login("control","sam")
+        self.step("returnTimer",403,confirm=True)
+        self.step("activate",identity=self.ids["Nebraska"],confirm=True)
+        self.engine=Engine(self.engine.root,self.device,lambda:self.now,lambda _:None)
+        self.boundary(22)
+        self.assertEqual(len(self.api.writes),start+3)
+        self.boundary(23)
+        self.assertEqual(self.api.writes[-1],("mode",0))
+        self.now+=timedelta(days=1)
+        self.api.data["switchState"]=2
+        self.login("control")
+        self.step("review")
+        self.assertTrue(self.state["authority"])
+        self.boundary(17)
+        self.assertEqual([w[0] for w in self.api.writes[-2:]],["mode","preview"])
+        self.login("control")
+        self.step("returnTimer",confirm=True)
+        self.assertFalse(self.engine.running)
+        self.assertEqual(self.api.writes[-1],("mode",2))
+        self.boundary(23)
+        self.assertEqual(self.api.writes[-1],("mode",2))
+        self.assertEqual(self.api.data["daily"],self.original["daily"])
+        self.api._request.assert_not_called()
+
+    def test_primary_drift_pauses(self):
+        self.enable_primary()
+        before=deepcopy(self.api.writes)
+        self.api.data["daily"][0]["enable"]=False
+        self.boundary(17)
+        self.assertFalse(self.engine.running)
+        self.assertEqual(self.api.writes,before)
+
+    def test_primary_ambiguous_no_retry(self):
+        self.enable_primary()
+        self.api.mode=Mock(side_effect=TimeoutError)
+        self.boundary(17)
+        self.engine=Engine(self.engine.root,self.device,lambda:self.now,lambda _:None)
+        self.boundary(23)
+        self.assertFalse(self.engine.running)
+        self.api.mode.assert_called_once()
+        self.login("control")
+        self.assertTrue(self.state["pending"])
+
+    def test_primary_pause_resume_and_timer_off(self):
+        self.enable_primary()
+        self.step("pause")
+        self.step("primary",**self.consent)
+        self.boundary(17)
+        self.api.data["switchState"]=2
+        self.boundary(23)
+        self.assertEqual(self.api.writes[-1],("mode",0))
+        self.assertTrue(self.engine.running)
+        self.api._request.assert_not_called()
+
+    def test_failed_release_cannot_reclaim(self):
+        self.enable_primary()
+        self.boundary(17)
+        self.login("control")
+        self.api.mode=Mock(side_effect=TimeoutError)
+        self.step("returnTimer",confirm=True)
+        self.assertTrue(self.state["pending"])
+        self.assertFalse(self.state["authority"])
+        self.engine=Engine(self.engine.root,self.device,lambda:self.now,lambda _:None)
+        self.boundary(23)
+        self.api.mode.assert_called_once()
+
+    def test_racing_manual_transition(self):
+        self.enable_primary()
+        def race(device,mode):
+            self.api.data.update(switchState=mode)
+            self.api.data["currentEffect"]["brightness"]=77
+        self.api.mode=Mock(side_effect=race)
+        self.api.preview=Mock()
+        self.boundary(17)
+        self.api.preview.assert_not_called()
+        self.api.mode.assert_called_once()
+        self.assertFalse(self.engine.running)
+
+    def test_primary_second_read_and_stale_resume(self):
+        self.enable_primary()
+        self.api.data["switchState"]=0
+        self.step("resumeNow",400,identity="off",confirm=True)
+        first=deepcopy(self.api.data)
+        self.api.read=Mock(side_effect=[first,dict(first,switchState=2)])
+        self.boundary(17)
+        self.assertFalse(self.engine.running)
+        self.assertFalse(self.api.writes)
+
+    def test_primary_offline_missed_off(self):
+        self.enable_primary()
+        self.boundary(17)
+        self.api.read=Mock(side_effect=TimeoutError)
+        self.boundary(23)
+        self.assertEqual(self.api.read.call_count,3)
+        self.login("control")
+        self.assertIn("Off unconfirmed",self.state["scheduleFault"])
+        self.assertFalse(self.engine.running)

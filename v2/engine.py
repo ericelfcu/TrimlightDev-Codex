@@ -89,7 +89,7 @@ def check_clock(controller):
 
 
 def binding(s):
-    return lib.revision([s["pin"], s.get("approvedWiring"), s["plan"]])
+    return lib.revision([s["pin"], s.get("approvedWiring"), s["plan"], s.get("hostApproval"), s.get("isolation")])
 
 
 class Engine:
@@ -106,7 +106,7 @@ class Engine:
             self.running = s["authority"]
             if s["authority"] and not (getattr(controller,"automation_allowed", False) or
                     pi_enabled(controller) and s.get("piApproval")==binding(s) and s["review"]
-                    and s.get("piManaged") and s["plan"]["owner"]=="dashboard"):
+                    and (s.get("piManaged") or s.get("isolation") and s.get("hostApproval")) and s["plan"]["owner"]=="dashboard"):
                 s.update(authority=False,held="Physical automation is locked. No schedules will run.")
                 self.note(s,s["held"])
                 self.save(s)
@@ -147,7 +147,7 @@ class Engine:
     def note(self, s, message):
         s["history"] = [[self.clock().isoformat(), message]] + s["history"][:499]
 
-    def review(self, s, automated=False):
+    def review(self, s, automated=False, *, boundary_due=False):
         for delay in (0, 1, 3):
             if delay:
                 self.pause(delay)
@@ -157,6 +157,21 @@ class Engine:
             except (OSError, TransportFailure):
                 if delay == 3:
                     raise
+        if automated and s.get("isolation"):
+            from .native import isolated, guarded_hash
+            if not isolated(s,data) or s.get("piApproval")!=binding(s):
+                raise ScheduleError("Controller configuration or approval changed. Check lights.")
+            # Accept an outside playback change only at an approved boundary.
+            # Confirm stability and identity a second time before adopting it.
+            row,second=self.review(s)
+            if not isolated(s,second) or guarded_hash(second)!=guarded_hash(data):
+                raise ScheduleError("Competing playback change. Check lights.")
+            if s["review"]!=digest(second):
+                if not boundary_due:
+                    raise ScheduleError("Playback changed. Review again before resuming.")
+                self.note(s,"Stable external playback reviewed at scheduling boundary")
+                s.update(review=digest(second),playback=self.current(second),activeIdentity=None)
+            return row,second
         if automated and (not safe(data) or digest(data) != s["review"]):
             raise ScheduleError("Review the controller again. Playback changed or native timers are active.")
         return row, data
@@ -191,13 +206,17 @@ class Engine:
     def dispatch(self, s, target, native, row, data, when=None, identity=None):
         from .platform import manual_state, wiring
         physical = getattr(self.controller, "manual_only", False)
-        valid = manual_state if physical and not s["authority"] else safe
+        primary = physical and s["authority"] and bool(s.get("isolation"))
+        valid = manual_state if physical and (primary or not s["authority"]) else safe
         if physical and s["authority"] and (target["mode"]==2 or not pi_enabled(self.controller)
                 or s.get("piApproval")!=binding(s)):
             raise ScheduleError("Pause Pi scheduling before returning to the native timer.")
         if physical and s["authority"]:
-            from .native import fixed
-            if not s.get("piManaged") or fixed(data)!=s.get("nativeBaseline") or type(data.get("state")) is not int or data["state"]!=0:
+            from .native import fixed, isolated
+            if primary:
+                if not isolated(s,data):
+                    raise ScheduleError("Native configuration drift. Review controller.")
+            elif not s.get("piManaged") or fixed(data)!=s.get("nativeBaseline") or type(data.get("state")) is not int or data["state"]!=0:
                 raise ScheduleError("Controller settings changed. Check native timers and ownership.")
         if physical and (not s["pin"] or
                          not s.get("approvedWiring") or wiring(s,data)!=s["approvedWiring"]):
@@ -239,12 +258,15 @@ class Engine:
         self.save(s)
         try:
             options = {"scheduled": True} if physical and when else {}
+            if primary and when:
+                options["isolated"]=True
+                self.note(s,"Scheduled mode check "+str(data["switchState"])+" → "+str(target["mode"]))
             result = self.controller.apply(row, data, target, native, **options)
             actual = self.current(result)
             matched = actual == target
             if physical and target.get("effect")=="resume":
                 matched = actual["mode"]==1
-            if (not valid(result) or not matched
+            if (not valid(result) or not matched or primary and not isolated(s,result)
                     or any(result.get(k) != data.get(k) for k in ("effects","ports","daily","calendar","ic","colorOrder"))):
                 raise ValueError()
         except Exception as problem:
@@ -315,7 +337,7 @@ class Engine:
                 if len(due) > 1 or instant - when >= timedelta(minutes=1):
                     raise ScheduleError("Missed Off. Check lights and turn off manually if needed before reapproval."
                                         if rule["identity"]=="off" else "Stale events. Review lights and approve future events again.")
-                row, data = self.review(s, True)
+                row, data = self.review(s, True, boundary_due=True)
                 from .platform import Simulator
                 target, native = target_for(s, rule, data, isinstance(self.controller, Simulator))
                 name = rule.get("name") or next((n for n, key in s["record"]["identities"].items()

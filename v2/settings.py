@@ -247,6 +247,10 @@ def command(e, s, b, user, mode):
     if op in ("photo","removePhoto") and "thumbnails" in s:
         keep={image_key(p) for p in s["photos"]}
         s["thumbnails"]={k:v for k,v in s["thumbnails"].items() if k in keep}
+    if s.get("isolation") and (op=="role" or op=="password" and member["admin"]
+                               or op in ("reset","enable") and other["admin"]):
+        s.update(authority=False,piApproval=None,scheduleFault="Administrator security changed. Review and reapprove scheduling.")
+        e.note(s,s["scheduleFault"])
     if op!="colors":
         e.note(s, user+" · "+message)
     e.save(s)

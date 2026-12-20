@@ -1,5 +1,7 @@
 # Trimlight Household for Raspberry Pi 5
 
+For **0292e7e** use [Primary application scheduling](#primary-application-scheduling). The optional flag trials elsewhere in this guide are a separate alternative. Skip those trials for mode-based scheduling.
+
 For **666019d** start with [Guarded scheduling upgrade](#guarded-scheduling-upgrade). Leave native timers in charge until recovery is independently proven.
 
 For **fadf5ee** start with [Exact pattern upgrade](#exact-pattern-upgrade-from-fadf5ee) at the end.
@@ -143,7 +145,7 @@ Import-Certificate -FilePath "$HOME\Downloads\trimlight-home.cer" -CertStoreLoca
 1. Use the chosen HTTPS URL. Check **LIVE · read only** with the existing admin login. Compare accounts, groups, 18 areas, 387 bulbs, favorites, photo paths and enabled/disabled rules before controller selection.
 2. Settings → Controller and automation safety → Find controllers. Select only your own matching controller. Review state. Check name, fingerprint suffix, firmware and port ranges against Windows. Port capacity is not proof of bulb layout. Confirm **Verify controller and layout** only after checking the installation. Missing or inconsistent state is a stop condition.
 3. Record the native mode, enabled daily count and calendar entries. Keep the Windows instance stopped, close other writers and disable unattended Windows startup if configured. No cross-host lock exists. Recheck that there are no pending outcomes.
-4. In SSH run `sudo trimlight control`, read the warning and type `WINDOWS STOPPED` only if true. Check `sudo trimlight health`. This grants manual operation to approved accounts. It never takes schedule ownership. On reboot the chosen service mode persists. Without explicit Pi authority a fresh controller review is required.
+4. In SSH run `sudo trimlight control`, read the warning and type `DESIGNATE PI` only if true. Check `sudo trimlight health`. This grants manual operation to approved accounts. It never takes schedule ownership. On reboot the chosen service mode persists. Without explicit Pi authority a fresh controller review is required.
 5. Sign in again and **Review controller**. Confirm one supervised transition to Manual if needed. The prior effect may turn on. Separately activate one supported design such as CandyCane. Check readback and actual lights. Check one authorized family account, confirm access restrictions, then return explicitly to the desired mode (Native Timer for native rules). Recheck daily and calendar counts. The command guard compares complete native schedule structures. Counts alone cannot prove equality. For a full independent comparison use your read-only diagnostic snapshots before/after. Never change native schedules to make a test pass.
 6. Reboot only when safe with no pending command. Check health, sign in, review state and confirm no unintended playback. Test a phone on trusted Wi-Fi and deny access from outside the subnet. On an uncertain outcome, never replay automatically. Inspect actual lights, have an administrator review and reconcile. Do not move a pending intent to another host to clear it. No claim of native app repair.
 
@@ -281,7 +283,7 @@ sudo trimlight remote refresh
 sudo trimlight certificate | openssl x509 -noout -fingerprint -sha256
 ```
 
-3. Compare counts and fingerprint. Test https://trimlight.local and https://192.168.22.63, then the existing remote URL from cellular with Tailscale connected. Use Home → Review controller and check the selected device, mode and native counts. Stop on differences. With all other writers stopped use `sudo trimlight control`, confirm WINDOWS STOPPED only if true and run `sudo trimlight health`. Sign in again and review. Schedules remain paused by default.
+3. Compare counts and fingerprint. Test https://trimlight.local and https://192.168.22.63, then the existing remote URL from cellular with Tailscale connected. Use Home → Review controller and check the selected device, mode and native counts. Stop on differences. With all other writers stopped use `sudo trimlight control`, confirm DESIGNATE PI only if true and run `sudo trimlight health`. Sign in again and review. Schedules remain paused by default.
 
 ### Focused owner checks
 
@@ -326,7 +328,7 @@ sudo trimlight remote refresh
 sudo trimlight certificate | openssl x509 -noout -fingerprint -sha256
 ```
 
-3. Check both LAN URLs, approved remote address, certificate fingerprint, accounts, favorites, photos, 18 zones, 387 bulbs, preset and schedule counts. Review controller on Home and verify identity and original settings. With no other writers running, use `sudo trimlight control`, confirm WINDOWS STOPPED only if true, check health and sign in again. Review before any physical action.
+3. Check both LAN URLs, approved remote address, certificate fingerprint, accounts, favorites, photos, 18 zones, 387 bulbs, preset and schedule counts. Review controller on Home and verify identity and original settings. With no other writers running, use `sudo trimlight control`, confirm DESIGNATE PI only if true, check health and sign in again. Review before any physical action.
 4. To roll back, pause and reconcile first. Run from local SSH with a current protected backup. Use the previous verified reader before switching. Never force an incompatible downgrade. Retain newer data, backups and both release folders.
 
 ```sh
@@ -378,7 +380,7 @@ sudo sh "$dir/${pkg%.tar.gz}/deploy/pi/install.sh" &&
 sudo trimlight check && sudo trimlight observe && sudo trimlight health
 ```
 
-3. Stop on any failure. Verify the fingerprint and both LAN addresses, then `sudo trimlight remote refresh` if configured. Check the approved remote address. Compare household counts, photographs, overrides, presets, favorites, schedule plan and approvals. Sign in locally and Review controller. Compare mode, identity and wiring without switching modes. To restore everyday manual access only, run `sudo trimlight control`, confirm WINDOWS STOPPED only when true and run `sudo trimlight health`. Sign in again and review. Refresh after changes. Do not open a native window for ordinary operation.
+3. Stop on any failure. Verify the fingerprint and both LAN addresses, then `sudo trimlight remote refresh` if configured. Check the approved remote address. Compare household counts, photographs, overrides, presets, favorites, schedule plan and approvals. Sign in locally and Review controller. Compare mode, identity and wiring without switching modes. To restore everyday manual access only, run `sudo trimlight control`, confirm DESIGNATE PI only when true and run `sudo trimlight health`. Sign in again and review. Refresh after changes. Do not open a native window for ordinary operation.
 4. **Code rollback** requires no outstanding commands, trials, changed flags or Pi ownership. Finish J first if applicable. Close the gate, retain the current backup and use the previous verified reader. Old code cannot reconcile new native changes.
 
 ```sh
@@ -464,3 +466,58 @@ Open Presets → Edit. For another member's shared design use Duplicate to make 
 - Change the color or bulb count, move a step up or down, add or remove colors, then wait for the segment count. Disabled imported segments retain their flags and lengths. Expand a named physical zone to change its base color or layer an area pattern. An existing area effect takes precedence over the base. Add group assigns a new pattern to the selected logical area's current physical ranges. Edit assigned bulbs to change coverage. Remove the original ranges when replacing an assignment. Overlapping custom ranges are rejected.
 - For designer presets reopen the groups and individual bulb strip. For imported definitions new individual paints are saved as custom areas. Reopen that area to change its color or remove it to restore the original pattern. An independent animated area can make a design preview-only. Keep the original if an exact transfer is unavailable.
 - Save Changes retains the identifier and schedule references, including on rename. Leave visibility unchanged to keep sharing. Save as New Preset requires a new name and creates a personal variation. In-place scheduled edits require a paused scheduler, administrator confirmation and a shared, physically supported result. Check all affected windows before reapproving. Editing does not send a physical command.
+
+## Primary application scheduling
+
+This path uses operating modes. It never calls daily/save, calendar/save or delete. It does not require the official app or a native schedule disable trial. Leave the advanced native flag workflow closed. Never mix the two workflows.
+
+### Upgrade from 0292e7e
+
+1. Check `readlink /opt/trimlight-v2/current`, `sudo trimlight health`, `timedatectl`, disk space and the certificate fingerprint. Expect 0292e7e, approved True, pending False and automation locked True. Resolve any pending commands and finish any native flag restoration first. Stop other writers. Take `sudo trimlight backup` and the tested private off-device copy in section 6. Preserve the old package. Use section 1's Windows transfer block with this release's tar hash from PR #12. Skip all fresh installation and enrollment steps.
+2. In SSH install once from a clean folder. Stop on errors.
+
+```sh
+cd ~/trimlight-inbox
+read -r -p 'New tar.gz filename: ' pkg
+dir=$(mktemp -d) &&
+sha256sum -c "$pkg.sha256" &&
+tar xzf "$pkg" -C "$dir" &&
+sudo sh "$dir/${pkg%.tar.gz}/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight observe && sudo trimlight health
+```
+
+3. Compare both LAN URLs, fingerprint, counts, users, photos, presets, schedules, favorites, mappings and wiring. Run `sudo trimlight remote refresh` for an existing remote gateway. At https://trimlight.local sign in as administrator and **Review controller**. Confirm the selected device, mode and clock. In SSH run `sudo trimlight control` and type **DESIGNATE PI** once, only with Windows and other writers stopped. Run `sudo trimlight health` and review again. This approves manual access only.
+4. This designation binds to the board serial, OS machine ID, controller fingerprint and approved wiring. Missing identifiers fail closed. The same approved board can resume control after observe without retyping. Reboot normally with no shell steps. Future compatible installers using this protocol resume a running approved control service and its previously approved plan. Avoid boundaries during upgrades. Do not repeat the first-install observe step on a running authorized scheduler, as observation pauses scheduling. Check Home and history after maintenance.
+5. If hardware, wiring or controller approval changes, return authority first and release the old installation. Restore only via supported private restore tools, never by swapping live database files. Reverify, designate and approve again. Reenrollment clears host approval. Administrator credential and role changes can pause schedules. The binding guards against inadvertent transfer, not a malicious root user or a cloned board identity.
+
+### Validate modes without changing native rules
+
+[Edge OAuth 1.4.0](https://github.com/djmattyb206/TrimlightHomeAssistant/blob/4b4eff166d0dd43708a14fd9dfd6550d3df1ccbc/docs/Trimlight_Edge_API_Documentation%201.4.0%209262024.pdf) sections 4 and 5 document switchState 0 Off, 1 Manual, 2 Timer. A Timer read can contain an effect while lights are off. These definitions and observed successful mode changes do not guarantee suppression of daily or calendar boundaries, persistence across a controller power loss, or cloud freshness. The tests model mode isolation. They cannot prove firmware behavior.
+
+- **If native rules are present**, leave app scheduling paused. Record enabled times, current mode and flags via Review controller. Choose a safe interval with someone present. Before an existing native start, explicitly switch to Manual, select a visibly distinct known preset and observe it through the native start and stop. Review again after each boundary. On another occurrence leave the lights Off across those boundaries. Check actual bulbs and reported mode both times. Include applicable calendar events if any. Keep a manual Off option and avoid other writers. Return to Timer between tests if appropriate. No native rule edits or third-party app access are needed.
+- If native lighting interrupts either test, the mode changes unexpectedly, the applicable boundaries cannot be observed or the result is unclear, **do not attest isolation**. Check vendor guidance for this firmware. The alternative is the separately guarded reversible daily-flag procedure only with proven independent recovery and no calendar entries. With an interfering calendar and no supported pause there is no safe unattended alternative in this API. Do not delete it.
+- With both daily slots disabled and calendar empty, no isolation attestation is needed. Never change a flag simply to take this path.
+
+### Supervised short schedule and daily use
+
+1. In Schedules as local admin, confirm America/Chicago and forecast. Create two nonoverlapping windows with shared compatible actions, e.g. start in five minutes, end twelve minutes later, second start five minutes after the first ends. Avoid native boundaries during this first trial. Leave enough time for restart. Confirm no other scheduler writes. Review controller for scheduling. Confirm **Enable Application Scheduling** with ISOLATION VERIFIED only after actual observation above, or PI OWNS LIGHTS when no native events exist. This takes a verified private backup and authorizes future events, including after reboot. No immediate mode change. Native Timer may run until the first boundary.
+2. Start in Native Timer. At the first boundary verify Manual then the intended pattern visually, review Home and Activity history. Verify the mode and native rules. Have an authorized family member select another preset. Observe it without periodic reapplication. Reboot the Pi between boundaries after confirming no pending command. Check the override persists, the scheduled end turns off and the next window activates. Watch its end too. Compare daily and calendar entries after the exercise. If a separate authorized action put the controller in Timer, the next approved boundary can reclaim it. No continuous enforcement or immediate takeover.
+3. Pause stops future actions including Off and leaves playback alone. Resume Application Scheduling approves future boundaries again. Home's Resume Schedule explicitly applies the current winner immediately. **Return to Native Timer** relinquishes approval before attempting the mode change. Check readback and actual lights. Verify the next Pi boundary does nothing. Enable again only after explicit review. Use local HTTPS for ownership changes. Remote family access keeps its existing permissions.
+4. The worker verifies the selection, wiring, unchanged native settings, stable playback across two reads, synchronized clock and freshness. A stable external playback change is adopted only at the boundary. A changing response, failed transition or changed configuration halts scheduling. Confirmed Manual precedes effect transmission. History records the intent and readback. Acknowledgement or cloud state alone cannot certify actual bulbs.
+5. One unattempted event less than 60 seconds old can still run after restart. Multiple or stale events, loss of verification and uncertain writes pause automation. No automatic resend. If Off is unconfirmed inspect the lights immediately. Review and reconcile any outstanding command before intervening manually. Refresh Home, correct the cause and reapprove future events. No notification can be delivered by a powered-down Pi. There is no device-side transaction against a competing app between read and send.
+
+### Transfer and rollback
+
+For Windows fallback, return to Native Timer while the Pi is operational, reconcile, back up and run `sudo trimlight release`. Type RELEASE PI. Verify the Pi services are inactive and the release completed before starting Windows. Never run two writers. To return, stop Windows first and repeat observation and designation. A restored household starts paused and requires new authorization.
+
+To downgrade only after release and with a verified current backup:
+
+```sh
+old=/opt/trimlight-v2/releases/0292e7e5b75fd1ab1364e9a074d4781aed3367c0
+cd "$old" &&
+sudo -u trimlight-v2 ./env/bin/python -E -s -B -m v2.pi check &&
+sudo sh "$old/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight observe && sudo trimlight health
+```
+
+Verify household counts, addresses, remote gateway, CA, identity and readback again. The old build uses its own WINDOWS STOPPED prompt. Never downgrade to bypass a pending command.

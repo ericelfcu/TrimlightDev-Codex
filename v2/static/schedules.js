@@ -59,13 +59,41 @@ function scheduleCalendar(parent){
   }
 }
 
+function primaryControls(card,total){
+  const t=state.timers;
+  if(!state.admin||!t||!state.piScheduler||t.managed||t.pending||t.changed.length)return;
+  if(location.hostname.endsWith(".ts.net")){note(card,"Use local HTTPS for ownership changes. You can pause here.");return;}
+  if(!t.primary){note(card,"Designate the Pi once from its console before enabling application scheduling.");return;}
+  btn(card,"Review controller for scheduling",()=>send("review"));
+  if(!state.ready||!t.current||state.pending){note(card,"Review playback and resolve pending commands first.");return;}
+  const timers=t.current.calendar.length||t.current.daily.some(r=>r.enable);
+  if(!state.authority){
+    note(card,"Next boundaries can leave Native Timer automatically. No native rules are edited. Check "+state.plan.zone+" and the forecast first.");
+    if(timers)note(card,"Native rules present. First observe Manual and Off through native start and stop times. If either mode permits native changes, leave scheduling paused.");
+    btn(card,t.isolated?"Resume Application Scheduling":"Enable Application Scheduling",()=>{
+      const phrase=timers?"ISOLATION VERIFIED":"PI OWNS LIGHTS";
+      const handoff=prompt("Approve future physical actions after restart, including automatic takeover from Timer. "+
+        (timers?"Confirm you observed both Manual and Off suppress native events. ":"")+"Stop other writers. Type "+phrase);
+      if(handoff===phrase)return send("primary",{confirm:true,handoff});
+    },"accent").disabled=!total||!state.verified;
+  }
+  if(t.isolated)btn(card,"Return to Native Timer",()=>{
+    if(confirm("Release application scheduling and switch to Native Timer? Rules may turn lights on or off immediately. The Pi will not reclaim control until reapproved."))
+      return send("returnTimer",{confirm:true});
+  });
+}
+
 function nativeWizard(root,total){
   const t=state.timers;
-  const box=panel(root,"Native schedules & handoff");
+  const details=el(root,"details");
+  details.open=!!(t.checksum&&!t.isolated||t.pending||t.managed);
+  el(details,"summary","Advanced · Native schedule details and optional flag trials");
+  const box=panel(details,"Native schedules & handoff");
   const modes=["Off","Manual","Native Timer"];
   el(box,"strong",state.ownership+" · "+(modes[state.playback?.mode]||"Review needed"));
   note(box,"1 · Review the controller on your home network. Last schedule read: "+(t.at?new Date(t.at).toLocaleString():"none")+". Timezone: "+state.plan.zone+".");
   btn(box,"Review controller",()=>send("review")).disabled=!state.pin;
+  if(t.isolated){note(box,"Mode scheduling preserves native rules. Return to Native Timer before flag trials.");return;}
   if(!state.ready||!t.current){note(box,"Review again for a complete readback before continuing.");return;}
   const live=t.current;
   const clock=v=>v?String(v.hours).padStart(2,"0")+":"+String(v.minutes).padStart(2,"0"):"unknown";
@@ -131,13 +159,14 @@ function schedules(){
   const total=rules.filter(r=>r.enabled).length;
   const card=panel(root,"App automation");
   const heading=row(card);
-  el(heading,"span",state.authority?"Running":"Paused",state.authority?"schedule-badge active":"schedule-badge");
+  el(heading,"span",state.ownership==="Recovery Required"?"Recovery Required":state.authority?"Running":"Paused",state.authority?"schedule-badge active":"schedule-badge");
   el(heading,"span",total+" of "+rules.length+(rules.length===1?" schedule enabled":" schedules enabled"));
   scheduleSummary(card);
+  primaryControls(card,total);
   const actions=row(card);
   if(state.admin){
     if(state.authority){
-      btn(actions,"Pause automation",()=>{
+      btn(actions,state.mode==="practice"?"Pause automation":"Pause Application Scheduling",()=>{
         if(confirm("Pause all app schedules? Automatic Off will also stop. Current lights will remain unchanged."))return send("pause");
       });
       note(card,"Pause before editing schedules. Changing the current active window requires review.");

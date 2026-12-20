@@ -56,7 +56,7 @@ class GuardedAPI(EdgeAPI):
 
 
 def settings(data):
-    return lib.revision([data.get(k) for k in ("daily","calendar","effects","ports","colorOrder","ic")])
+    return lib.revision([data.get(k) for k in ("daily","calendar","effects","ports","colorOrder","ic","state","combinedEffect","overlayEffects","fwVersionName")])
 
 
 class Physical(Controller):
@@ -73,8 +73,8 @@ class Physical(Controller):
     def bind(self, s, save):
         self.pins = {s["pin"]} if s["pin"] else set()
 
-    def apply(self, row, data, target, native, *, scheduled=False):
-        if scheduled and (not self.pi_scheduler or not safe(data) or target["mode"] not in (0,1)):
+    def apply(self, row, data, target, native, *, scheduled=False, isolated=False):
+        if scheduled and (not self.pi_scheduler or not (manual_state(data) if isolated else safe(data)) or target["mode"] not in (0,1)):
             raise EdgeError("Unsafe scheduled transition")
         if not scheduled and self.manual_only and target["mode"] == 1 and target["effect"] != "resume" and data["switchState"] != 1:
             raise EdgeError("Explicit Manual transition required")

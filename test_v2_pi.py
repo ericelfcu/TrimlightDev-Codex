@@ -123,6 +123,30 @@ class ApplianceTests(unittest.TestCase):
             pi.restore_new(recovered,archives.read_archive(latest,False))
             self.assertEqual(pi.read_state(recovered)["record"],clean["record"])
 
+        def test_host_transfer_and_restore(self):
+            pi.restore_new(self.root,self.s)
+            engine=Engine(self.root/"edge",platform.Physical(None))
+            with engine.session() as state:
+                state.update(review="approved",reviewWiring=state["approvedWiring"],conflict=False)
+                engine.save(state)
+            real=pi.host_key
+            with patch.object(pi,"host_key",return_value="board-a"):
+                pi.designate(self.root,True)
+                approved=pi.read_state(self.root)
+                self.assertTrue(pi.authorized(approved))
+                pi.upgrade_safe(dict(approved,authority=True,isolation="verified"))
+                pi.restore_new(self.root/"restored",approved)
+                self.assertFalse(pi.authorized(pi.read_state(self.root/"restored")))
+                self.assertFalse(pi.authorized(pi.portable(approved)))
+            with patch.object(pi,"host_key",return_value="board-b"):
+                self.assertFalse(pi.authorized(approved))
+                with self.assertRaises(ValueError):
+                    pi.upgrade_safe(dict(approved,authority=True,isolation="verified"))
+            with patch.object(Path,"read_bytes",side_effect=[b"abcd0123",b"a"*32]*2):
+                self.assertNotEqual(real(approved),real(dict(approved,pin="different")))
+            pi.designate(self.root,False)
+            self.assertIsNone(pi.read_state(self.root)["hostApproval"])
+
         def test_service_restart_no_controller_requests(self):
             pi.restore_new(self.root,self.s)
             creds=self.root/"creds"
@@ -136,8 +160,10 @@ class ApplianceTests(unittest.TestCase):
                     patch.dict("sys.modules",waitress=Mock(create_server=server)), \
                     patch.object(platform,"require_live"),patch.object(pi.signal,"signal"), \
                     patch.object(pi,"threading",Mock(Event=lambda:event)):
-                for mode in ("observe","control","control"):
-                    pi.serve(self.root,mode)
+                for mode,grant in (("observe",False),("control",False),("control",True)):
+                    with patch.object(pi,"authorized",return_value=grant),patch.object(platform,"open_engine",wraps=platform.open_engine) as opened:
+                        pi.serve(self.root,mode)
+                        self.assertEqual(opened.call_args.args[1],"control" if grant else "observe")
                     self.assertFalse(pi.read_state(self.root)["authority"])
                 self.assertEqual(server.return_value.close.call_count,3)
                 self.assertEqual(server.call_args.kwargs["host"],"127.0.0.1")

@@ -77,6 +77,7 @@ def view(e,s,user,mode):
                 simulationOnly=subset("simulationOnly"),activeIdentity=active,cards=cards,
                 native=s.get("native",[]),ready=bool(s["review"]),conflict=s.get("conflict",False))
     result["ownership"]=native.owner(s)
+    result["modeScheduling"]=bool(s.get("isolation"))
     result["nativeBlocked"]=bool(s.get("nativeChanged") or s.get("nativeIntent"))
     result["scheduleFault"]=s.get("scheduleFault")
     if u["admin"] and mode!="practice":
@@ -119,6 +120,13 @@ def command(e,s,b,user,mode):
     u=s["users"][user]
     op=b["op"]
     admin=u["admin"]
+    if op in ("primary","returnTimer"):
+        if not admin or mode!="control" or not getattr(e.controller,"pi_scheduler",False) or not e.controller.writable or s.get("nativeIntent") or s["pending"]:
+            abort(403)
+        action=native.primary if op=="primary" else native.return_timer
+        return action(e,s,b,user)
+    if s.get("isolation") and (op in ("timerBackup","approve","verifyController") or op.startswith("native")):
+        abort(409)
     if op in ("nativeApply","nativePreview","nativeResolve","nativeFinish"):
         return native.command(e,s,b,user,mode)
     if s.get("nativeIntent") and op not in ("review","backup","verify","recover"):
@@ -127,7 +135,7 @@ def command(e,s,b,user,mode):
         abort(409)
     if op=="plan" and (s.get("nativeChanged") or s.get("piManaged")) and b["plan"]["zone"]!=s["nativeZone"]:
         abort(409)
-    if op=="switch" and b.get("target")==2 and (s.get("nativeChanged") or
+    if op=="switch" and b.get("target")==2 and (s.get("isolation") or s.get("nativeChanged") or
             s.get("piManaged") and not admin):
         abort(403)
     if not admin and not s["authority"] and (s.get("nativeChanged") or s.get("piManaged")) and op in ("switch","activate"):
@@ -150,6 +158,11 @@ def command(e,s,b,user,mode):
         return archives.command(e,s,b,user,mode)
     if op in ("toggle","plan","validatePlan","approve","pause","reconcile","resumeNow","timerBackup"):
         return scheduling.command(e,s,b,user,mode)
+    if op in ("disable","user") and s.get("isolation") and (s["users"].get(b.get("name"),{}).get("admin") or b.get("admin")):
+        s.update(authority=False,piApproval=None,scheduleFault="Administrator changed. Review and reapprove scheduling.")
+        e.note(s,s["scheduleFault"])
+    if op=="verifyController" and mode=="control" and s.get("hostApproval"):
+        abort(409,"Use observation and designate the Pi again after wiring changes.")
     if op=="setup":
         configure(e,s,b,mode)
     elif op=="user":
@@ -183,7 +196,12 @@ def command(e,s,b,user,mode):
         return lighting.switch(e,s,b["target"])
     elif op=="review":
         row, data=e.review(s)
-        changed=s["authority"] and digest(data)!=s["review"]
+        primary=s["authority"] and s.get("isolation")
+        stable=primary and native.isolated(s,data)
+        changed=s["authority"] and (not stable if primary else digest(data)!=s["review"])
+        if stable and digest(data)!=s["review"]:
+            s["manual"]=e.clock().timestamp()
+            e.note(s,"External playback reviewed. Next application boundary retains priority.")
         if changed:
             s.update(authority=False,held="External change. Check lights and review ownership.")
             s["scheduleFault"]=s["held"]
@@ -201,7 +219,7 @@ def command(e,s,b,user,mode):
             s["activeIdentity"]=None
         s.update(review=digest(data),playback=lighting.current(e,data),native=entries,
                  nativeRaw=data.get("effects"),conflict=not safe(data))
-        if not safe(data):
+        if not safe(data) and not stable:
             s.update(authority=False,held="Native timers or incomplete state. Physical control blocked.")
         if mode!="practice":
             native.remember(e,s,data)
@@ -352,7 +370,7 @@ def create(engine,mode,*,pi_hosts=None):
                         return response
                     if type(body.get("revision")) is not int or body["revision"]!=s["revision"]:
                         abort(409,"Another action changed this household. Refresh before trying again.")
-                    if isinstance(g.scope,tuple) and (op.startswith("native") or op in ("approve","timerBackup") and mode=="control"):
+                    if isinstance(g.scope,tuple) and (op.startswith("native") or op in ("approve","timerBackup","primary","returnTimer") and mode=="control"):
                         abort(403)
                     result=command(engine,s,body,name,mode)
                     if type(result) is dict:

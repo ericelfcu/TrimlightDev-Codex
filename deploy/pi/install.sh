@@ -60,9 +60,12 @@ as_app() {
 exec 9>/run/trimlight-admin.lock
 flock -n 9
 name=trimlight.local
+resume=observe
 if [ -L "$base/current" ]; then
     name=$(sed -n 's|^V2_ORIGIN=https://||p' "$conf/runtime")
     if [ -e "$data/edge" ]; then as_app "$dest" upgrade-check; fi
+    if grep -qx MODE=control "$conf/runtime" && systemctl is-active --quiet trimlight-v2.service &&
+        as_app "$dest" authorized; then resume=control; fi
     systemctl disable --now trimlight-https.service trimlight-v2.service
     systemctl stop trimlight-backup.timer trimlight-backup.service
     if [ -e "$data/edge" ]; then
@@ -79,8 +82,13 @@ install -m0755 deploy/pi/trimlight /usr/local/sbin/trimlight
 ln -s "$dest" "$base/current.new.$$"
 mv -Tf "$base/current.new.$$" "$base/current"
 exec 9>&-
-/usr/local/sbin/trimlight configure-install "$name"
+/usr/local/sbin/trimlight configure-install "$name" "$resume"
 systemctl daemon-reload
 systemctl enable --now trimlight-access.timer
 if [ -e "$data/edge" ]; then systemctl enable --now trimlight-backup.timer; fi
+if [ "$resume" = control ] && grep -qx MODE=control "$conf/runtime"; then
+    systemctl enable --now trimlight-v2.service trimlight-https.service
+    echo "Installed $version. Approved Pi resumed. Check sudo trimlight health."
+    exit 0
+fi
 echo "Installed $version. Services stopped. Start observation explicitly after migration and enrollment."

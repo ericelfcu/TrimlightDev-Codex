@@ -87,7 +87,7 @@ class RemoteTests(unittest.TestCase):
                 self.assertIn(value,res.headers["Set-Cookie"])
             self.assertTrue(res.json[0]["remote"]["enabled"])
             self.assertNotIn(KEY,res.text)
-        for op in ("approve","timerBackup","nativePreview","nativeApply","nativeResolve","nativeFinish"):
+        for op in ("approve","primary","returnTimer","timerBackup","nativePreview","nativeApply","nativeResolve","nativeFinish"):
             self.assertEqual(self.post(c,op,headers={"X-CSRF":res.json[1]},revision=res.json[0]["revision"]).status_code,403)
         self.assertEqual(self.post(c,url=LAN).status_code,200)
         self.assertEqual(self.post(c).status_code,200)

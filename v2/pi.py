@@ -14,6 +14,7 @@ import threading
 import subprocess
 
 import trimlight_storage as storage
+import trimlight_library as lib
 from . import archives, platform
 from .engine import Engine
 from .archives import require
@@ -57,7 +58,7 @@ def portable(original):
     if s["pin"]:
         require(not s.get("source") or s["source"]==s["pin"], "Conflicting controller references")
         s["source"]=s["pin"]
-    s.update(pin=None, authority=False, review=None, playback=None, activeIdentity=None,
+    s.update(hostApproval=None,piApproval=None,isolation=None,pin=None, authority=False, review=None, playback=None, activeIdentity=None,
              manual=None, cursor=0, baseline=None, simulated=None, devices=[], native=[],
              nativeRaw=[], approvedWiring=None, reviewWiring=None, controllerInfo=None,
              conflict=True, playbackOwner=None, held="Imported. Select and verify the controller.")
@@ -127,7 +128,7 @@ def backup(root,kind,keep=14):
     with storage.exclusive(folder/"job"):
         state=read_state(root)
         if kind=="upgrade":
-            require(not state["pending"] and not state.get("nativeIntent") and not state.get("nativeChanged") and not state.get("piManaged") and not state["authority"],"Resolve pending work before upgrade")
+            upgrade_safe(state)
         if kind=="portable":
             state=portable(state)
         stamp=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -165,6 +166,50 @@ def synchronized():
         return False
 
 
+def host_key(state):
+    """No portable authorization. Require the Pi board and OS installation."""
+    import hashlib
+    serial=Path("/sys/firmware/devicetree/base/serial-number").read_bytes().rstrip(b"\0").strip()
+    machine=Path("/etc/machine-id").read_bytes().strip()
+    require(re.fullmatch(rb"[0-9a-fA-F]{8,32}",serial) and re.fullmatch(rb"[0-9a-f]{32}",machine)
+            and state.get("pin") and state.get("approvedWiring"),"Verify Pi hardware and controller approval.")
+    return hashlib.sha256(b"pi-control-v1:"+machine+b":"+serial+b":"+state["pin"].encode()
+                          +b":"+state["approvedWiring"].encode()).hexdigest()
+
+
+def authorized(state):
+    try:
+        return bool(state.get("hostApproval")) and state["hostApproval"]==host_key(state)
+    except (OSError,ValueError,AttributeError):
+        return False
+
+
+def designate(root,enable):
+    with singleton(root):
+        state=read_state(root)
+        require(not state["pending"] and not state.get("nativeIntent") and not state["authority"]
+                and not state.get("nativeChanged") and not state.get("piManaged"),
+                "Pause schedules and reconcile before transfer.")
+        if enable:
+            require(state["review"] and state.get("reviewWiring")==state.get("approvedWiring")
+                    and not state.get("conflict"),"Review in observation first.")
+        state.update(hostApproval=host_key(state) if enable else None,piApproval=None,
+                     isolation=None,revision=state["revision"]+1)
+        path=root/"edge"/"household.sqlite"
+        with storage.exclusive(path), closing(sqlite3.connect(path)) as db:
+            db.execute("PRAGMA synchronous=FULL")
+            with db:
+                result=db.execute("UPDATE household SET body=? WHERE id=1 AND json_extract(body,'$.revision')=?",
+                                  (lib.encode(state).decode(),state["revision"]-1))
+                require(result.rowcount==1,"Household changed. Review again.")
+
+
+def upgrade_safe(state):
+    require(not state["pending"] and not state.get("nativeIntent") and not state.get("nativeChanged")
+            and not state.get("piManaged") and (not state["authority"] or
+            state.get("isolation") and authorized(state)), "Pause or reconcile before upgrade.")
+
+
 def serve(root,mode):
     from waitress import create_server
     from .web import create
@@ -179,6 +224,9 @@ def serve(root,mode):
         require(state["record"] and not state["simulated"])
         if mode=="control":
             require(state["pin"] and state.get("approvedWiring"), "Verify in observation first")
+            if not authorized(state):
+                print("Control locked. Review hardware and designate this installation.",flush=True)
+                mode="observe"
         engine=platform.open_engine(root,mode,pi_scheduler=True)
         require(not engine.controller.automation_allowed)
         engine.controller.clock_ready=synchronized
@@ -213,6 +261,12 @@ def main(args):
     root=archives.private_directory(ROOT)
     if command=="serve":
         return serve(root,os.environ["MODE"])
+    if command in ("designate","release"):
+        return designate(root,command=="designate")
+    if command=="authorized":
+        if not authorized(read_state(root)):
+            raise SystemExit(1)
+        return
     if command=="import":
         restore_new(root,portable(receive(root,sys.stdin.buffer)))
     elif command=="restore-test":
@@ -236,7 +290,7 @@ def main(args):
         return
     elif command=="upgrade-check":
         state=read_state(root)
-        require(not state["pending"] and not state.get("nativeIntent") and not state.get("nativeChanged") and not state.get("piManaged") and not state["authority"],"Pause and reconcile before upgrading")
+        upgrade_safe(state)
     elif command=="ready":
         state=read_state(root)
         require(state["pin"] and state.get("approvedWiring") and state.get("reviewWiring")==state["approvedWiring"]
