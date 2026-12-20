@@ -1,5 +1,7 @@
 # Trimlight Household for Raspberry Pi 5
 
+For **a3836bb** use [Scheduling verification upgrade](#scheduling-verification-upgrade). Start with the short supervised test.
+
 For **0292e7e** use [Primary application scheduling](#primary-application-scheduling). The optional flag trials elsewhere in this guide are a separate alternative. Skip those trials for mode-based scheduling.
 
 For **666019d** start with [Guarded scheduling upgrade](#guarded-scheduling-upgrade). Leave native timers in charge until recovery is independently proven.
@@ -521,3 +523,61 @@ sudo trimlight check && sudo trimlight observe && sudo trimlight health
 ```
 
 Verify household counts, addresses, remote gateway, CA, identity and readback again. The old build uses its own WINDOWS STOPPED prompt. Never downgrade to bypass a pending command.
+
+## Scheduling verification upgrade
+
+### What happened on December 20
+
+Both interactive and scheduled V2 switches used the same signed Edge POST device/update with switchState, same controller and credentials, same 12-second connection timeout and same device/get reads. Both used waits of 2, 1, 1 seconds, continuing only on completely unchanged old playback. A single read error stopped that loop. A successful interactive Manual switch can resume playback. A subsequent button press starts a separate reviewed request. The scheduled path checks two stable controller reads, verifies time and configuration ownership, then needs unchanged raw currentEffect across the switch before sending the effect (device/effect/preview or device/effect/view). It cannot treat resumed lighting as proof of the requested preset.
+
+ACT-03 at 17:00:08 means verification after the switch failed before Laura 1 was sent. Six elapsed seconds include API time. They do not establish whether all polls ran. Old logs cannot distinguish a stale read, cloud error, invalid mode or a competing change. The native start at 17:00 is a possible contributor. The later interactive success cannot resolve that question.
+
+The shared V2 switch sends one update. It reads up to six times after waits of 2, 1, 1, 2, 2, 2 seconds. Only unchanged previous state or transient unavailability permits another read. The 20-second verification deadline excludes write time. An in-flight read may return later and cannot authorize an effect then. Authentication failure, refusal with API error code, malformed state, unexpected mode, changed configuration or changed activation playback stop the sequence. An HTTP failure without a specific rejection code can be ambiguous. The event must still be less than a minute old before each write. ACT-02 covers mode delivery, ACT-03 mode readback, ACT-04 intervening playback, ACT-05 effect dispatch or expiry, ACT-06/07 effect readback and comparison. Activity history uses fixed labels. No write retries. A stale but consistent cloud response and a change between final read and write cannot always be detected.
+
+### Upgrade an already designated Pi
+
+1. Use local HTTPS. Pause scheduling well away from a boundary, verify actual lights and reconcile pending commands. Pausing cancels app Off. Keep other writers stopped. Confirm pending False and automation locked True. Keep a private off-device copy per section 6. Save your current release path and certificate fingerprint.
+2. Use section 1's Windows PowerShell transfer only. Use the **tar** hash from this release. In SSH substitute the downloaded filename below. Stop on any error.
+
+```sh
+cd ~/trimlight-inbox
+readlink /opt/trimlight-v2/current
+sudo trimlight check && sudo trimlight health
+sudo trimlight certificate | openssl x509 -noout -fingerprint -sha256
+sudo trimlight backup
+```
+
+After checking those results and securing the backup run
+
+```sh
+pkg=trimlight-pi-REPLACE_WITH_12_DIGIT_COMMIT.tar.gz
+dir=$(mktemp -d) &&
+sha256sum -c "$pkg.sha256" &&
+tar xzf "$pkg" -C "$dir" &&
+sudo sh "$dir/${pkg%.tar.gz}/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight health
+```
+
+3. An active approved control service should resume with scheduling still paused. Compare the release, counts, both LAN URLs and certificate fingerprint. For an existing remote gateway run `sudo trimlight remote refresh` and check remote login. No migration, release of designation, credential entry or native rule edits. If services report stopped, use `sudo trimlight observe` then health, sign in and review before `sudo trimlight control` on the existing approved board. Stop on unexpected approval prompts.
+4. Review controller for scheduling. An older already reconciled incident may still show Recovery Required because its schedule alert survived reconciliation. Check the actual lights and use **Acknowledge reviewed alert** if offered. This leaves automation paused. New reconciliation clears the associated alert and retains history. Pending commands, timer changes and configuration drift still require separate resolution.
+
+### Supervised acceptance
+
+- Stay present with manual control available. Use a local administrator, synchronized clocks and the correct plan timezone. Choose 15 minutes with no native start or end within five minutes on either side. All enabled daily times count. Native calendar entries, unknown times or a daylight saving transition block testing. No current app window may be active. Avoid the 17:00 and 23:00 boundaries.
+- Start with verified Off. For example at 14:00 arrange a short app window for Laura 1 from 14:04 to 14:09, with no overlaps. Verify these are the next two effective events. Use an available interval and preserve existing rules. Start at least one minute ahead, run at least two minutes and finish within 14 minutes of approval.
+- On Schedules choose **Review controller for scheduling**, check the forecast, then **Start supervised test** and type **SUPERVISE ONCE**. No immediate change. Do not select permanent approval. Observe Manual and Laura 1 visually, compare Activity history, optionally apply another known preset manually, then verify physical Off and automatic pause. Refresh after each event. Recheck the native rule times and flags. Remove only the temporary app rule. Explicitly return to Native Timer if desired, which may change lighting immediately.
+- **Restart, pause, expiry or failure cancels remaining commands including Off.** Inspect the lights, review and reconcile before any manual fallback. Never repeat uncertain commands blindly. The test neither establishes isolation at a native boundary nor authorizes permanent operation. Keep unattended scheduling paused until the separate isolation checks above pass.
+
+### Roll back to a3836bb
+
+Pause and reconcile first. No active test or pending command may remain. Back up again. This selects the previous installed code without restoring old household data.
+
+```sh
+old=/opt/trimlight-v2/releases/a3836bb144950efc92c84af255ef6d945a9fee92
+sudo trimlight backup && cd "$old" &&
+sudo -u trimlight-v2 ./env/bin/python -E -s -B -m v2.pi check &&
+sudo sh "$old/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight health
+```
+
+Repeat the address, remote and data checks above. If validation fails stop and retain both releases and backups. Do not overwrite the live database.

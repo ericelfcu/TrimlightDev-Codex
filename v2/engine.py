@@ -89,7 +89,10 @@ def check_clock(controller):
 
 
 def binding(s):
-    return lib.revision([s["pin"], s.get("approvedWiring"), s["plan"], s.get("hostApproval"), s.get("isolation")])
+    fields=[s["pin"], s.get("approvedWiring"), s["plan"], s.get("hostApproval"), s.get("isolation")]
+    if s.get("trial"):
+        fields.append(["supervised",*(s["trial"][k] for k in ("start","stop","expires"))])
+    return lib.revision(fields)
 
 
 class Engine:
@@ -101,9 +104,15 @@ class Engine:
                 os.name != "nt" and (self.root.stat().st_uid != os.getuid() or self.root.stat().st_mode & 0o077)):
             raise PermissionError("Use a private data folder")
         self.controller, self.clock, self.pause = controller, clock, pause
+        self.trial_deadline=None
         self.lock = threading.RLock()
         with self.session() as s:
             self.running = s["authority"]
+            if s.get("trial") and s["authority"]:
+                message="Supervised test interrupted. Check lights. Automatic Off cancelled."
+                s.update(authority=False,piApproval=None,scheduleFault=message,held=message)
+                self.note(s,message)
+                self.save(s)
             if s["authority"] and not (getattr(controller,"automation_allowed", False) or
                     pi_enabled(controller) and s.get("piApproval")==binding(s) and s["review"]
                     and (s.get("piManaged") or s.get("isolation") and s.get("hostApproval")) and s["plan"]["owner"]=="dashboard"):
@@ -136,6 +145,9 @@ class Engine:
             yield s
 
     def save(self, s, public=True):
+        if not s["authority"] and s.get("trial"):
+            s.update(trial=None,piApproval=None)
+            self.trial_deadline=None
         if public:
             s["revision"] += 1
         with self.db:
@@ -166,6 +178,9 @@ class Engine:
             row,second=self.review(s)
             if not isolated(s,second) or guarded_hash(second)!=guarded_hash(data):
                 raise ScheduleError("Competing playback change. Check lights.")
+            if s.get("trial"):
+                from .native import local_date
+                local_date(second,self.clock(),s["plan"]["zone"])
             if s["review"]!=digest(second):
                 if not boundary_due:
                     raise ScheduleError("Playback changed. Review again before resuming.")
@@ -258,6 +273,13 @@ class Engine:
         self.save(s)
         try:
             options = {"scheduled": True} if physical and when else {}
+            if physical:
+                options["log"]=lambda text:self.note(s,text)
+                if when:
+                    def fresh():
+                        current=self.clock().timestamp()
+                        return 0<=current-when<60 and self.trial_valid(s,current)
+                    options["fresh"]=fresh
             if primary and when:
                 options["isolated"]=True
                 self.note(s,"Scheduled mode check "+str(data["switchState"])+" → "+str(target["mode"]))
@@ -286,6 +308,12 @@ class Engine:
                  activeIdentity=identity if target["mode"] == 1 else None)
         if when:
             s["manual"] = None
+            if s.get("trial"):
+                if target["mode"]==0:
+                    s.update(authority=False,held="Supervised Off verified. Scheduling paused.")
+                    self.note(s,s["held"])
+                else:
+                    s["trial"]["started"]=True
         label = {0:"Off", 2:"Native Timer"}.get(target["mode"],
                     "Manual mode" if target.get("effect")=="resume" else "effect")
         self.note(s, "Readback matched " + label)
@@ -302,8 +330,12 @@ class Engine:
         self.note(s, "Reviewed matching playback" if matched else "Administrator accepted different playback")
         if matched:
             s["playbackOwner"] = s["pending"].get("owner")
-        s.update(pending=None, authority=False, activeIdentity=None, held="Scheduling paused. Review ownership.")
+        s.update(pending=None, authority=False, scheduleFault=None, activeIdentity=None, held="Scheduling paused. Review ownership.")
         self.save(s)
+
+    def trial_valid(self,s,stamp):
+        return not s.get("trial") or (self.trial_deadline is not None and
+                time.monotonic()<self.trial_deadline and stamp<s["trial"]["expires"])
 
     def tick(self):
         with self.session() as s:
@@ -322,6 +354,8 @@ class Engine:
                 return
             due=[]
             try:
+                if not self.trial_valid(s,instant.timestamp()):
+                    raise ScheduleError("Supervised test expired. Off unconfirmed. Inspect lights.")
                 if instant - last > timedelta(days=2):
                     raise ScheduleError("Long outage. Off may have been missed. Check lights before reapproval.")
                 due = list(events(s["plan"], last, instant))
@@ -337,6 +371,10 @@ class Engine:
                 if len(due) > 1 or instant - when >= timedelta(minutes=1):
                     raise ScheduleError("Missed Off. Check lights and turn off manually if needed before reapproval."
                                         if rule["identity"]=="off" else "Stale events. Review lights and approve future events again.")
+                trial=s.get("trial")
+                if trial and (when.timestamp()!=trial["stop" if trial["started"] else "start"] or
+                              (rule["identity"]=="off")!=trial["started"]):
+                    raise ScheduleError("Unexpected supervised boundary. Verify lights manually.")
                 row, data = self.review(s, True, boundary_due=True)
                 from .platform import Simulator
                 target, native = target_for(s, rule, data, isinstance(self.controller, Simulator))

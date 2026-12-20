@@ -1,6 +1,6 @@
 """One-slot supervised Edge validation. No generic write or calendar mutation."""
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import os
 import stat
@@ -302,6 +302,39 @@ def isolated(s,data):
             and s.get("approvedWiring") and wiring(s,data)==s["approvedWiring"])
 
 
+def trial_window(e,s,data,b):
+    from .engine import events
+    from .scheduling import winner
+    now=e.clock()
+    zone=week.timezone(s["plan"]["zone"])
+    end=now+timedelta(minutes=15)
+    require(not data["calendar"] and not winner(s["plan"],now),
+            "Supervised testing needs an empty native calendar and no current app window.")
+    upcoming=list(events(s["plan"],now,end))
+    require(len(upcoming)>=2 and upcoming[0][1]["identity"]!="off" and upcoming[1][1]["identity"]=="off",
+            "Schedule one start followed by Off within 15 minutes.")
+    start,stop=[t for t,_ in upcoming[:2]]
+    require(start-now>=timedelta(seconds=60) and stop-start>=timedelta(minutes=2)
+            and end-stop>=timedelta(minutes=1) and b.get("times")==[t.astimezone(zone).isoformat() for t in (start,stop)],
+            "Refresh the forecast. Start at least a minute ahead, run at least two minutes and end within 14 minutes.")
+    # Treat every enabled daily edge as applicable, regardless of weekday encoding.
+    minute=now.replace(second=0,microsecond=0)-timedelta(minutes=5)
+    while minute<=end+timedelta(minutes=5):
+        civil=minute.astimezone(zone)
+        require(civil.utcoffset()==now.astimezone(zone).utcoffset(),"Avoid a clock change during testing.")
+        for row in data["daily"]:
+            if not row["enable"]:
+                continue
+            for key in ("startTime","endTime"):
+                value=row.get(key)
+                require(type(value) is dict and all(type(value.get(k)) is int and 0<=value[k]<limit
+                        for k,limit in (("hours",24),("minutes",60))),"Cannot verify native boundary times.")
+                require((value["hours"],value["minutes"])!=(civil.hour,civil.minute),
+                        "Too close to a native start or stop. Keep the full test window five minutes clear.")
+        minute+=timedelta(minutes=1)
+    return dict(start=start.timestamp(),stop=stop.timestamp(),expires=end.timestamp(),started=False)
+
+
 def primary(e,s,b,user):
     from .lighting import manual_read
     from .scheduling import preflight
@@ -318,9 +351,13 @@ def primary(e,s,b,user):
             s.get("nativeRead")==rules(data) and fixed(data)==s.get("nativeFixed"),
             "Review controller configuration and mode again.")
     timers=any(flags(data).values()) or bool(data["calendar"])
-    required="ISOLATION VERIFIED" if timers else "PI OWNS LIGHTS"
+    supervised=b["op"]=="supervise"
+    required="SUPERVISE ONCE" if supervised else "ISOLATION VERIFIED" if timers else "PI OWNS LIGHTS"
     require(b.get("handoff")==required and b.get("confirm") is True,
             "Verify Manual and Off across native boundaries before approval.")
+    if supervised:
+        require(not s.get("scheduleFault"),"Review and acknowledge the previous scheduling alert first.")
+        trial_window(e,s,data,b)
     s["plan"]["owner"]="dashboard"
     s["isolation"]=configuration(data)
     copy=archives.snapshot(e,s,"before-automation")
@@ -328,6 +365,8 @@ def primary(e,s,b,user):
     require(isolated(s,last),"Controller settings changed. Review again.")
     check_clock(e.controller)
     local_date(last,e.clock(),s["plan"]["zone"])
+    s["trial"]=trial_window(e,s,last,b) if supervised else None
+    e.trial_deadline=time.monotonic()+900 if supervised else None
     s.update(piApproval=binding(s),authority=True,scheduleFault=None,held=None,
              manual=None,cursor=e.clock().timestamp())
     e.note(s,user+" approved mode scheduling · "+required+" · "+copy)

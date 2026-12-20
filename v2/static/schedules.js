@@ -68,6 +68,20 @@ function primaryControls(card,total){
   if(!state.ready||!t.current||state.pending){note(card,"Review playback and resolve pending commands first.");return;}
   const timers=t.current.calendar.length||t.current.daily.some(r=>r.enable);
   if(!state.authority){
+    if(state.scheduleFault)btn(card,"Acknowledge reviewed alert",()=>{
+      if(confirm("I reviewed the controller and checked the actual lights. Clear the old alert and remain paused?"))return send("ackFault",{confirm:true});
+    });
+    const pair=state.weekEvents.slice(0,2);
+    note(card,"Supervised test · one start and Off only. Start 2–5 minutes from now and finish within 14 minutes. Keep five minutes clear of native boundaries on both sides of the 15-minute test. No native calendar entries.");
+    if(pair.length===2&&pair[0].identity!=="off"&&pair[1].identity==="off"){
+      const summary=title(pair[0].identity)+" · "+formatTime(pair[0].time)+" → Off "+formatTime(pair[1].time);
+      note(card,summary);
+      btn(card,"Start supervised test",()=>{
+        const handoff=prompt(summary+"\nOne physical window only. Stay present. Pause, restart or failure cancels automatic Off. No permanent approval. Type SUPERVISE ONCE");
+        if(handoff==="SUPERVISE ONCE")return send("supervise",{handoff,confirm:true,times:pair.map(x=>x.time)});
+      }).disabled=!state.verified||!!t.current.calendar.length||!!state.scheduleFault;
+    }else note(card,"Add a short schedule with Off as its next end, then refresh.");
+    el(card,"h3","Unattended operation");
     note(card,"Next boundaries can leave Native Timer automatically. No native rules are edited. Check "+state.plan.zone+" and the forecast first.");
     if(timers)note(card,"Native rules present. First observe Manual and Off through native start and stop times. If either mode permits native changes, leave scheduling paused.");
     btn(card,t.isolated?"Resume Application Scheduling":"Enable Application Scheduling",()=>{

@@ -138,9 +138,12 @@ class LiveManual(unittest.TestCase):
         from datetime import datetime,timezone
         self.engine.clock=lambda:datetime(2027,1,1,16,0,tzinfo=timezone.utc)
         self.api.data.update(state=0,currentDatetime=dict(year=27,month=1,day=1,hours=16,minutes=0,seconds=0))
+        self.api.data["calendar"]=[]
+        self.api.data["daily"][0].update(startTime=dict(hours=17,minutes=0),endTime=dict(hours=23,minutes=0))
+        self.step("review")
         with self.engine.session() as s:
             s.update(hostApproval="demo",plan=dict(owner="dashboard",zone="UTC",rules=[
-                dict(identity=self.ids["CandyCane"],days=list(range(7)),start="17:00",end="23:00",enabled=True)]))
+                dict(identity=self.ids["CandyCane"],days=list(range(7)),start="16:03",end="16:07",enabled=True)]))
             self.engine.save(s)
         import shutil
         from playwright.sync_api import sync_playwright, expect
@@ -174,7 +177,7 @@ class LiveManual(unittest.TestCase):
             page.once("dialog",lambda d:d.dismiss())
             button("Switch to Manual").click()
             self.assertFalse(self.api.writes)
-            page.on("dialog",lambda d:d.accept("ISOLATION VERIFIED") if d.type=="prompt" else d.accept())
+            page.on("dialog",lambda d:d.accept("SUPERVISE ONCE" if "SUPERVISE ONCE" in d.message else "ISOLATION VERIFIED") if d.type=="prompt" else d.accept())
             button("Switch to Manual").click()
             expect(button("Apply Preset")).to_be_visible()
             self.assertEqual(self.api.writes,[("mode",1)])
@@ -191,6 +194,10 @@ class LiveManual(unittest.TestCase):
             expect(button("Create new baseline")).to_be_visible()
             expect(button("Approve Pi scheduling")).to_be_disabled()
             expect(button("Review disable")).to_have_count(0)
+            button("Start supervised test").click()
+            expect(page.locator("main")).to_contain_text("Supervised test only")
+            button("Pause Application Scheduling").click()
+            button("Return to Native Timer").click()
             button("Enable Application Scheduling").click()
             button("Pause Application Scheduling").click()
             button("Resume Application Scheduling").click()

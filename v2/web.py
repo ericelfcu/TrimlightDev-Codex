@@ -79,6 +79,7 @@ def view(e,s,user,mode):
     result["ownership"]=native.owner(s)
     result["modeScheduling"]=bool(s.get("isolation"))
     result["nativeBlocked"]=bool(s.get("nativeChanged") or s.get("nativeIntent"))
+    result["trial"]=s.get("trial") if s["authority"] else None
     result["scheduleFault"]=s.get("scheduleFault")
     if u["admin"] and mode!="practice":
         result["timers"]=native.info(e,s)
@@ -120,11 +121,20 @@ def command(e,s,b,user,mode):
     u=s["users"][user]
     op=b["op"]
     admin=u["admin"]
-    if op in ("primary","returnTimer"):
+    if op in ("primary","supervise","returnTimer","ackFault"):
         if not admin or mode!="control" or not getattr(e.controller,"pi_scheduler",False) or not e.controller.writable or s.get("nativeIntent") or s["pending"]:
             abort(403)
-        action=native.primary if op=="primary" else native.return_timer
+        if op=="ackFault":
+            if s["authority"] or not s.get("scheduleFault") or b.get("confirm") is not True:
+                abort(409)
+            lighting.manual_read(e,s)
+            s.update(scheduleFault=None,held="Alert acknowledged. Scheduling remains paused.")
+            e.note(s,user+" acknowledged the schedule fault after review")
+            return e.save(s)
+        action=native.return_timer if op=="returnTimer" else native.primary
         return action(e,s,b,user)
+    if s["authority"] and s.get("trial") and op in ("resumeNow","toggle"):
+        abort(409)
     if s.get("isolation") and (op in ("timerBackup","approve","verifyController") or op.startswith("native")):
         abort(409)
     if op in ("nativeApply","nativePreview","nativeResolve","nativeFinish"):
@@ -370,7 +380,7 @@ def create(engine,mode,*,pi_hosts=None):
                         return response
                     if type(body.get("revision")) is not int or body["revision"]!=s["revision"]:
                         abort(409,"Another action changed this household. Refresh before trying again.")
-                    if isinstance(g.scope,tuple) and (op.startswith("native") or op in ("approve","timerBackup","primary","returnTimer") and mode=="control"):
+                    if isinstance(g.scope,tuple) and (op.startswith("native") or op in ("approve","timerBackup","primary","supervise","ackFault","returnTimer") and mode=="control"):
                         abort(403)
                     result=command(engine,s,body,name,mode)
                     if type(result) is dict:

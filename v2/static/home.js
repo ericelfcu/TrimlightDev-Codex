@@ -98,7 +98,7 @@ function livePanel(p){
       if(confirm(label+" on "+c.name+"? "+warning+" No saved rules will be edited."))return send("switch",{target,confirm:true},"Home");
     },target===0?"danger":"");
   }
-  if(state.piScheduler&&state.authority&&state.admin){
+  if(state.piScheduler&&state.authority&&state.admin&&!state.trial){
     btn(actions,"Resume Schedule",()=>{
       const name=state.currentRule==="off"?"turn the lights off":"activate "+title(state.currentRule)+" in Manual mode";
       if(confirm("Resume the current schedule and "+name+" now?"))return send("resumeNow",{confirm:true,identity:state.currentRule});
@@ -123,6 +123,7 @@ function render(target){
   const views={Home:home,Presets:library,Create:designer,Schedules:schedules,Settings:settings};
   for(const name of Object.keys(views))btn(nav,name,()=>render(name)).setAttribute("aria-current",String(name===page));
   if(state.held)note(main,state.held);
+  if(state.trial)note(main,"Supervised test only · Off due "+formatTime(new Date(state.trial.stop*1000).toISOString())+". Stay present. Restart or pause cancels automatic Off.");
   if(state.scheduleFault&&state.scheduleFault!==state.held)note(main,state.scheduleFault);
   if(state.nativeBlocked&&!state.authority)note(main,"Native timer transition incomplete. Administrator review in Schedules required.");
   if(state.mode!=="practice"&&state.pending)note(main,"Outcome uncertain. Do not repeat. Review state, check the lights and reconcile in Settings.");

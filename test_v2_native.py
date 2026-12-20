@@ -346,3 +346,206 @@ class NativeTests(unittest.TestCase):
         self.login("control")
         self.assertIn("Off unconfirmed",self.state["scheduleFault"])
         self.assertFalse(self.engine.running)
+
+    def trial_setup(self,near=False):
+        self.api.data["daily"][0]["startTime"]["hours"]=17 if near else 19
+        with self.engine.session() as s:
+            s["hostApproval"]="demo"
+            s["plan"]["rules"][0].update(start="17:02",end="17:06")
+            self.engine.save(s)
+        self.login("control")
+        self.step("review")
+        self.api.log.clear()
+        return dict(handoff="SUPERVISE ONCE",confirm=True,times=[e["time"] for e in self.state["weekEvents"][:2]])
+
+    def trial_tick(self,minute):
+        self.now=self.now.replace(hour=17,minute=minute)
+        self.api.data["currentDatetime"].update(hours=17,minutes=minute)
+        self.engine.tick()
+        self.engine.tick()
+
+    def test_trial_transient_and_late_visibility(self):
+        from trimlight_edge import EdgeError
+        self.step("supervise",**self.trial_setup())
+        old=deepcopy(self.api.data)
+        read=self.api.read
+        pending=[TimeoutError("hidden"),EdgeError("Cloud service unavailable or request refused."),old,old]
+        def delayed(device):
+            if self.api.writes and pending:
+                response=pending.pop(0)
+                if isinstance(response,Exception):
+                    raise response
+                return response
+            return read(device)
+        self.api.read=delayed
+        self.trial_tick(2)
+        self.assertEqual([x[0] for x in self.api.writes],["mode","preview"])
+        self.login("control")
+        self.assertNotIn("hidden",str(self.state["history"]))
+        self.assertIn("read 5 · verified",str(self.state["history"]))
+        self.step("toggle",409,index=0,enabled=False)
+        self.step("activate",identity=self.ids["Nebraska"],confirm=True)
+        self.trial_tick(6)
+        self.assertEqual([x[0] for x in self.api.writes],["mode","preview","preview","mode"])
+        self.assertEqual(self.api.writes[-1],("mode",0))
+        self.assertFalse(self.engine.running)
+        self.assertEqual(old["daily"],self.api.data["daily"])
+        self.api._request.assert_not_called()
+
+    def test_trial_rejects_coincident_native(self):
+        self.step("supervise",400,**self.trial_setup(True))
+        self.assertFalse(self.api.writes)
+        self.assertFalse(self.engine.running)
+
+    def test_trial_restart_stops_before_delivery(self):
+        self.step("supervise",**self.trial_setup())
+        self.engine=Engine(self.engine.root,self.device,lambda:self.now)
+        self.trial_tick(2)
+        self.assertFalse(self.api.writes)
+        self.assertFalse(self.engine.running)
+        self.login("control")
+        self.assertIn("interrupted",self.state["scheduleFault"])
+        self.step("ackFault",confirm=True)
+        self.assertIsNone(self.state["scheduleFault"])
+
+    def test_trial_expiry_and_roles(self):
+        body=self.trial_setup()
+        self.login("control","sam")
+        self.step("supervise",403,**body)
+        self.login("control")
+        self.step("supervise",400,**dict(body,times=[]))
+        self.step("supervise",**body)
+        self.engine.trial_deadline=0
+        self.trial_tick(2)
+        self.assertFalse(self.api.writes)
+        self.assertFalse(self.engine.running)
+
+    def test_coincident_off_to_manual_conflict_and_reconcile(self):
+        self.enable_primary()
+        self.api.data["switchState"]=0
+        old=deepcopy(self.api.data)
+        read=self.api.read
+        def coincident(device):
+            if self.api.writes:
+                return dict(old,switchState=2)
+            return read(device)
+        self.api.read=coincident
+        self.boundary(17)
+        self.assertEqual(self.api.writes,[("mode",1)])
+        self.login("control")
+        self.assertIn("ACT-03",self.state["scheduleFault"])
+        self.assertIn("Unexpected mode",self.state["scheduleFault"])
+        self.api.read=read
+        self.step("review")
+        self.step("reconcile",confirm=True)
+        self.assertIsNone(self.state["scheduleFault"])
+        self.assertFalse(self.state["authority"])
+        self.step("activate",identity=self.ids["CandyCane"],confirm=True)
+        self.assertEqual(self.state["ownership"],"Paused")
+
+    def test_rejection_distinct_from_delayed_exhaustion(self):
+        from trimlight_edge import EdgeError
+        self.enable_primary()
+        self.api.mode=Mock(side_effect=EdgeError("Cloud rejected request (code 100). private"))
+        self.boundary(17)
+        self.login("control")
+        self.assertIn("Request rejected",self.state["scheduleFault"])
+        self.assertNotIn("private",self.state["scheduleFault"])
+        self.api.mode.assert_called_once()
+
+    def test_old_mode_six_reads_no_resend(self):
+        self.step("supervise",**self.trial_setup())
+        self.api.mode=Mock()
+        self.api.read=Mock(wraps=self.api.read)
+        self.trial_tick(2)
+        self.assertEqual(self.api.read.call_count,8)
+        self.api.mode.assert_called_once()
+        self.assertFalse(self.api.writes)
+        self.login("control")
+        self.assertIn("unchanged prior mode",self.state["scheduleFault"])
+        self.assertTrue(self.state["pending"])
+
+    def test_scheduled_manual_skips_switch(self):
+        self.enable_primary()
+        self.api.data["switchState"]=1
+        self.boundary(17)
+        self.assertEqual([x[0] for x in self.api.writes],["preview"])
+
+    def test_expired_after_switch_no_effect(self):
+        from datetime import timedelta
+        self.enable_primary()
+        mode=self.api.mode
+        def slow(*args):
+            mode(*args)
+            self.now+=timedelta(seconds=61)
+        self.api.mode=slow
+        self.boundary(17)
+        self.assertEqual(self.api.writes,[("mode",1)])
+        self.login("control")
+        self.assertTrue(self.state["pending"])
+        self.assertIn("ACT-05",self.state["scheduleFault"])
+
+    def test_invalid_wire_response_stops_immediately(self):
+        from trimlight_edge import TransportFailure
+        self.enable_primary()
+        read=self.api.read
+        def malformed(device):
+            if self.api.writes:
+                raise TransportFailure("private",ValueError("secret"))
+            return read(device)
+        self.api.read=Mock(side_effect=malformed)
+        self.boundary(17)
+        self.assertEqual(self.api.read.call_count,3)
+        self.assertEqual(self.api.writes,[("mode",1)])
+        self.login("control")
+        self.assertNotIn("private",self.state["scheduleFault"])
+        self.assertIn("ACT-03",self.state["scheduleFault"])
+
+    def test_old_reconciled_alert(self):
+        self.trial_setup()
+        with self.engine.session() as s:
+            s.update(scheduleFault="Previous failure")
+            self.engine.save(s)
+        self.login("control")
+        self.step("ackFault",409,confirm=False)
+        self.step("ackFault",confirm=True)
+        self.assertFalse(self.state["authority"])
+        self.assertFalse(self.state["scheduleFault"])
+        self.assertFalse(self.api.writes)
+
+    def test_trial_cannot_become_unattended_by_losing_window(self):
+        self.step("supervise",**self.trial_setup())
+        with self.engine.session() as s:
+            with self.assertRaises(pi.lib.LibraryError) as error:
+                pi.upgrade_safe(s)
+            self.assertIn("Pause or reconcile",str(error.exception))
+            del s["trial"]
+            self.engine.save(s)
+        self.engine=Engine(self.engine.root,self.device,lambda:self.now)
+        self.trial_tick(2)
+        self.assertFalse(self.api.writes)
+        self.assertFalse(self.engine.running)
+
+    def test_controller_clock_drift_before_trial_boundary(self):
+        self.step("supervise",**self.trial_setup())
+        self.boundary(17)
+        self.now=self.now.replace(minute=2)
+        self.engine.tick()
+        self.assertFalse(self.api.writes)
+        self.assertFalse(self.engine.running)
+
+    def test_scheduled_off_transport_then_confirmed(self):
+        from trimlight_edge import TransportFailure
+        self.enable_primary()
+        self.boundary(17)
+        self.api.log.clear()
+        read=self.api.read
+        def recovering(device):
+            if self.api.writes and self.api.read.call_count==3:
+                raise TransportFailure("private",TimeoutError())
+            return read(device)
+        self.api.read=Mock(side_effect=recovering)
+        self.boundary(23)
+        self.assertEqual(self.api.read.call_count,4)
+        self.assertEqual(self.api.writes,[("mode",0)])
+        self.assertTrue(self.engine.running)

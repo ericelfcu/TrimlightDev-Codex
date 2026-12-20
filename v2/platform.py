@@ -2,6 +2,9 @@
 from copy import deepcopy
 import getpass
 import warnings
+import time
+from trimlight_edge import (ActivationError, BeforeDispatch, TransportFailure, stage,
+                            state_hash, clean_effect, playback, bounded, check)
 import json
 import os
 from pathlib import Path
@@ -73,7 +76,66 @@ class Physical(Controller):
     def bind(self, s, save):
         self.pins = {s["pin"]} if s["pin"] else set()
 
-    def apply(self, row, data, target, native, *, scheduled=False, isolated=False):
+    def transition(self, device, data, target, activate, log):
+        """One update. Poll only old, unchanged playback or unavailable reads."""
+        mode=target["mode"]
+        before=state_hash(data)
+        guard=settings(data)
+        expected=state_hash(dict(data,switchState=mode))
+        try:
+            self.api.mode(device,mode)
+        except Exception as exc:
+            rejected=isinstance(exc,EdgeError) and str(exc).startswith(("Cloud rejected request (code ","Authentication failed."))
+            why=("Request rejected" if rejected else "Request not dispatched" if isinstance(exc,BeforeDispatch)
+                 else "Delivery uncertain")
+            raise ActivationError("ACT-02 mode switch",exc,why+". No effect sent.",not isinstance(exc,BeforeDispatch)) from None
+        deadline=time.monotonic()+20
+        last="verification deadline"
+        for attempt,delay in enumerate((2,1,1,2,2,2),1):
+            self.pause(delay)
+            if time.monotonic()>=deadline:
+                break
+            try:
+                current=self.api.read(device)
+            except Exception as exc:
+                if isinstance(exc,BeforeDispatch):
+                    reason="read preparation failed"
+                elif isinstance(exc,OSError) or (isinstance(exc,TransportFailure) and
+                        exc.kind in ("TimeoutError","ConnectionError","OSError","HTTPException")):
+                    reason="transport or response unavailable"
+                elif isinstance(exc,EdgeError) and str(exc)=="Cloud service unavailable or request refused.":
+                    reason="cloud read unavailable"
+                elif isinstance(exc,EdgeError) and str(exc).startswith(("Authentication failed.","Cloud rejected request (code ")):
+                    reason="read rejected"
+                else:
+                    reason="invalid response, identity or configuration conflict"
+                log(f"ACT-03 read {attempt} · {reason}")
+                if reason in ("transport or response unavailable","cloud read unavailable"):
+                    last=reason
+                    continue
+                raise ActivationError("ACT-03 mode readback",exc,reason+". No effect sent.",True) from None
+            with stage("ACT-03 mode readback","Unexpected mode or changed configuration. No effect sent.",attempted=True):
+                check(manual_state(current) and settings(current)==guard,"Configuration changed")
+                if current["switchState"]!=mode:
+                    check(state_hash(current)==before,"Conflicting playback")
+                    last="unchanged prior mode"
+                    log(f"ACT-03 read {attempt} · {last}")
+                    continue
+                if mode==1 and not activate:
+                    playback(current)
+            if activate:
+                with stage("ACT-04 P4-1 playback","Manual confirmed but playback changed. No effect sent.",attempted=True):
+                    check(state_hash(current)==expected,"Playback conflict")
+            if time.monotonic()>=deadline:
+                last="late response"
+                break
+            log(f"ACT-03 read {attempt} · verified mode {mode}")
+            return current
+        raise ActivationError("ACT-03 mode readback",EdgeError(),
+                              "Verification expired · "+last+". No effect sent.",True)
+
+    def apply(self, row, data, target, native, *, scheduled=False, isolated=False,
+              log=lambda message:None, fresh=lambda:True):
         if scheduled and (not self.pi_scheduler or not (manual_state(data) if isolated else safe(data)) or target["mode"] not in (0,1)):
             raise EdgeError("Unsafe scheduled transition")
         if not scheduled and self.manual_only and target["mode"] == 1 and target["effect"] != "resume" and data["switchState"] != 1:
@@ -82,7 +144,29 @@ class Physical(Controller):
             raise EdgeError("Observation only or native timer active")
         self.api.guard = settings(data)
         try:
-            return super().apply(row, data, target, native)
+            switching=data["switchState"]!=target["mode"]
+            activate=target["mode"]==1 and target["effect"]!="resume"
+            if switching:
+                with stage("ACT-01 initial validation"):
+                    bounded(target["mode"],2)
+                    if activate:
+                        clean_effect(data["currentEffect"])
+                        if native is None:
+                            clean_effect(target["effect"])
+                        else:
+                            bounded(native,255)
+                    check(fresh(),"Event expired")
+                data=self.transition(row["id"],data,target,activate,log)
+                if not activate:
+                    return data
+            try:
+                with stage("ACT-05 freshness","Event expired. No effect sent.",attempted=switching):
+                    check(fresh(),"Event expired")
+                return super().apply(row, data, target, native)
+            except ActivationError as exc:
+                if switching:
+                    exc.attempted=True
+                raise
         finally:
             self.api.guard = None
 

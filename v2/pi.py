@@ -205,7 +205,7 @@ def designate(root,enable):
 
 
 def upgrade_safe(state):
-    require(not state["pending"] and not state.get("nativeIntent") and not state.get("nativeChanged")
+    require(not state.get("trial") and not state["pending"] and not state.get("nativeIntent") and not state.get("nativeChanged")
             and not state.get("piManaged") and (not state["authority"] or
             state.get("isolation") and authorized(state)), "Pause or reconcile before upgrade.")
 
