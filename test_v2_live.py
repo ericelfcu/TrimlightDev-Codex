@@ -215,6 +215,29 @@ class LiveManual(unittest.TestCase):
         for key in ("pin","devices","members","history","backups","accounts"):
             self.assertNotIn(key,self.state)
 
+    def test_exact_or_no_activation(self):
+        from test_v2_optimizer import accent
+        from v2.designer import decode_static
+        self.grant()
+        self.step("review")
+        self.step("switch",target=1,confirm=True)
+        self.step("create",name="Accent Override Test",draft=accent())
+        key=self.state["record"]["identities"]["Accent Override Test"]
+        self.step("activate",422,identity=key,confirm=True)
+        self.assertEqual(self.api.writes,[("mode",1)])
+        repeated=[[a+n,b+n,c] for n in range(0,387,16) for a,b,c in accent()["overrides"]]
+        self.step("create",name="Repeated detail",draft=dict(accent(),overrides=repeated))
+        key=self.state["record"]["identities"]["Repeated detail"]
+        self.step("activate",identity=key,confirm=True)
+        action,effect=self.api.writes[-1]
+        self.assertEqual(action,"preview")
+        self.assertEqual(len(effect["pixels"]),10)
+        self.assertEqual(effect["brightness"],128)
+        expected=[0,0xff0000,0xffe0a0,0]+[0xffe0a0,0,0,0]*3
+        self.assertEqual(decode_static(effect,387),(expected*25)[:387])
+        self.assertEqual(self.api.data["daily"],self.saved["daily"])
+        self.assertFalse(self.state["authority"])
+
     def test_family_controls_and_boundaries(self):
         self.grant()
         for op in ("settings.liveAccess","settings.role","settings.photo","settings.reset",

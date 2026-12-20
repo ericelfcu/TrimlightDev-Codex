@@ -52,17 +52,28 @@ function designer(source){
     btn(controls,"Darken bulbs",()=>edit("#000000"));
     btn(controls,"Restore pattern",()=>edit(null));
     const count=note(advanced,"");
-    strip=el(advanced,"div","","row");
+    strip=el(advanced,"div","","bulb-strip");
+    const mark=()=>{
+      for(const b of strip.children){
+        const n=+b.dataset.position;
+        b.setAttribute("aria-pressed",String(n>=+first.value&&n<=+last.value));
+      }
+    };
+    first.oninput=last.oninput=mark;
+    relative.onchange=()=>{first.value=last.value=1;update();};
     drawStrip=frame=>{
       strip.replaceChildren();
       count.textContent=edits.size+" edited · tap a bulb to select its position";
       indices().forEach((id,i)=>{
-        const button=btn(strip,String(i+1),()=>{first.value=last.value=i+1;});
+        const button=btn(strip,String(i+1),()=>{first.value=last.value=i+1;mark();});
+        button.dataset.position=i+1;
+        button.setAttribute("aria-label","Position "+(i+1)+" · house bulb "+id);
         button.title="House bulb "+id;
         const dot=el(button,"canvas");dot.width=dot.height=16;
         const ctx=dot.getContext("2d");ctx.fillStyle=hex(frame[id-1]);ctx.fillRect(0,0,16,16);
         button.classList.toggle("accent",edits.has(id));
       });
+      mark();
     };
     advanced.ontoggle=()=>{if(advanced.open)update();};
   }
@@ -74,7 +85,7 @@ function designer(source){
   const options=labels.map((n,i)=>[i,n]);
   const mode=select(sharedMotion,"Movement",old?.Type==="Builtin"?[[old.Mode,"Built-in "+old.Mode]]:options,saved?.mode??old?.Mode??0);
   const speed=rangeField(sharedMotion,"Speed",saved?.speed??old?.Speed??64);
-  const preview=panel(studio,"Practice preview");
+  const preview=panel(studio,"Lighting preview");
   const canvas=el(preview,"canvas");
   canvas.setAttribute("aria-label","Simulation of your selected lighting");
   const status=note(preview,"");
@@ -86,7 +97,8 @@ function designer(source){
   const reset=btn(controls,"Restart",()=>{playing=true;update();});
   const details=el(preview,"details");
   el(details,"summary","Advanced · segments and physical layout");
-  const budget=note(details,"");
+  const budget=el(preview,"strong","");
+  const encoding=note(details,"");
   for(const z of doc().zones)note(details,z.Name+" · "+z.Start+"–"+z.End+" · Count "+z.Count);
   const saveRow=row(preview);
   const save=btn(saveRow,"Save preset",()=>submit(false),"accent");
@@ -199,7 +211,7 @@ function designer(source){
       });
     }
     ready=false;save.disabled=true;if(copy)copy.disabled=true;
-    status.textContent="Checking your pattern…";budget.textContent="";
+    status.textContent="Checking your pattern…";budget.textContent=encoding.textContent="";
     const data=payload();
     lastRequest=JSON.stringify(data);
     timeout=setTimeout(async()=>{
@@ -219,8 +231,10 @@ function designer(source){
         const on=result.frame.filter(Boolean).length;
         status.textContent=result.builtin?"Exact built-in preview unavailable.":result.frame.length+" bulbs · "+on+" lit · "+
           (result.frame.length-on)+" unlit"+(moves?" · Motion sketch only. Dark positions may move or vary by firmware.":"")+
-          (flash?". Flashing disabled.":"")+(result.reason?" · Simulation only. "+result.reason:"");
-        budget.textContent=result.segments+" / 30 segments · "+(result.compatible?"Within format limits. Physical behavior requires verification.":"Practice only.");
+          (flash?". Flashing disabled.":"")+(result.reason?" · "+result.reason:"");
+        budget.textContent=result.builtin?"Built-in effect":(result.compatible?"Fits Edge":"Preview only · can still save")+" · "+result.segments+" / 30 segments";
+        encoding.textContent=result.period?"Exact repeat length "+result.period+" bulbs · "+result.literalSegments+" segments without repeating.":"";
+        preview.insertBefore(budget,status);
         ready=true;save.disabled=false;if(copy)copy.disabled=false;
       }catch(e){
         if(id!==previewId)return;
@@ -231,6 +245,7 @@ function designer(source){
   }
   registerCleanup(()=>{clearTimeout(timeout);stop();});
   studio.addEventListener("input",event=>{
+    if(event.target.closest(".bulb-strip")||strip?.parentElement.contains(event.target)&&event.target.tagName==="INPUT")return;
     if(event.target!==name&&event.target!==category&&event.target!==shared)update();
   });
   update();

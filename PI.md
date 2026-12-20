@@ -1,5 +1,7 @@
 # Trimlight Household for Raspberry Pi 5
 
+For **fadf5ee** start with [Exact pattern upgrade](#exact-pattern-upgrade-from-fadf5ee) at the end.
+
 For an existing **92d8289** household use the upgrade and acceptance section at the end of this guide. Leave the existing remote gateway enrolled.
 
 For the optional private remote gateway and the in-place upgrade from ad2c549 or fe30cf8, follow [TAILSCALE.md](TAILSCALE.md). Local-only households can leave Tailscale uninstalled.
@@ -310,3 +312,55 @@ sudo trimlight check && sudo trimlight observe
 ```
 
 Recheck HTTPS, remote status, certificate, data and controller before manual cutover. Code rollback does not restore native timer flags.
+
+## Exact pattern upgrade from fadf5ee
+
+This update does not change the household schema, enrollment, gateway, authentication or scheduling defaults. Existing saved effects are not bulk rewritten. **Do not transfer schedule ownership for this test.** Use the existing LAN SSH alias and keep the other lighting writers stopped.
+
+1. Review pending work and pause any Pi automation before maintenance. A pending result requires physical inspection, controller review and administrator reconciliation. Do not clear it by deleting a file. Follow the backup, fingerprint and transfer steps in the 92d8289 section above using this release's two hashes from PR #12. Skip fresh installation, import, certificate and Tailscale setup.
+2. Use the exact new archive from the release. From the Pi inbox the following verifies, installs and starts observation. Stop if any check fails.
+
+```sh
+cd ~/trimlight-inbox
+read -r -p 'New tar.gz filename: ' pkg
+sha256sum -c "$pkg.sha256" && tar xzf "$pkg" &&
+sudo sh "${pkg%.tar.gz}/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight observe && sudo trimlight health
+sudo trimlight remote refresh
+sudo trimlight certificate | openssl x509 -noout -fingerprint -sha256
+```
+
+3. Check both LAN URLs, approved remote address, certificate fingerprint, accounts, favorites, photos, 18 zones, 387 bulbs, preset and schedule counts. Review controller on Home and verify identity and original settings. With no other writers running, use `sudo trimlight control`, confirm WINDOWS STOPPED only if true, check health and sign in again. Review before any physical action.
+4. To roll back, pause and reconcile first. Run from local SSH with a current protected backup. Use the previous verified reader before switching. Never force an incompatible downgrade. Retain newer data, backups and both release folders.
+
+```sh
+old=/opt/trimlight-v2/releases/fadf5ee0251e65d37d02c1a96251056bbff35edf
+sudo trimlight backup && cd "$old" &&
+sudo -u trimlight-v2 ./env/bin/python -E -s -B -m v2.pi check &&
+sudo sh "$old/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight observe && sudo trimlight health
+```
+
+Recheck the gateway and household before the same explicit manual cutover. A draft saved with optimized output may report its previous segment count on older code. New drafts submitted outside the UI without the continuity field may fail old validation if the old literal encoding exceeded budget. Keep the current version and use isolated recovery if the check fails.
+
+### Encoding findings and independent verification
+
+The [mirrored Trimlight V2 OAuth API 1.4.0 guide](https://github.com/djmattyb206/TrimlightHomeAssistant/blob/4b4eff166d0dd43708a14fd9dfd6550d3df1ccbc/docs/Trimlight_Edge_API_Documentation%201.4.0%209262024.pdf) sections 4, 11 and 12 describe a custom effect with global movement (0–16), speed and brightness (0–255) and ordered pixels. Index 0–29, count 0–60, decimal RGB and disable are documented. The compiler emits only positive counts with disable false. RGB zero is intentional black. Section 18 combines stored effects at an interval. Section 26 describes lightning and snow overlays. Neither defines a spatial prefix, loop start, arbitrary overlay mask, nested repeat or per-output pattern. These limits apply to the supported format. They do not establish an absolute hardware limitation.
+
+Across three sanitized captures, 23, 38 and 23 saved definitions respectively exposed only index, count, color and disable on pixels. Positive-count enabled black appeared in all three. Sanitization may omit fields. The owner visually verified a global 1+3 cycle at 25%, 50% and 100% across 387 bulbs. Captures and software tests do not establish per-port phase, moving black behavior or independent zone effects.
+
+For a static frame the optimizer finds the shortest prefix that repeats through the installed length, allowing an incomplete final cycle. Every shorter candidate mismatches some bulb. Longer valid lists can only append to that prefix, so cannot reduce the number of constant-color runs split every 60 bulbs. Adjacent equal colors are merged before splitting. A separate cursor decoder checks generated RGB values before dimming. Tests independently enumerate all period lengths and price the runs using grouping. Movement cycles are not inferred from one still frame.
+
+- **Accent Override Test** has warm white at 5, 9, …, 385 plus red at 2 and warm white at 3. That gives 98 lit and 289 dark. Only a one-bulb suffix matches the prefix. Red at 2 never recurs. The shortest period is 386, ending in black, then bulb 387 repeats black. Both literal and minimum encoding require 196 segments. The retained draft stays editable and previewable. No activation, publication or approximation.
+- A normal 1+3 accent costs two. The same three edits explicitly repeated every 16 positions cost ten. This second design changes other bulbs and is never substituted. Use a separate variation. Older preview-only area drafts can be reopened and saved as variations when exact compression fits.
+- Selected areas can mix solid colors, black and unequal patterns. The entire resulting frame must fit. Unselected design areas start dark. Live area changes instead preserve the reviewed static frame outside the selection and require global brightness 100%. No independent physical speed, brightness or movement. Tests slice one numbered sequence at synthetic boundaries. This does not imply separate port control. Keep existing approved wiring.
+
+### Native ownership evidence
+
+Section 4 device/get lists two daily slots and a calendar (up to 60 entries). The three captures contain two daily rows each and no observed calendar entries. Section 15 device/daily/save includes enable, effectId, repetition, times, id and currentDate. A disable appears representable, but returned fields do not establish the correct date to resend, atomicity, shadow freshness or exact rollback. Sections 16–17 describe calendar save and delete without a reversible enable switch. Never delete calendar entries to simulate pausing. A successful response or switch to Manual cannot verify ownership. Keep native scheduling unless the owner can separately restore flags via the official app as described above. For future automation require vendor confirmation and reversible testing on spare hardware with exact before/after readbacks of both collections and timed observation after restart. No new schedule requests are implemented.
+
+### Focused owner acceptance
+
+- First inspect the retained preset without saving. Confirm 98 lit, 289 unlit, 196 / 30 and Preview only. Try a personal copy. Restore the three positions in the copy and check 97 lit and two segments. Check a zone-relative edit against its house number.
+- Optional supervised hardware test only with independent recovery available, no other writers, no timer boundary nearby and a known safe original mode/effect. In a **new** whole-house static design enter black ×1, red ×1, warm white ×1, black ×1, warm white ×1, black ×3, warm white ×1, black ×3, warm white ×1, black ×3. Use #FFE0A0 and 50% brightness. Verify ten segments. After explicit Manual selection confirm activation once. Check bulbs 1–4, 17–20, across the installed boundaries and 385–387 (black, red, warm white). Compare readback with visual output.
+- Restore the original reviewed effect and mode explicitly, confirm daily and calendar state, and leave Pi automation locked. Stop on uncertain results. Review and reconcile before any further action. Do not retry a write automatically.

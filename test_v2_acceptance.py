@@ -175,6 +175,41 @@ class AcceptanceTests(unittest.TestCase):
         self.assertNotIn(identity, str(self.login("guest")))
         self.assertTrue(self.login("family")["private"][identity])
 
+    def test_accent_override_archive(self):
+        from test_v2_optimizer import accent
+        from v2 import archives
+        from v2.designer import preview_data
+        self.login("family")
+        name="Accent Override Test"
+        draft=accent()
+        saved=self.step("create",name=name,draft=draft,shared=False)
+        key=saved["record"]["identities"][name]
+        self.assertIn("196",saved["simulationOnly"][key])
+        self.restart()
+        self.assertEqual(self.login("family")["designs"][key],draft)
+        self.step("create",source=name,name="Personal copy")
+        self.step("share",name=name,shared=True)
+        self.restart()
+        guest=self.login("guest")
+        self.assertEqual(guest["cards"][key]["lit"],98)
+        self.assertNotIn("Personal copy",guest["record"]["identities"])
+        self.login("family")
+        edited=self.step("edit",source="Personal copy",name="Personal copy",
+                         draft=dict(draft,overrides=[]),shared=False)
+        copy=edited["record"]["identities"]["Personal copy"]
+        self.assertNotIn(copy,edited["simulationOnly"])
+        with self.engine.session() as state:
+            path=archives.snapshot(self.engine,state,"household")
+            saved=archives.read_archive(self.engine.root/"backups"/path,True)
+        recovered=Engine(self.root.parent/"isolated",Simulator())
+        with recovered.session() as state:
+            archives.restore(recovered,state,saved)
+        with recovered.session() as state:
+            self.assertEqual(state["designs"][key],draft)
+            self.assertEqual(preview_data(state,name)["segments"],196)
+            self.assertEqual(preview_data(state,"Personal copy")["segments"],2)
+            self.assertFalse(state["authority"])
+
     def test_real_transports_are_never_automatic(self):
         from unittest.mock import Mock
         from trimlight_edge import EdgeAPI

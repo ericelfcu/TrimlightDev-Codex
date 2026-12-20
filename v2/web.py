@@ -59,9 +59,9 @@ def view(e,s,user,mode):
                 info=preview_data(s,name)
                 frame=info["frame"]
                 cards[key]=dict(colors=frame[:48],lit=sum(bool(x) for x in frame),
-                                motion=info["motion"],segments=info["segments"])
+                                motion=info["motion"],segments=info["segments"],reason=info["reason"])
             except (KeyError,ValueError,TypeError,EdgeError,IndexError):
-                cards[key]=dict(colors=[],lit=0,motion=None,segments=None)
+                cards[key]=dict(colors=[],lit=0,motion=None,segments=None,reason="Cannot verify this preset.")
     active=s.get("activeIdentity")
     if active not in permitted and not str(active).startswith("native:"):
         active=None

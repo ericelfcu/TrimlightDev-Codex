@@ -72,6 +72,7 @@ const zones=()=>doc().groups||doc().zones.map(z=>({name:z.Name,ranges:[[z.Start,
 const size=()=>Math.max(...doc().zones.map(z=>z.End));
 const identities=()=>Object.entries(state.record.identities);
 const title=id=>identities().find(([,v])=>v===id)?.[0]||state.native.find(x=>x.scheduleID===id)?.name||(id==="off"?"Off":"Unavailable");
+const previewOnly=id=>state.cards[id]?.reason||state.simulationOnly[id];
 const liveReady=()=>state.liveAccess&&state.verified&&state.ready&&!state.pending&&!state.conflict;
 const controls=()=>state.mode==="practice"?state.ready&&!state.pending&&!state.conflict:liveReady()&&state.playback?.mode===1&&!state.playback.unknown;
 function livePanel(p){
@@ -299,6 +300,11 @@ function areaControl(p,a){
     note(form,uniform?(frame[0]?"Current color "+hex(frame[0]):"Currently off"):"Mixed pattern · only this range will change.");
     const c=colorPicker(form,"Area color",last?.color||hex(frame[0]??0xffffff));
     const level=rangeField(form,"Area brightness",last?.level??255);
+    if(state.mode==="control"){
+      level.value=255;
+      level.parentElement.hidden=true;
+      note(form,"Static patterns at 100% global brightness only. Other bulbs must fit unchanged.");
+    }
     const sw=el(form,"canvas","","thumb");sw.width=300;sw.height=16;
     function paint(){
       const ctx=sw.getContext("2d");ctx.fillStyle=hex(scaleColor(parseInt(c.value.slice(1),16),+level.value));ctx.fillRect(0,0,300,16);
@@ -355,9 +361,14 @@ function home(){
       const choose=select(options,"Choose preset",identities().map(([n,id])=>[id,n]),selected);
       const use=field(options,"Override saved brightness",state.preferences.brightness!==null,"checkbox");
       const level=rangeField(options,"Preset brightness",state.preferences.brightness??255);
-      function sync(){level.parentElement.hidden=!use.checked;}
-      choose.onchange=()=>{selected=choose.value;};use.onchange=sync;sync();
-      btn(options,"Apply Preset",()=>activate(choose.value,use.checked?+level.value:undefined),"accent");
+      const action=btn(options,"Apply Preset",()=>activate(choose.value,use.checked?+level.value:undefined),"accent");
+      const warning=note(options,"");
+      function sync(){
+        level.parentElement.hidden=!use.checked;
+        action.disabled=state.mode!=="practice"&&!!previewOnly(choose.value);
+        warning.textContent=action.disabled?"Preview only · "+previewOnly(choose.value):"";
+      }
+      choose.onchange=()=>{selected=choose.value;sync();};use.onchange=sync;sync();
     }
     if(on&&!a.personal){
       if(state.mode==="control"&&a.effect.category===1&&a.effect.mode){
@@ -374,7 +385,7 @@ function home(){
   el(main,"h2","Favorites");
   const list=el(main,"div","","grid");
   for(const [n,id] of identities())if(state.favorites.includes(id)){
-    const b=btn(list,n,()=>controls()?activate(id,state.preferences.brightness??undefined):show(n),"favcard");
+    const b=btn(list,n,()=>controls()&&(state.mode==="practice"||!previewOnly(id))?activate(id,state.preferences.brightness??undefined):show(n),"favcard");
     b.setAttribute("aria-label",n);thumbnail(b,n);
   }
   if(!list.children.length){const empty=panel(list,"Make this space yours");note(empty,"Select a star in Presets for quick access here.");btn(empty,"Browse presets",()=>render("Presets"));}
@@ -415,10 +426,11 @@ function library(){
       el(p,"small",(priv?"Personal":"Shared")+" · "+(state.owners[id]||"Household")+" · "+(raw.Category||"Uncategorized"));
       thumbnail(p,name);
       note(p,(motions[card.motion]||"Controller")+" · "+card.lit+" of "+size()+" bulbs lit");
-      if(state.simulationOnly[id])note(p,state.simulationOnly[id]);
+      if(previewOnly(id))note(p,"Preview only · "+previewOnly(id));
+      else if(card.segments)el(p,"small","Fits Edge · "+card.segments+" of 30 segments");
       const r=row(p);
       btn(r,"Preview",()=>show(name));
-      if(controls()&&(!state.simulationOnly[id]||state.mode==="practice"))btn(r,"Activate",()=>activate(id,state.preferences.brightness??undefined),"accent");
+      if(controls()&&(!previewOnly(id)||state.mode==="practice"))btn(r,"Activate",()=>activate(id,state.preferences.brightness??undefined),"accent");
       btn(r,"Duplicate",()=>{const n=prompt("Name your personal copy");if(n)return send("create",{source:name,name:n});});
       if(state.admin||mine){
         btn(r,"Edit",()=>{render("Create");main.replaceChildren();designer(name);});

@@ -139,7 +139,7 @@ function schedules(){
     const p=panel(editor,index<0?"Add a schedule":"Edit schedule");
     const name=field(p,"Schedule name",rule.name||"");
     name.maxLength=64;
-    const choices=identities().filter(([,id])=>!state.private?.[id]).map(([n,id])=>[id,n]);
+    const choices=identities().filter(([,id])=>!state.private?.[id]&&(state.mode==="practice"||!previewOnly(id))).map(([n,id])=>[id,n]);
     for(const entry of state.native)if(entry.playable&&entry.scheduleID)choices.push([entry.scheduleID,"Controller · "+entry.name]);
     choices.push(["off","Turn lights off"]);
     const preset=select(p,"Action",choices,rule.identity);

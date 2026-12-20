@@ -5,7 +5,8 @@ from flask import abort
 
 import trimlight_library as lib
 from trimlight_companion import scheduled_target
-from trimlight_edge import playback, scale, paint, EdgeError
+from trimlight_edge import playback, scale, EdgeError, static_frame
+from .designer import encode_frame, static_pixels
 from trimlight_simulator import expand, pattern
 from .platform import Simulator, manual_state, wiring
 from .engine import digest
@@ -33,7 +34,13 @@ def patch_area(actual, layout, index, rgb, level, practice):
         lib.require(not effect or effect["brightness"] == 255,
                     "Set global brightness to 100% before changing a physical area.")
         lib.require(level == 255, "Independent physical brightness is unverified. Choose 100%.")
-        return paint(actual,layout,[dict(zone=index+1,color=rgb,brightness=level)])
+        total=layout[-1]["End"]
+        frame=static_frame(effect,total) if effect else [0]*total
+        zone=layout[index]
+        frame[zone["Start"]-1:zone["End"]]=[color]*zone["Count"]
+        needed=len(static_pixels(frame))
+        lib.require(needed<=30,f"Keeping other bulbs unchanged needs {needed} segments. Edge allows 30. No change sent.")
+        return encode_frame(frame,total)
     total = layout[-1]["End"]
     base = expand(effect) if effect else [0]
     frame = [scale(base[i % len(base)], effect["brightness"]) if effect else 0 for i in range(total)]

@@ -2,8 +2,8 @@
 from copy import deepcopy
 from flask import abort
 import trimlight_library as lib
-from trimlight_edge import EdgeError, compile_live, scale
-from trimlight_simulator import expand
+from trimlight_edge import EdgeError, compile_live, scale, check, clean_effect
+from trimlight_simulator import expand, pattern, validate_effect
 
 
 def visible(s, identity, user):
@@ -32,15 +32,57 @@ def repeat_unit(frame):
     return frame[:len(frame)-borders[-1]]
 
 
+def static_pixels(frame):
+    """Minimum segment count in the one repeating list representation.
+
+    Every valid list spells a prefix (or covers the full frame). Adding
+    trailing bulbs can never reduce the number of 60-bulb runs required.
+    """
+    check(frame and all(type(c) is int and 0 <= c <= 0xffffff for c in frame),
+          "Expected a nonempty RGB frame.")
+    return runs(repeat_unit(frame))
+
+
+def decode_static(effect, size):
+    """Independent cursor decoder for generated wire data, before dimming."""
+    check(type(size) is int and 1 <= size <= lib.MAX_BULBS and
+          effect["category"] == 1 and effect["mode"] == 0, "Expected a static pattern.")
+    validate_effect(effect)
+    pixels = effect["pixels"]
+    for i,pixel in enumerate(pixels):
+        check(type(pixel["index"]) is int and pixel["index"] == i and
+              pixel["disable"] is False and pixel["count"] > 0, "Invalid generated segment.")
+    output = []
+    index = 0
+    while len(output) < size:
+        pixel = pixels[index]
+        output.extend([pixel["color"]] * min(pixel["count"],size-len(output)))
+        index = (index+1) % len(pixels)
+    return output
+
+
+def encode_frame(frame, size):
+    check(len(frame) == size, "Incorrect physical bulb count.")
+    pixels = static_pixels(frame)
+    check(len(pixels) <= 30, f"Exact pattern needs {len(pixels)} segments. Edge allows 30.")
+    result = clean_effect(dict(pattern([]),pixels=pixels))
+    check(decode_static(result,size) == list(frame), "Physical pattern verification failed.")
+    return result
+
+
 def report(frame, power, mode, speed, segments, tracks, reason=""):
     if segments > 30:
-        reason += f" This frame needs {segments} segments. Edge accepts 30. Use longer color runs."
+        reason += f" Needs {segments} segments. The Edge preview API allows 30."
+        if not mode and not tracks:
+            reason += " No shorter exact whole-pattern repeat fits. Edge has no documented way to repeat just part of a pattern."
+        else:
+            reason += " Motion is kept intact. Try a separate static variation."
     return dict(frame=[scale(c, power) for c in frame], baseFrame=frame, brightness=power,
                 segments=segments, motion=mode, speed=speed, tracks=tracks,
                 compatible=not reason, reason=reason.strip())
 
 
-def compile_design(doc, draft):
+def compile_design(doc, draft, *, legacy=False):
     layout = lib.zones(doc["zones"])
     groups = doc.get("groups") or lib.initial_groups(layout)
     size = layout[-1]["End"]
@@ -113,20 +155,38 @@ def compile_design(doc, draft):
                     touched.isdisjoint(range(a,b+1)), "Check for overlapping or invalid bulb edits.")
         touched.update(range(a,b+1))
         frame[a-1:b] = [lib.color(color)]*(b-a+1)
-    if whole and not offset and not edits:
+    static = not mode and not independent
+    # Older area drafts without a continuity field used literal frames.
+    literal = legacy and not whole and "continuous" not in draft and not edits
+    if static and not literal:
+        pixels = static_pixels(frame)
+        colors = [f'#{p["color"]:06X}' for p in pixels]
+        counts = [[p["count"],False] for p in pixels]
+    elif whole and not offset and not edits:
         colors = [step["color"] for step in steps]
         counts = [[step["count"], False] for step in steps]
     else:
         # Never infer a shorter animation cycle from one visible frame.
         unit = sequence if whole and not edits else frame
-        if not mode and not independent and ("continuous" in draft or edits):
-            unit = repeat_unit(unit)
         pixels = runs(unit)
         colors = [f'#{p["color"]:06X}' for p in pixels]
         counts = [[p["count"],False] for p in pixels]
     reason = "Independent movement is simulation only. Edge needs one shared movement and speed." if independent else ""
     preview = report(frame, power, mode, speed, len(counts), tracks, reason)
     raw = dict(Type="Pattern", Colors=colors, Segments=counts, Mode=mode, Speed=speed, Brightness=power)
+    if static and literal and not preview["compatible"]:
+        best=len(static_pixels(frame))
+        if best<=30:
+            preview["reason"]=f"Older preview-only copy. Edit and save a variation for exact activation with {best} of 30 segments."
+        else:
+            preview["segments"]=best
+            preview["reason"]=report([],power,mode,speed,best,[])["reason"]
+    if static:
+        preview.update(period=sum(n for n,_ in counts), literalSegments=len(runs(frame)))
+    if static and preview["compatible"]:
+        wire = compile_live(raw,layout)
+        lib.require((wire["mode"],wire["speed"],wire["brightness"])==(mode,speed,power)
+                    and decode_static(wire,size)==frame,"Cannot verify the physical pattern.")
     if not preview["compatible"]:
         # Identity carrier for V1-shaped records. A moving targeted frame fails closed
         # in compile_live, even if the V2 simulation metadata is lost.
@@ -172,7 +232,7 @@ def preview_data(s, name):
     identity = record["identities"][name]
     draft = s.get("designs",{}).get(identity)
     if draft:
-        return compile_design(doc,draft)[1]
+        return compile_design(doc,draft,legacy=identity in s.get("simulationOnly",{}))[1]
     lib.require(not s.get("simulationOnly",{}).get(identity), "Simulation details missing. Restore a verified backup.")
     return raw_preview(doc,doc["presets"][name])
 
@@ -248,7 +308,7 @@ def design(engine,s,b,user):
             raw.update(Mode=b["mode"],Speed=b["speed"],Brightness=b["brightness"])
         data["preset"]=raw
         if draft:
-            report_data=compile_design(doc,draft)[1]
+            report_data=compile_design(doc,draft,legacy=identity in simulation)[1]
     else:
         abort(400)
     if op not in ("share","delete") and "category" in b:

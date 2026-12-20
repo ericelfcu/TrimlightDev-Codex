@@ -98,7 +98,7 @@ def validate_state(s):
     if designs:
         from .designer import compile_design
         for i, draft in designs.items():
-            _, report = compile_design(s["record"]["document"],draft)
+            _, report = compile_design(s["record"]["document"],draft,legacy=i in simulation)
             require((i in simulation) == (not report["compatible"]))
     if "archive" in s:
         center_backup.validate(s["archive"])
