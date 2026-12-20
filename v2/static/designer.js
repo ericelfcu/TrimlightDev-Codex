@@ -5,8 +5,10 @@ function designer(source){
   const identity=source&&state.record.identities[source];
   const saved=identity&&state.designs[identity], old=source&&doc().presets[source];
   const legacy=Boolean(old&&!saved);
+  const scheduled=source&&state.plan.rules.filter(r=>r.identity===identity);
   const studio=el(main,"div","","studio");
   const intro=panel(studio,source?"Edit "+source:"1 · Choose where to light");
+  if(scheduled?.length)note(intro,"Used by "+scheduled.length+" schedule(s) · "+scheduled.map(r=>r.name||r.start+"–"+r.end).join(", ")+". Only administrators can change this shared preset with automation paused. Save a new preset to leave schedules unchanged.");
   const choices=row(intro);
   const scope=legacy?null:select(choices,"Coverage",[["whole","Whole House"],["areas","Custom Areas"]],saved&&!saved.whole?"areas":"whole");
   const name=field(choices,"Preset name",source||"");
@@ -26,14 +28,16 @@ function designer(source){
   const edits=new Map();
   for(const [a,b,c] of saved?.overrides||[])for(let i=a;i<=b;i++)edits.set(i,c);
   let offset,continuous,strip,drawStrip;
-  if(!legacy){
+  if(old?.Type!=="Builtin"){
+    if(!legacy){
     offset=field(sequence,"Starting offset · shift right by bulbs",saved?.offset??0,"number");
     offset.min=0;offset.max=doc().zones.at(-1).End-1;
     continuous=field(sequence,"Continue across selected areas in bulb order",saved?.continuous,"checkbox");
     note(sequence,"Offset wraps the pattern. Unchecked restarts at each selected range.");
+    }
     const advanced=el(sequence,"details");
     el(advanced,"summary","Advanced · individual bulbs");
-    note(advanced,"Edits apply to the starting pattern, including outside selected areas. Movement can shift colors.");
+    note(advanced,"Edits change the starting pattern. Imported area effects must stay within coverage and cannot overlap another custom range. Movement can shift colors.");
     const relative=select(advanced,"Number from",[["","Whole house"],...groups.map((g,i)=>[i,g.name])],"");
     relative.setAttribute("aria-label","Number from");
     const range=row(advanced), first=field(range,"First bulb",1,"number"),last=field(range,"Through bulb",1,"number");
@@ -78,13 +82,13 @@ function designer(source){
     advanced.ontoggle=()=>{if(advanced.open)update();};
   }
   const motion=panel(studio,"3 · Fine-tune the lights");
-  const brightness=rangeField(motion,"Brightness",saved?.brightness??old?.Brightness??128);
+  const brightness=rangeField(motion,"Brightness",saved?.brightness??old?.Brightness??(legacy?255:128));
   const independent=field(motion,"Animate groups independently · simulation only",saved?.independent??false,"checkbox");
   const sharedMotion=row(motion);
   const labels=["Static","Chase forward","Chase backward","Middle out","Outside in","Stars","Breath","Comet forward","Comet backward","Comet out","Comet in","Wave forward","Wave backward","Wave out","Wave in","Strobe · preview disabled","Solid fade"];
   const options=labels.map((n,i)=>[i,n]);
-  const mode=select(sharedMotion,"Movement",old?.Type==="Builtin"?[[old.Mode,"Built-in "+old.Mode]]:options,saved?.mode??old?.Mode??0);
-  const speed=rangeField(sharedMotion,"Speed",saved?.speed??old?.Speed??64);
+  const mode=select(sharedMotion,"Movement",old?.Type==="Builtin"?[[old.Mode,"Built-in "+old.Mode]]:options,Number(saved?.mode??old?.Mode??0));
+  const speed=rangeField(sharedMotion,"Speed",saved?.speed??old?.Speed??(legacy?127:64));
   const preview=panel(studio,"Lighting preview");
   const canvas=el(preview,"canvas");
   canvas.setAttribute("aria-label","Simulation of your selected lighting");
@@ -101,16 +105,17 @@ function designer(source){
   const encoding=note(details,"");
   for(const z of doc().zones)note(details,z.Name+" · "+z.Start+"–"+z.End+" · Count "+z.Count);
   const saveRow=row(preview);
-  const save=btn(saveRow,"Save preset",()=>submit(false),"accent");
-  const copy=source&&btn(saveRow,"Save variation",()=>submit(true));
+  const save=btn(saveRow,source?"Save Changes":"Save preset",()=>submit(false),"accent");
+  const copy=source&&btn(saveRow,"Save as New Preset",()=>submit(true));
   btn(saveRow,"Cancel",()=>render("Presets"));
   function editorData(){
-    const whole=scope.value==="whole";
     const overrides=[];
     for(const [id,c] of [...edits].sort(([a],[b])=>a-b)){
       const last=overrides.at(-1);
       if(last&&last[1]+1===id&&last[2]===c)last[1]=id;else overrides.push([id,id,c]);
     }
+    if(legacy)return {name:source,definition:readDefinition(overrides)};
+    const whole=scope.value==="whole";
     return {whole,offset:+offset.value,continuous:continuous.checked,overrides,independent:!whole&&independent.checked,mode:+mode.value,speed:+speed.value,
       brightness:+brightness.value,areas:activeBlocks().map(x=>x.read())};
   }
@@ -119,7 +124,7 @@ function designer(source){
     return scope.value==="whole"?current.slice(0,1):current;
   }
   function payload(){
-    return legacy?{name:source,mode:+mode.value,speed:+speed.value,brightness:+brightness.value}:{draft:editorData()};
+    return legacy?editorData():{draft:editorData()};
   }
   function submit(variation){
     if(!ready||JSON.stringify(payload())!==lastRequest)throw Error("Wait for the updated preview before saving.");
@@ -127,7 +132,9 @@ function designer(source){
     if(!value)throw Error("Give your preset a name.");
     if(variation&&value===source)throw Error("Choose a new name for the variation.");
     if(!variation&&source!==value&&Object.hasOwn(doc().presets,value))throw Error("Choose a different preset name.");
-    return send(source&&!variation?"edit":"create",{...payload(),name:value,source,
+    const confirmSchedule=!!scheduled?.length&&!variation;
+    if(confirmSchedule&&!confirm("Update this shared preset in all "+scheduled.length+" schedules? Future events will use this version."))return;
+    return send(source&&!variation?"edit":"create",{...payload(),name:value,source,confirmSchedule,
       category:category.value.trim(),shared:variation?false:shared.checked},"Presets");
   }
   function add(area){
@@ -160,6 +167,7 @@ function designer(source){
       const r=row(p);
       const length=field(r,"Bulbs per color",count,"number");
       length.min="1";length.max="60";length.step="1";
+      moveButtons(r,p,update);
       btn(r,"Remove color",()=>{p.remove();update();});
       sequence.push({p,read:()=>({color:color.value,count:Number(length.value)})});
     }
@@ -172,11 +180,12 @@ function designer(source){
     const remove=btn(inside,"Remove group",()=>{group.remove();update();});
     blocks.push({group,title,assignment,label,groupMotion,remove,checks,read:()=>({
       name:label.value.trim(),groups:scope.value==="whole"?[]:checks.flatMap((c,i)=>c.checked?[i]:[]),
-      mode:+movement.value,speed:+pace.value,steps:sequence.filter(x=>x.p.isConnected).map(x=>x.read())})});
+      mode:+movement.value,speed:+pace.value,steps:Array.from(steps.children,p=>sequence.find(x=>x.p===p).read())})});
   }
+  let readDefinition;
   if(legacy){
-    note(sequence,"Imported colors, segment lengths, assignments and per-area effects are preserved. Only the global settings below are edited.");
     more.hidden=true;
+    readDefinition=importedEditor(areaList,old,groups,options,mode,speed,brightness,update);
   }else if(saved)saved.areas.forEach(add);else add();
   function update(){
     if(!studio.isConnected)return;
@@ -212,7 +221,8 @@ function designer(source){
     }
     ready=false;save.disabled=true;if(copy)copy.disabled=true;
     status.textContent="Checking your pattern…";budget.textContent=encoding.textContent="";
-    const data=payload();
+    let data;
+    try{data=payload();}catch(e){status.textContent=e.message;return;}
     lastRequest=JSON.stringify(data);
     timeout=setTimeout(async()=>{
       try{
@@ -235,7 +245,7 @@ function designer(source){
         budget.textContent=result.builtin?"Built-in effect":(result.compatible?"Fits Edge":"Preview only · can still save")+" · "+result.segments+" / 30 segments";
         encoding.textContent=result.period?"Exact repeat length "+result.period+" bulbs · "+result.literalSegments+" segments without repeating.":"";
         preview.insertBefore(budget,status);
-        ready=true;save.disabled=false;if(copy)copy.disabled=false;
+        ready=true;save.disabled=!!scheduled?.length&&(!state.admin||state.authority||!result.compatible||!shared.checked);if(copy)copy.disabled=false;
       }catch(e){
         if(id!==previewId)return;
         canvas.hidden=play.hidden=reset.hidden=true;
@@ -246,7 +256,146 @@ function designer(source){
   registerCleanup(()=>{clearTimeout(timeout);stop();});
   studio.addEventListener("input",event=>{
     if(event.target.closest(".bulb-strip")||strip?.parentElement.contains(event.target)&&event.target.tagName==="INPUT")return;
-    if(event.target!==name&&event.target!==category&&event.target!==shared)update();
+    if(event.target!==name&&event.target!==category)update();
   });
   update();
+}
+
+function moveButtons(parent,item,update){
+  btn(parent,"Move up",()=>{
+    if(item.previousElementSibling){item.parentNode.insertBefore(item,item.previousElementSibling);update();}
+  });
+  btn(parent,"Move down",()=>{
+    if(item.nextElementSibling){item.parentNode.insertBefore(item.nextElementSibling,item);update();}
+  });
+}
+
+// Edit the imported representation directly. Physical zone keys, dormant segments,
+// section boundaries and named colors survive a round trip without quantization.
+function importedEditor(root,old,groups,options,mode,speed,brightness,update){
+  const rgb=c=>Object.hasOwn(state.namedColors,c)?hex(state.namedColors[c]):c;
+  const original=(input,c)=>input.value.toLowerCase()===rgb(c).toLowerCase()?c:input.value;
+  function setting(out,key,input,fallback){
+    if(+input.value!==Number(out[key]??fallback))out[key]=+input.value;
+  }
+  function motion(out,m,s,b){
+    setting(out,"Mode",m,0);setting(out,"Speed",s,127);setting(out,"Brightness",b,255);
+  }
+  if(old.Type==="Builtin"){
+    note(root,"Built-in animation. The controller supplies its colors, so there are no editable color steps.");
+    const length=field(root,"Pixel length",old.PixelLen,"number");
+    const reverse=field(root,"Reverse direction",old.Reverse,"checkbox");
+    return ()=>{
+      const out={...old,Reverse:reverse.checked};
+      setting(out,"PixelLen",length,1);motion(out,mode,speed,brightness);
+      return out;
+    };
+  }
+  function pattern(parent,base,sub=false){
+    const steps=el(parent,"div");
+    const byNode=new Map();
+    const uniform=sub&&field(parent,"Bulbs per color",base.BulbsPerColor??1,"number");
+    function add(c="#ffffff",n=1,disabled=false){
+      const card=el(steps,"div","","color-step");
+      const input=colorPicker(card,"Color",rgb(c),update);
+      const actions=row(card);
+      const count=!sub&&field(actions,"Bulbs per color",n,"number");
+      const skip=!sub&&field(actions,"Disabled segment",disabled,"checkbox");
+      moveButtons(actions,card,update);
+      btn(actions,"Remove color",()=>{byNode.delete(card);card.remove();update();});
+      byNode.set(card,()=>[original(input,c),sub?+uniform.value:+count.value,!sub&&skip.checked]);
+    }
+    base.Colors.forEach((c,i)=>add(c,...(base.Segments?.[i]||[base.BulbsPerColor??1,false])));
+    btn(parent,"Add color",()=>{add();update();});
+    return out=>{
+      const values=Array.from(steps.children,node=>byNode.get(node)());
+      out.Colors=values.map(v=>v[0]);
+      if(sub)setting(out,"BulbsPerColor",uniform,1);
+      else if(!base.Segments&&values.every(([,n,off])=>!off&&n===values[0][1])){
+        if(values.length&&values[0][1]!==Number(base.BulbsPerColor??1))out.BulbsPerColor=values[0][1];
+      }else{
+        delete out.BulbsPerColor;
+        out.Segments=values.map(([,n,off])=>[n,off]);
+      }
+    };
+  }
+  function ranges(parent,label,start){
+    const box=el(parent,"details");
+    el(box,"summary",label);
+    const list=el(box,"div");
+    const read=()=>Array.from(list.children,node=>Array.from(node.querySelectorAll("input"),x=>+x.value));
+    function add(a,b){
+      const r=row(list);
+      field(r,"First house bulb",a,"number");field(r,"Last house bulb",b,"number");
+      btn(r,"Remove range",()=>{r.remove();update();});
+    }
+    start.forEach(([a,b])=>add(a,b));
+    const controls=row(box);
+    btn(controls,"Add range",()=>{add(1,1);update();});
+    const group=select(controls,"Area",groups.map((g,i)=>[i,g.name]),0);
+    btn(controls,"Add area",()=>{for(const [a,b] of groups[+group.value].ranges)add(a,b);update();});
+    return read;
+  }
+  function effect(parent,base){
+    const colors=pattern(parent,base,true);
+    const m=select(parent,"Area motion",options,Number(base.Mode??0));
+    const s=rangeField(parent,"Area speed",base.Speed??127);
+    const b=rangeField(parent,"Area brightness",base.Brightness??255);
+    return ()=>{
+      const out={...base};colors(out);motion(out,m,s,b);return out;
+    };
+  }
+  const limit=field(root,"Restrict to selected ranges",!!old.Targets,"checkbox");
+  const targets=ranges(root,"Coverage · edit bulb ranges and areas",old.Targets||[]);
+  targetsBox();
+  function targetsBox(){limit.parentElement.nextElementSibling.hidden=!limit.checked;}
+  limit.addEventListener("input",targetsBox);
+  const colors=!old.Zones&&pattern(root,old);
+  const zonesRead=[],effects=[];
+  for(const [key,c] of Object.entries(old.Zones||{})){
+    const zone=doc().zones[Number(key)-1];
+    const box=el(root,"details");
+    const label=el(box,"summary",zone.Name+" · "+zone.Start+"–"+zone.End+" · "+c);
+    const input=colorPicker(box,"Zone color",rgb(c),update);
+    zonesRead.push(()=>[key,original(input,c)]);
+    input.addEventListener("input",()=>label.textContent=zone.Name+" · "+zone.Start+"–"+zone.End+" · "+input.value);
+    btn(box,"Add area pattern",()=>{addSection({ranges:[[zone.Start,zone.End]],effect:{Colors:[input.value]}});update();});
+  }
+  if(old.Zones)note(root,"Each base color spans its physical zone. Add an area pattern for multiple colors. Area effects override base colors.");
+  for(const [key,base] of Object.entries(old.ZoneEffects||{})){
+    const box=el(root,"details");el(box,"summary","Area effect · "+doc().zones[+key-1].Name);
+    const zone=select(box,"Assigned zone",doc().zones.map((z,i)=>[i+1,z.Name]),Number(key));
+    const read=effect(box,base);
+    btn(box,"Remove area effect",()=>{box.remove();update();});
+    effects.push({box,read:()=>[+zone.value===+key?key:zone.value,read()]});
+  }
+  const list=el(root,"div"),sections=[];
+  function addSection(section){
+    const box=el(list,"details");box.open=true;
+    el(box,"summary","Custom area · "+section.ranges.map(([a,b])=>a===b?a:a+"–"+b).join(", "));
+    const read=ranges(box,"Edit assigned bulbs",section.ranges);
+    const settings=effect(box,section.effect);
+    btn(box,"Remove custom area",()=>{box.remove();update();});
+    sections.push({box,read:()=>({ranges:read(),effect:settings()})});
+  }
+  for(const section of old.Sections||[])addSection(section);
+  const chooser=select(root,"New pattern area",groups.map((g,i)=>[i,g.name]),0);
+  btn(root,"Add group",()=>{addSection({ranges:groups[+chooser.value].ranges,effect:{Colors:["#ffffff"]}});update();});
+  note(root,"Saved bulb edits appear as custom areas. Edit their ranges or remove them to reveal the underlying pattern.");
+  return overrides=>{
+    const out={...old};
+    motion(out,mode,speed,brightness);
+    if(colors)colors(out);
+    if(old.Zones)out.Zones=Object.fromEntries(zonesRead.map(read=>read()));
+    if(old.ZoneEffects){
+      const entries=effects.filter(x=>x.box.isConnected).map(x=>x.read());
+      if(new Set(entries.map(([k])=>+k)).size!==entries.length)throw Error("Select distinct zones for each effect.");
+      out.ZoneEffects=Object.fromEntries(entries);
+    }
+    if(limit.checked)out.Targets=targets();else delete out.Targets;
+    const active=sections.filter(x=>x.box.isConnected).map(x=>x.read());
+    for(const [a,b,c] of overrides)active.push({ranges:[[a,b]],effect:{Colors:[c]}});
+    if(active.length||old.Sections)out.Sections=active;
+    return out;
+  };
 }

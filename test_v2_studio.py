@@ -67,6 +67,45 @@ class StudioTests(TestCase):
         design(self.engine,self.s,dict(op="edit",source="CandyCane",name="CandyCane",category="Holidays"),"admin")
         self.assertEqual(self.s["record"]["document"]["presets"]["CandyCane"],dict(raw,Category="Holidays"))
 
+    def test_imported_definition_and_schedule_protection(self):
+        name="CandyCane"
+        identity=self.s["record"]["identities"][name]
+        self.s["users"]["owner"]["favorites"]=[identity]
+        self.s["plan"]["rules"]=[dict(identity=identity)]
+        raw=deepcopy(self.doc["presets"][name])
+        raw["Zones"]["01"]="#112233"
+        del raw["Zones"]["1"]
+        body=dict(op="edit",name="Deck Lighting",source=name,definition=raw)
+        with self.assertRaises(Conflict):
+            design(self.engine,self.s,body,"admin")
+        self.s["authority"]=True
+        body.update(confirmSchedule=True)
+        with self.assertRaises(Conflict):
+            design(self.engine,self.s,body,"admin")
+        self.s["authority"]=False
+        with self.assertRaises(EdgeError):
+            design(self.engine,self.s,dict(body,definition=dict(raw,Mode=1,Targets=[[1,2]])),"admin")
+        self.assertIn(name,self.s["record"]["identities"])
+        design(self.engine,self.s,body,"admin")
+        self.assertEqual(self.s["record"]["identities"]["Deck Lighting"],identity)
+        self.assertEqual(self.s["plan"]["rules"][0]["identity"],identity)
+        self.assertEqual(self.s["users"]["owner"]["favorites"],[identity])
+        self.assertFalse(self.s["private"][identity])
+        self.assertEqual(preview_data(self.s,"Deck Lighting")["baseFrame"][0],0x112233)
+        self.assertEqual(self.s["record"]["document"]["presets"]["Deck Lighting"],raw)
+
+    def test_layered_ranges_and_variation(self):
+        raw=dict(Colors=["Red","White"],Segments=[[3,False],[1,True]],Brightness=175,Speed=142,
+                 Targets=[[1,80]],ZoneEffects={"01":dict(Colors=["Green"],Speed=57)},
+                 Sections=[dict(ranges=[[2,2]],effect=dict(Colors=["Blue"]))],Tags=["winter"])
+        self.doc.update(version=2,groups=lib.initial_groups(self.doc["zones"]),motions={})
+        self.doc["presets"]["CandyCane"]=deepcopy(raw)
+        edited=dict(raw,Colors=["Yellow","White"])
+        design(self.engine,self.s,dict(op="create",source="CandyCane",name="Variation",definition=edited),"admin")
+        self.assertEqual(self.s["record"]["document"]["presets"]["CandyCane"],raw)
+        self.assertEqual(self.s["record"]["document"]["presets"]["Variation"],edited)
+        self.assertEqual(preview_data(self.s,"Variation")["frame"][:3],[0x00ff00,255,0x00ff00])
+
     def test_owner_only_access(self):
         identity=self.create()
         for user in ("admin","other"):
@@ -189,5 +228,64 @@ class StudioBrowserTests(TestCase):
                 path=snapshot(fixture.engine,state,"accent")
                 copy=read_archive(fixture.engine.root/"backups"/path,True)
                 self.assertEqual(copy["record"]["document"]["presets"]["Porch accent"]["Colors"][1],"#000000")
+            self.assertEqual(errors,[])
+            page.get_by_label("Search").fill("My duet")
+            button("Edit").click()
+            expect(page.get_by_label("Group name").first).to_have_value("Garages")
+            expect(page.get_by_label("Group motion").nth(1)).to_have_value("2")
+            page.get_by_label("Color",exact=True).first.fill("#32aaef")
+            button("Save Changes").click()
+            expect(page.get_by_role("heading",name="My duet",exact=True)).to_be_visible()
+            with fixture.engine.session() as state:
+                first=state["designs"][identity]["areas"][0]
+                self.assertEqual(first["groups"],[0])
+                self.assertEqual(first["steps"][0]["color"],"#32aaef")
+            button("Sign out").click()
+            page.get_by_label("Account").fill("admin")
+            page.get_by_label("Password").fill(PASSWORD)
+            button("Sign in").click()
+            button("Presets").click()
+            page.get_by_label("Search").fill("CandyCane")
+            button("Edit").click()
+            expect(page.get_by_text("Used by 1 schedule",exact=False)).to_be_visible()
+            colors=page.get_by_label("Color",exact=True)
+            expect(colors.first).to_have_value("#ff0000")
+            expect(page.get_by_label("Bulbs per color").first).to_have_value("2")
+            colors.first.fill("#123456")
+            button("Move down").first.click()
+            expect(colors.first).to_have_value("#ffffff")
+            button("Add color").click()
+            button("Remove color").last.click()
+            page.get_by_label("Bulbs per color").first.fill("4")
+            page.get_by_label("Preset name").fill("Deck Lighting")
+            button("Save as New Preset").click()
+            expect(page.get_by_role("heading",name="Deck Lighting",exact=True)).to_be_visible()
+            page.get_by_label("Search").fill("Deck Lighting")
+            button("Edit").click()
+            expect(colors.nth(1)).to_have_value("#123456")
+            colors.first.fill("#00aa00")
+            button("Save Changes").click()
+            expect(page.get_by_role("heading",name="Deck Lighting",exact=True)).to_be_visible()
+            with fixture.engine.session() as state:
+                presets=state["record"]["document"]["presets"]
+                self.assertEqual(presets["Deck Lighting"]["Colors"],["#00aa00","#123456"])
+                self.assertEqual(presets["Deck Lighting"]["Segments"],[[4,False],[2,False]])
+                self.assertEqual(presets["CandyCane"]["Colors"],["Red","White"])
+                self.assertEqual(presets["Deck Lighting"]["Brightness"],185)
+            page.get_by_label("Search").fill("Nebraska")
+            button("Edit").click()
+            page.get_by_text("Right Garage / North Front · 1–20",exact=False).first.click()
+            page.get_by_label("Zone color").first.fill("#aaccee")
+            page.get_by_text("Advanced · individual bulbs",exact=True).click()
+            page.get_by_label("Bulb edit color").fill("#123456")
+            button("Paint bulbs").click()
+            button("Save Changes").click()
+            expect(page.get_by_role("heading",name="Nebraska",exact=True)).to_be_visible()
+            page.get_by_label("Search").fill("Nebraska")
+            button("Edit").click()
+            expect(page.get_by_label("Zone color").first).to_have_value("#aaccee")
+            expect(page.get_by_label("Color",exact=True).first).to_have_value("#123456")
+            with fixture.engine.session() as state:
+                self.assertEqual(preview_data(state,"Nebraska")["frame"][:2],[0x123456,0xaaccee])
             self.assertEqual(errors,[])
             browser.close()

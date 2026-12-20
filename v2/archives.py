@@ -17,7 +17,7 @@ import trimlight_storage as storage
 
 SCHEMA = 3
 LIMIT = 80 * 1024 * 1024
-NAME = re.compile(r"(?:before-schema-3|household|native-rules|before-automation)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{16}\.json")
+NAME = re.compile(r"(?:before-schema-3|household|native-rules|before-native|before-automation)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{16}\.json")
 
 
 def require(ok, reason="Invalid household archive. Use the verified original."):

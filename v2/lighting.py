@@ -79,6 +79,9 @@ def manual_read(e,s):
 def switch(e,s,target):
     lib.require(type(target) is int and target in (0,1,2), "Choose Off, Manual or Timer.")
     row,data=manual_read(e,s)
+    if target==2 and s.get("piManaged"):
+        from . import native
+        native.verify(e,s,data,native.baseline(e,s))
     lib.require(target!=data["switchState"],"Already in that mode.")
     return e.dispatch(s,dict(mode=target,effect="resume" if target==1 else None),None,row,data)
 

@@ -1,5 +1,7 @@
 # Trimlight Household for Raspberry Pi 5
 
+For **666019d** start with [Guarded scheduling upgrade](#guarded-scheduling-upgrade). Leave native timers in charge until recovery is independently proven.
+
 For **fadf5ee** start with [Exact pattern upgrade](#exact-pattern-upgrade-from-fadf5ee) at the end.
 
 For an existing **92d8289** household use the upgrade and acceptance section at the end of this guide. Leave the existing remote gateway enrolled.
@@ -290,13 +292,7 @@ sudo trimlight certificate | openssl x509 -noout -fingerprint -sha256
 
 ### Optional physical scheduling handoff — separate owner decision
 
-Until explicitly authorized leave the controller on its existing schedule. There is no verified live daily/calendar write or automatic restore contract here. The simulator's daily/save operation is insufficient evidence. Do not experiment with writes. If the official app is unavailable, calendar entries exist or a native rule cannot be safely restored, **stop and retain native ownership**.
-
-1. With other writers stopped, check clock synchronization (yes), time zone, dates, weekday selection, seasonal repeats, overnight windows, priorities, solar coordinates and offsets. Review the forecast. Use shared compatible designs or reviewed native IDs. Higher priority wins and an underlying window may resume. The last window ends in Off. The forecast covers Pi events only.
-2. In Schedules review then Back up native timers. This verifies a private archive under /var/lib/trimlight-v2/edge/backups including the approved controller reference, daily and calendar rows and switch state. Check Settings backups and record original enabled flags and times separately. Keep a protected copy. Only after separate physical approval and with a verified way back may the owner disable the two daily rules as needed in the official app. Never delete rules. Confirm empty calendar, both rules disabled and explicitly choose Manual or Off. Review again.
-3. Approve Pi scheduling as admin only when ready to allow unattended physical writes including Off → Manual. Type PI OWNS LIGHTS. Approval verifies the backup and live state, snapshots the household and begins with future boundaries. Resume Schedule on Home explicitly applies the winning window now or Off outside a window. Pause stops future events including Off without changing playback. To return ownership, pause first, restore the recorded flags in the official app, review and explicitly Return to Native Timer. Verify the original rows and playback. No other scheduler should run concurrently.
-4. Supervise a short start, family change and end. For a 17:00–23:00 window a 19:00 household change persists until 23:00 Off. Check next day's start. Verify reboot between boundaries with no immediate replay, then check the next event. Only the approved Pi instance retains ownership across ordinary restarts. Backups restore paused. A fresh controller comparison is required before every delivery. External app changes can pause execution. There is no distributed lock against an outside writer between read and send.
-5. A single event under 60 seconds old may still run after restart. Multiple or stale events, failed reads, unsafe timers, clock failures and ambiguous writes pause automation. Never assume Off ran. Inspect lights, review and reconcile pending outcomes in Settings, explicitly turn off if needed and reapprove future events only after correcting the problem. Read retries are bounded. Writes are never retried. There is no offline delivery or external alert. Check the Pi clock and event history regularly.
+Use the [guarded procedure](#guarded-scheduling-upgrade) in this version. Older builds do not have these recovery checks.
 
 ### Rollback to 92d8289
 
@@ -357,10 +353,114 @@ For a static frame the optimizer finds the shortest prefix that repeats through 
 
 ### Native ownership evidence
 
-Section 4 device/get lists two daily slots and a calendar (up to 60 entries). The three captures contain two daily rows each and no observed calendar entries. Section 15 device/daily/save includes enable, effectId, repetition, times, id and currentDate. A disable appears representable, but returned fields do not establish the correct date to resend, atomicity, shadow freshness or exact rollback. Sections 16–17 describe calendar save and delete without a reversible enable switch. Never delete calendar entries to simulate pausing. A successful response or switch to Manual cannot verify ownership. Keep native scheduling unless the owner can separately restore flags via the official app as described above. For future automation require vendor confirmation and reversible testing on spare hardware with exact before/after readbacks of both collections and timed observation after restart. No new schedule requests are implemented.
+See [API findings](#api-findings) for the contract and physical limits.
 
 ### Focused owner acceptance
 
 - First inspect the retained preset without saving. Confirm 98 lit, 289 unlit, 196 / 30 and Preview only. Try a personal copy. Restore the three positions in the copy and check 97 lit and two segments. Check a zone-relative edit against its house number.
 - Optional supervised hardware test only with independent recovery available, no other writers, no timer boundary nearby and a known safe original mode/effect. In a **new** whole-house static design enter black ×1, red ×1, warm white ×1, black ×1, warm white ×1, black ×3, warm white ×1, black ×3, warm white ×1, black ×3. Use #FFE0A0 and 50% brightness. Verify ten segments. After explicit Manual selection confirm activation once. Check bulbs 1–4, 17–20, across the installed boundaries and 385–387 (black, red, warm white). Compare readback with visual output.
 - Restore the original reviewed effect and mode explicitly, confirm daily and calendar state, and leave Pi automation locked. Stop on uncertain results. Review and reconcile before any further action. Do not retry a write automatically.
+
+## Guarded scheduling upgrade
+
+**Normal upgrade stops before any native write.** No reenrollment, import, network reconfiguration, certificate replacement, automatic timer change or new scheduler permission. Keep the native controller in charge at this house. Its app is unavailable and a second proven way to reverse a failed save has not been established. A JSON file by itself cannot write a slot back.
+
+1. Keep other writers stopped, arrange manual Off coverage and choose a quiet interval. In SSH check `readlink /opt/trimlight-v2/current`, `sudo trimlight health`, `timedatectl`, `df -h /var/lib` and `sudo trimlight certificate | openssl x509 -noout -fingerprint -sha256`. Expect 666019d, pending False, automation locked True and approved True. Resolve discrepancies before continuing. Pause app schedules first. Run `sudo trimlight backup` and follow section 6 for protected off-device copy and restore-test. Keep original data and binaries.
+2. Use section 1 Windows transfer only, with the new tarball SHA from PR #12. Skip all fresh-host preparation. In SSH use the exact filename from the PR. Extract into an unused folder.
+
+```sh
+cd ~/trimlight-inbox
+read -r -p 'New tar.gz filename: ' pkg
+dir=$(mktemp -d) &&
+sha256sum -c "$pkg.sha256" &&
+tar xzf "$pkg" -C "$dir" &&
+sudo sh "$dir/${pkg%.tar.gz}/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight observe && sudo trimlight health
+```
+
+3. Stop on any failure. Verify the fingerprint and both LAN addresses, then `sudo trimlight remote refresh` if configured. Check the approved remote address. Compare household counts, photographs, overrides, presets, favorites, schedule plan and approvals. Sign in locally and Review controller. Compare mode, identity and wiring without switching modes. To restore everyday manual access only, run `sudo trimlight control`, confirm WINDOWS STOPPED only when true and run `sudo trimlight health`. Sign in again and review. Refresh after changes. Do not open a native window for ordinary operation.
+4. **Code rollback** requires no outstanding commands, trials, changed flags or Pi ownership. Finish J first if applicable. Close the gate, retain the current backup and use the previous verified reader. Old code cannot reconcile new native changes.
+
+```sh
+old=/opt/trimlight-v2/releases/666019d2060161bda1ff3d8cddf4fc4582c90193
+sudo trimlight native-window off &&
+sudo trimlight backup && cd "$old" &&
+sudo -u trimlight-v2 ./env/bin/python -E -s -B -m v2.pi check &&
+sudo sh "$old/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight observe && sudo trimlight health
+```
+
+Repeat step 3. Never clear a pending journal by downgrading or importing an earlier household.
+
+## API findings
+
+Source: [Edge OAuth API 1.4.0, sections 4–5, 15–17 and 25](https://github.com/djmattyb206/TrimlightHomeAssistant/blob/4b4eff166d0dd43708a14fd9dfd6550d3df1ccbc/docs/Trimlight_Edge_API_Documentation%201.4.0%209262024.pdf). Signed POST under /trimlight/v1/oauth/resources/ with the existing deviceId and payload envelope.
+
+- device/get returns code, description and payload including daily (slots 0 and 1), calendar (up to 60), effects, switchState and currentDatetime. The published example includes currentDate on the read. V2 retains its working empty payload read. device/update switchState 0 Off, 1 Manual, 2 Timer is a separate physical action. A mode change proves nothing about enabled flags.
+- device/daily/save example, **not a command**:
+
+```json
+{"deviceId":"<selected>","payload":{"id":1,"enable":true,"effectId":1,"repetition":1,"startTime":{"hours":10,"minutes":1},"endTime":{"hours":11,"minutes":1},"currentDate":{"month":1,"day":1}}}
+```
+
+Response example `{"code":0,"desc":"success"}` only acknowledges. No PATCH, version precondition, independent persistence receipt or atomic two-slot operation is documented. Only toggle enable, resending that entire unchanged slot. No extra fields, duplicate IDs, unknown effects or combined 200. As conservative application limits require a single matching saved ID 1–199 and integer repetition 0–3 (legacy editor subset, no new meaning inferred). The published time table's 1–24 and 1–60 conflicts with observed zero minutes and midnight. Only existing 00–23 and 00–59 values are copied without conversion. Verify this on the intended firmware. currentDate is integer month/day inside payload. The API does not specify timezone conversion. Use synchronized Pi time in the household IANA zone, require the same controller date and within 120 seconds of its local clock, and regenerate before sending. Avoid midnight, clock changes and upcoming events.
+- device/calendar/save takes id, effectId, startDate/endDate (month/day), startTime/endTime (hours/minutes), returning code/desc and payload.id. device/calendar/delete removes an entry. Neither provides a reversible enable flag. Any calendar entry blocks the workflow. No calendar writes, preset edits or general-purpose restore endpoint.
+- The three sanitized captures showed two daily slots, one enabled, no observed calendar entries. Redacted fields do not establish equivalence. Prior physical mode and lighting results do not validate daily writes. The [legacy editor](trimlight-web/app.py) uses month/day. Public [Java client](https://github.com/jesse-bonzo/trimlight-edge-client) calendar writes and [HA client](https://github.com/djmattyb206/TrimlightHomeAssistant) and [alternate integration](https://github.com/Michael-Civitillo/trimlight-edge-ha) read examples do not demonstrate reversible daily handoff. Cloud shadow data may be stale even on two matching reads. No interlock with another external writer is possible between check and save.
+
+## Supervised acceptance and recovery
+
+Use only the owner's authorized controller, preferably an isolated spare with independently proven recovery. Never a friend's device. Stop other writers. Record observed results at every stage. A–B perform reads and local backups only. **Stop after B at the current installation.** C–J require a separate owner decision, independent means of observing and restoring the device (for example a vendor-assisted verified recovery procedure), a safe test load and continuous supervision. Do not assume the official app works. A second query against the same cloud shadow is insufficient.
+
+**A · Read.** On home Wi-Fi use https://trimlight.local as administrator in control mode. Schedules → Review controller. Check approved fingerprint, 18 zones, 387 bulbs, controller mode, firmware, selected household timezone (America/Chicago here), dates, preset numbers, repetition, both flags and times, calendar entries and read time. Compare independent diagnostic device/get. Keep Native Timer for the initial baseline. Verify `timedatectl show -p NTPSynchronized --value` says yes. Any calendar, uncertain slot, drift or wrong identity means stop.
+
+**B · Protect.** Schedules → Back up native timers. Expand Original. Compare the displayed schedule checksum to stderr from native-export. The verified baseline includes the full private household, account hashes, controller fingerprint, wiring approval, settings digest, zone, mode, both collections and capture time. Protect it like a password. The file digest below covers the entire archive and differs from the schedule checksum.
+
+```sh
+umask 077
+snapshot=$(sudo trimlight native-export) &&
+out=$(mktemp "$HOME/trimlight-timers-XXXXXXXX.json") &&
+sudo -u trimlight-v2 cat "$snapshot" > "$out" &&
+sudo trimlight restore-test < "$out" &&
+sha256sum "$out"
+```
+
+On Windows, in a private encrypted location, use the printed basename and compare SHA-256.
+
+```powershell
+$file=Read-Host 'Exact trimlight-timers-XXXXXXXX.json basename'
+if ($file -notmatch '^trimlight-timers-[A-Za-z0-9]{8}\.json$' -or (Test-Path $file)) {throw 'Check destination'}
+scp "trimlight:$file" .
+if ($LASTEXITCODE) {throw 'Copy failed'}
+Get-FileHash -Algorithm SHA256 $file
+```
+
+**C · Trial.** Only with the prerequisites above. Home → Turn off (or explicitly select Manual, which may relight a pattern). Verify visually and review. The local SSH owner opens a 15-minute window using the **schedule** checksum. No terminal command here writes to the controller.
+
+```sh
+read -r -p 'Schedule checksum: ' key
+sudo trimlight native-window test "$key"
+```
+
+Type AUTHORIZE test only if ready. Refresh Schedules. Choose Review disable on one originally enabled slot. Inspect every proposed field including currentDate. Type the displayed phrase, e.g. DISABLE 0, exactly once. A trial on a disabled spare slot would instead require ENABLE and its ID. Never enable an unwanted rule. Do not leave a trial open.
+
+**D · Verify.** Review again. Compare both daily definitions, calendar, mode, wiring and saved effects. Only one flag may differ. Check independently with vendor support or a proven independent observation method including persistence after restart on a spare. Acknowledgement and paired readback are not proof of execution.
+
+**E · Reverse.** In the test window choose Review restoration for that slot. Check the original fields and type RESTORE followed by its ID. Review again, compare exactly and independently verify persistence. Reopen the same test window if expired. Repeat C–E separately for each originally enabled slot. An ambiguous round trip does not earn proof. Close with `sudo trimlight native-window off`. To end testing, explicitly return to Native Timer on Home and verify the original rules and actual next event. Creating a new baseline resets proofs.
+
+**F · Handoff.** Only after successful physical acceptance on the target. Check plan dates, conflicts, priorities, next seven days, compatible shared or native actions and Off coverage. Confirm Manual or Off separately. Run `sudo trimlight native-window accepted "$key"` and type AUTHORIZE accepted only after independently verifying recovery. Refresh. Review disable, confirm and verify **one proven enabled slot at a time**. Require two disabled, calendar empty and correct mode. Review then Approve Pi scheduling and type PI OWNS LIGHTS. This approves future physical boundaries across reboot. Close the window. Closing it prevents new native saves and handoffs, it does not stop approved scheduling. Pause automation stops future events including Off without changing playback.
+
+**G–I · Observe.** Prepare a short supervised window before approval. Check readback, visible start and end, History and Home after refresh. For 17:00 Christmas, choose another preset as a permitted family member at 19:00. Reboot between events with no command pending. Confirm the manual selection persists until 23:00 Off and next day's 17:00 start. Resume Schedule is an explicit admin command to apply the current winner now, or Off if none. Higher priority wins and the underlying window can return when the winner ends. A single boundary less than 60 seconds old may still run. Multiple or older boundaries, unsafe clocks, external changes or unavailable verification stop automation. No blind catch-up Off. Check the actual lights, manually turn off if needed once reconciled and reapprove only after correction.
+
+**J · Return.** Pause Pi automation. Resolve pending playback in Settings. Review in Manual or Off. Reopen accepted window if needed. Restore each changed slot individually as in E. Compare both original definitions, flags and empty calendar. Close window. Home → Return to Native Timer, review then Schedules → Verify native ownership. Confirm Native Controller and observe the next actual event. If ownership was never transferred and no flags are outstanding the ordinary Home button remains sufficient.
+
+**Stop on any discrepancy.** Close the window, preserve all copies and inspect the actual lights. For an interrupted native save use Review controller. Only with independent confirmation of the exact before or after result use Reconcile native result and type CHECKED INDEPENDENTLY. This rereads without resending. Review again. Restore known changed flags separately. An unknown outcome, unrelated drift or loss of independent access requires vendor help. Do not guess, reset, delete or replay. If just the original file is missing, compare its protected file hash first. With the app stopped and no other writers, `sudo trimlight native-reattach < "$out"` validates the matching archive and restores only the missing file. Existing files are never overwritten. Resume observation, verify and return to control as above.
+
+**Safety review.** Checks cover stale proposals, concurrent administrators, remote versus LAN scopes, role separation, expired grant, missing backup, stale ACK, drift and interruption. Native intent is committed before delivery. Only two clean trial legs qualify. Schedules cannot resume on a pending intent. The worker never writes native configuration. History retains 500 entries, newest 50 shown. The root gate is host-local, disappears on reboot and does not replace app authentication. There is no automatic rescue if power, network or cloud service fails. This is a code and mock review, not independent physical certification.
+
+## Editing existing presets
+
+Open Presets → Edit. For another member's shared design use Duplicate to make a personal copy. Controller entries offer Save local copy only for exact conversions. Editing the copy never updates the native definition. Built-ins have firmware-defined colors. Adjust available parameters without inventing a palette.
+
+- Change the color or bulb count, move a step up or down, add or remove colors, then wait for the segment count. Disabled imported segments retain their flags and lengths. Expand a named physical zone to change its base color or layer an area pattern. An existing area effect takes precedence over the base. Add group assigns a new pattern to the selected logical area's current physical ranges. Edit assigned bulbs to change coverage. Remove the original ranges when replacing an assignment. Overlapping custom ranges are rejected.
+- For designer presets reopen the groups and individual bulb strip. For imported definitions new individual paints are saved as custom areas. Reopen that area to change its color or remove it to restore the original pattern. An independent animated area can make a design preview-only. Keep the original if an exact transfer is unavailable.
+- Save Changes retains the identifier and schedule references, including on rename. Leave visibility unchanged to keep sharing. Save as New Preset requires a new name and creates a personal variation. In-place scheduled edits require a paused scheduler, administrator confirmation and a shared, physically supported result. Check all affected windows before reapproving. Editing does not send a physical command.

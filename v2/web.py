@@ -16,7 +16,7 @@ import trimlight_week as week
 from trimlight_companion import native_entry, native_effects, scheduled_target
 from trimlight_edge import playback, EdgeError, TransportFailure
 from .engine import digest, safe
-from . import remote, scheduling, archives, settings, lighting
+from . import remote, scheduling, archives, settings, lighting, native
 from .platform import SIM, manual_state, wiring
 
 
@@ -70,12 +70,17 @@ def view(e,s,user,mode):
     if playing and playing["mode"]==1 and any(o and o!=user for o in owners):
         playing=dict(mode=1,personal=True)
         active=None
-    result=dict(user=user,admin=u["admin"],favorites=[i for i in u["favorites"] if i in permitted],
+    result=dict(namedColors=lib.RGB,user=user,admin=u["admin"],favorites=[i for i in u["favorites"] if i in permitted],
                 mode=mode,revision=s["revision"],authority=s["authority"],held=s["held"],pending=bool(s["pending"]),
                 manual=bool(s["manual"]),playback=playing,record=record,plan=s["plan"],
                 designs=subset("designs"),owners=subset("owners"),private=subset("private"),
                 simulationOnly=subset("simulationOnly"),activeIdentity=active,cards=cards,
                 native=s.get("native",[]),ready=bool(s["review"]),conflict=s.get("conflict",False))
+    result["ownership"]=native.owner(s)
+    result["nativeBlocked"]=bool(s.get("nativeChanged") or s.get("nativeIntent"))
+    result["scheduleFault"]=s.get("scheduleFault")
+    if u["admin"] and mode!="practice":
+        result["timers"]=native.info(e,s)
     result["scheduleAccess"]=u.get("scheduleAccess") is True
     result["liveAccess"]=mode=="control" and lighting.permitted(u)
     if result["liveAccess"] and not u["admin"]:
@@ -114,6 +119,19 @@ def command(e,s,b,user,mode):
     u=s["users"][user]
     op=b["op"]
     admin=u["admin"]
+    if op in ("nativeApply","nativePreview","nativeResolve","nativeFinish"):
+        return native.command(e,s,b,user,mode)
+    if s.get("nativeIntent") and op not in ("review","backup","verify","recover"):
+        abort(409)
+    if (s.get("nativeChanged") or s.get("piManaged")) and op in ("verifyController","timerBackup","groups","settings.areas"):
+        abort(409)
+    if op=="plan" and (s.get("nativeChanged") or s.get("piManaged")) and b["plan"]["zone"]!=s["nativeZone"]:
+        abort(409)
+    if op=="switch" and b.get("target")==2 and (s.get("nativeChanged") or
+            s.get("piManaged") and not admin):
+        abort(403)
+    if not admin and not s["authority"] and (s.get("nativeChanged") or s.get("piManaged")) and op in ("switch","activate"):
+        abort(403)
     live=mode=="control" and lighting.permitted(u)
     if mode!="practice" and op in ("activate","switch") and not live:
         abort(403)
@@ -168,6 +186,8 @@ def command(e,s,b,user,mode):
         changed=s["authority"] and digest(data)!=s["review"]
         if changed:
             s.update(authority=False,held="External change. Check lights and review ownership.")
+            s["scheduleFault"]=s["held"]
+            e.note(s,s["held"])
         layout=lib.zones(s["record"]["document"]["zones"])
         entries=[]
         for number, raw in native_effects(data).items():
@@ -184,13 +204,14 @@ def command(e,s,b,user,mode):
         if not safe(data):
             s.update(authority=False,held="Native timers or incomplete state. Physical control blocked.")
         if mode!="practice":
+            native.remember(e,s,data)
             s["reviewWiring"]=wiring(s,data)
             s["conflict"]=not (manual_state(data) and s["reviewWiring"])
             s["controllerInfo"]=dict(name=row["name"],firmware=row["firmware"],
                 daily=sum(r["enable"] for r in data["daily"]) if manual_state(data) else None,
                 calendar=len(data["calendar"]) if manual_state(data) else None,
                 ports=[[p["id"],p["start"],p["end"]] for p in data["ports"]] if s["reviewWiring"] else [])
-            if not changed and not s["pending"]:
+            if not changed and not s["pending"] and not s.get("nativeIntent"):
                 s["held"]=("Incomplete native settings or port coverage. Control blocked." if s["conflict"]
                            else None if s["authority"] else "V2 automation locked. Native rules remain stored.")
     elif op=="groups":
@@ -331,6 +352,8 @@ def create(engine,mode,*,pi_hosts=None):
                         return response
                     if type(body.get("revision")) is not int or body["revision"]!=s["revision"]:
                         abort(409,"Another action changed this household. Refresh before trying again.")
+                    if isinstance(g.scope,tuple) and (op.startswith("native") or op in ("approve","timerBackup") and mode=="control"):
+                        abort(403)
                     result=command(engine,s,body,name,mode)
                     if type(result) is dict:
                         return jsonify(result)

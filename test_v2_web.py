@@ -126,7 +126,7 @@ class HouseholdTests(unittest.TestCase):
             click("Edit")
             page.get_by_label("Movement").select_option("1")
             expect(page.get_by_text("Motion sketch only",exact=False)).to_be_visible()
-            click("Save preset")
+            click("Save Changes")
             click("Activate")
             expect(page.get_by_text("Brightness 128 / 255 · Mode 1")).to_be_visible()
             click("Schedules")

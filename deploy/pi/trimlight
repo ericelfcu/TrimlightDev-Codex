@@ -41,6 +41,25 @@ start() {
     echo 'Check sudo trimlight health before use.'
 }
 case "${1:-}" in
+    native-export|native-reattach) service "$1" ;;
+    native-window)
+        gate=/run/trimlight-native-window
+        case "${2:-}" in
+            off) rm -f "$gate"; exit 0 ;;
+            test|accepted) ;;
+            *) echo 'Use native-window test, accepted or off'; exit 2 ;;
+        esac
+        [ -t 0 ] && [ "$#" = 3 ] || exit 2
+        printf '%s\n' "$3" | grep -Eq '^[a-f0-9]{64}$' || exit 2
+        echo "15 minutes. Confirm independent recovery and owner supervision. Accepted also permits Pi ownership after validation."
+        printf 'Type AUTHORIZE %s to proceed: ' "$2"
+        read -r reply
+        [ "$reply" = "AUTHORIZE $2" ] || exit 1
+        temp=$(mktemp /run/trimlight-grant.XXXXXX)
+        printf '%s %s\n' "$2" "$3" >"$temp"
+        chgrp trimlight-v2 "$temp"
+        chmod 640 "$temp"
+        mv -T "$temp" "$gate" ;;
     remote)
         shift
         install -d -o root -g trimlight-v2 -m2750 /run/trimlight-access

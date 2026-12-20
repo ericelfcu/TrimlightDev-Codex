@@ -94,7 +94,7 @@ function livePanel(p){
     [1,"Switch to Manual","The previous lighting may turn on immediately. Native timer playback can stop. Choose your preset separately afterward."],
     [0,"Turn off","This can interrupt native timers until you return to Native Timer."],
     [2,"Return to Native Timer","Native rules may immediately switch the lights on or off."]]){
-    if(target!==mode&&!(target===2&&state.authority))btn(actions,label,()=>{
+    if(target!==mode&&!(target===2&&(state.authority||state.nativeBlocked||state.ownership==="Transition Pending"&&!state.admin)))btn(actions,label,()=>{
       if(confirm(label+" on "+c.name+"? "+warning+" No saved rules will be edited."))return send("switch",{target,confirm:true},"Home");
     },target===0?"danger":"");
   }
@@ -123,6 +123,8 @@ function render(target){
   const views={Home:home,Presets:library,Create:designer,Schedules:schedules,Settings:settings};
   for(const name of Object.keys(views))btn(nav,name,()=>render(name)).setAttribute("aria-current",String(name===page));
   if(state.held)note(main,state.held);
+  if(state.scheduleFault&&state.scheduleFault!==state.held)note(main,state.scheduleFault);
+  if(state.nativeBlocked&&!state.authority)note(main,"Native timer transition incomplete. Administrator review in Schedules required.");
   if(state.mode!=="practice"&&state.pending)note(main,"Outcome uncertain. Do not repeat. Review state, check the lights and reconcile in Settings.");
   if(state.mode!=="practice"&&state.ready&&!state.pending)note(main,"Controller readback only. Confirm the lights visually.");
   if(state.pending)note(main,"Unconfirmed operation. Ask an administrator to review.");
@@ -329,7 +331,7 @@ function home(){
   const top=el(main,"div","","dashboard"), p=panel(top,on?"Active · "+name:a?.mode===2?"Native Timer":a?.mode===0||state.mode==="practice"?"Lights off":"Review lighting");
   p.classList.add("hero");
   if(state.mode!=="practice")el(p,"strong", (on?"Manual Control":a?.mode===2?"Timer":a?.mode===0?"Off":"Awaiting review")+
-    " · "+(state.authority?"Raspberry Pi scheduling"+(state.manual?" · Manual override":""):a?.mode===2?"Native controller scheduling":"No active scheduling owner"));
+    " · Scheduling · "+state.ownership+(state.authority&&state.manual?" · Manual override":""));
   if(a?.unknown)note(p,"Manual · unknown effect. Only Off and Native Timer are available.");
   else if(!a?.personal){
   if(on)el(p,"small",percent(a.effect.brightness)+" brightness · "+(motions[a.effect.mode]||"Controller effect"));

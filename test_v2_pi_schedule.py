@@ -16,21 +16,34 @@ class PiSchedule(unittest.TestCase):
 
     def prepare(self):
         self.device.pi_scheduler=True
+        self.device.clock_ready=lambda: True
         self.now=datetime(2027,1,1,16,59,tzinfo=timezone.utc)
         self.engine.clock=lambda:self.now
         self.engine.pause=lambda _:None
         self.login("control")
+        self.rule=dict(identity=self.ids["CandyCane"],days=list(range(7)),start="17:00",end="23:00",enabled=True)
+        self.step("plan",plan=dict(owner="dashboard",zone="UTC",rules=[self.rule]))
+        self.device.native_permission=lambda checksum:"accepted"
+        self.api.data.update(state=0,currentDatetime=dict(year=27,month=1,day=1,hours=16,minutes=59,seconds=0))
+        for rule in self.api.data["daily"]:
+            rule.update(effectId=7,repetition=1,startTime=dict(hours=17,minutes=0),endTime=dict(hours=23,minutes=0))
+        self.api.data["daily"][0]["enable"]=False
+        self.api.data["calendar"]=[]
+        self.step("review")
         self.step("timerBackup",confirm=True)
         with self.engine.session() as s:
             copy=read_archive(self.engine.root/"backups"/s["timerBackup"],False)
             self.assertEqual(copy["nativeRules"]["daily"],self.api.data["daily"])
-        self.rule=dict(identity=self.ids["CandyCane"],days=list(range(7)),start="17:00",end="23:00",enabled=True)
-        self.step("plan",plan=dict(owner="dashboard",zone="UTC",rules=[self.rule]))
         self.handoff=dict(confirm=True,handoff="PI OWNS LIGHTS")
         self.step("approve",403,confirm=True)
+        self.api.data["daily"][0]["enable"]=True
+        self.step("review")
+        self.step("approve",400,**self.handoff)
+        self.api.data["daily"][0]["enable"]=False
+        self.step("review")
         self.step("approve",400,**self.handoff)
         self.api.data.update(switchState=0)
-        self.api.data["daily"][0]["enable"]=False
+        self.api.data["calendar"]=[dict(id=3)]
         self.step("review")
         self.step("approve",400,**self.handoff)
         self.api.data["calendar"]=[]

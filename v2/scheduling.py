@@ -183,7 +183,7 @@ def info(e,s,mode):
         status+=" · No enabled schedules"
     pi=mode=="control" and getattr(e.controller,"pi_scheduler",False) is True
     if pi:
-        native="Both daily rules must be disabled, calendar empty and mode Manual or Off. No native rules are edited."
+        native="Both daily rules must be disabled, calendar empty and mode Manual or Off. The automatic worker never edits native rules."
     elif mode=="practice":
         native="Practice only. Real controller timers are untouched."
     elif s.get("conflict"):
@@ -191,7 +191,8 @@ def info(e,s,mode):
     else:
         native="Physical automation unavailable. Native rules stay on the controller."
     hit=winner(plan,instant) if s["authority"] else None
-    return dict(piScheduler=pi,timerBackup=bool(s.get("timerBackup")),
+    return dict(piScheduler=pi,timerBackup=bool(s.get("nativeChecksum")),
+                activeWindow=plan["rules"][hit[1]].get("name") if hit else None,
                 currentRule=plan["rules"][hit[1]]["identity"] if hit else "off",
                 plan=plan,next=next_action,weekEvents=week_events,nativeStatus=native,
                 scheduleNow=instant.astimezone(week.timezone(plan["zone"])).isoformat(),
@@ -200,6 +201,7 @@ def info(e,s,mode):
 
 def command(e,s,b,user,mode):
     from .engine import events, binding, pi_enabled
+    from . import native
     pi=mode=="control" and pi_enabled(e.controller)
     op=b["op"]
     if not s["users"][user]["admin"] and op!="toggle":
@@ -218,10 +220,8 @@ def command(e,s,b,user,mode):
         if not pi or s["authority"] or b.get("confirm") is not True:
             abort(403)
         from .lighting import manual_read
-        from .archives import snapshot
         _,data=manual_read(e,s)
-        s["nativeRules"]={key:data[key] for key in ("daily","calendar","switchState")}
-        s["timerBackup"]=snapshot(e,s,"native-rules")
+        native.capture(e,s,data)
         e.note(s,"Verified timer backup "+s["timerBackup"])
         return e.save(s)
     if op=="resumeNow":
@@ -235,9 +235,9 @@ def command(e,s,b,user,mode):
         hit=winner(s["plan"],now)
         rule=s["plan"]["rules"][hit[1]] if hit else {"identity":"off"}
         require(b.get("identity")==rule["identity"],"Schedule changed. Refresh first.")
-        target,native=target_for(s,rule,data,False)
+        target,reference=target_for(s,rule,data,False)
         e.note(s,user+" resumed current schedule")
-        return e.dispatch(s,target,native,row,data,now.timestamp(),rule["identity"])
+        return e.dispatch(s,target,reference,row,data,now.timestamp(),rule["identity"])
     if op=="approve":
         if not (practice or pi and b.get("handoff")=="PI OWNS LIGHTS") or b.get("confirm") is not True:
             abort(403)
@@ -248,14 +248,7 @@ def command(e,s,b,user,mode):
         # application ownership. No native timer command is ever issued.
         s["plan"]["owner"]="dashboard"
         if pi:
-            from .archives import read_archive, private_directory, NAME
-
-            name=s.get("timerBackup")
-            require(isinstance(name,str) and NAME.fullmatch(name) and name.startswith("native-rules-"),
-                    "Back up native timers before handoff.")
-            prior=read_archive(private_directory(e.root/"backups")/name,False)
-            require(prior["pin"]==s["pin"] and prior.get("nativeRules")==s.get("nativeRules")
-                    and prior.get("approvedWiring")==s.get("approvedWiring"),"Verify the native timer backup.")
+            native.approve(e,s)
         e.note(s,user+" approved "+("Pi" if pi else "practice")+" automation")
         return e.approve(s)
     if op=="validatePlan":

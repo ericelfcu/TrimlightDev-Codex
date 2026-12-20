@@ -84,7 +84,7 @@ def pi_enabled(controller):
 
 def check_clock(controller):
     check = getattr(controller,"clock_ready",None)
-    if pi_enabled(controller) and check and not check():
+    if pi_enabled(controller) and (not check or not check()):
         raise ScheduleError("Pi clock not synchronized. Check network time and review scheduling.")
 
 
@@ -106,12 +106,17 @@ class Engine:
             self.running = s["authority"]
             if s["authority"] and not (getattr(controller,"automation_allowed", False) or
                     pi_enabled(controller) and s.get("piApproval")==binding(s) and s["review"]
-                    and s["plan"]["owner"]=="dashboard"):
+                    and s.get("piManaged") and s["plan"]["owner"]=="dashboard"):
                 s.update(authority=False,held="Physical automation is locked. No schedules will run.")
                 self.note(s,s["held"])
                 self.save(s)
+            if s.get("nativeIntent"):
+                s.update(authority=False,held="Unresolved native timer change. Review before recovery.")
+                self.save(s)
             if s.get("pending"):
                 s["authority"]=False
+                if s["pending"].get("when") and s["pending"].get("target",{}).get("mode")==0:
+                    s["scheduleFault"]="Scheduled Off interrupted. Check lights and reconcile."
                 self.note(s, "Interrupted command. Review playback before continuing.")
                 self.save(s)
 
@@ -173,9 +178,13 @@ class Engine:
                 raise ScheduleError("Save a timer backup and verify the approved wiring first.")
             check_clock(self.controller)
             snapshot(self,s,"before-automation")
-            self.review(s,True)
+            from . import native
+            _,last=self.review(s,True)
+            native.verify(self,s,last,native.expected_rules(s))
+            if not s.get("piManaged") or native.stage(self,s)!="accepted":
+                raise ScheduleError("Pi handoff not authorized.")
             s["piApproval"]=binding(s)
-        s.update(authority=True, held=None, manual=None, cursor=self.clock().timestamp())
+        s.update(authority=True, scheduleFault=None, held=None, manual=None, cursor=self.clock().timestamp())
         self.note(s, "Scheduling ownership accepted")
         self.save(s)
 
@@ -186,6 +195,10 @@ class Engine:
         if physical and s["authority"] and (target["mode"]==2 or not pi_enabled(self.controller)
                 or s.get("piApproval")!=binding(s)):
             raise ScheduleError("Pause Pi scheduling before returning to the native timer.")
+        if physical and s["authority"]:
+            from .native import fixed
+            if not s.get("piManaged") or fixed(data)!=s.get("nativeBaseline") or type(data.get("state")) is not int or data["state"]!=0:
+                raise ScheduleError("Controller settings changed. Check native timers and ownership.")
         if physical and (not s["pin"] or
                          not s.get("approvedWiring") or wiring(s,data)!=s["approvedWiring"]):
             raise ScheduleError("Verify the selected live controller and wiring in Settings.")
@@ -242,6 +255,8 @@ class Engine:
                     s["held"]=str(problem)
                     if not problem.attempted:
                         s["pending"]=None
+            if when:
+                s["scheduleFault"]=("Scheduled Off unconfirmed. Check the lights. " if target["mode"]==0 else "Scheduled playback unconfirmed. ")+s["held"]
             self.note(s, s["held"])
             self.save(s)
             return False
@@ -277,14 +292,16 @@ class Engine:
             last = datetime.fromtimestamp(s["cursor"], UTC)
             if instant < last:
                 s.update(authority=False, held="Clock moved backwards. Check time synchronization.")
+                s["scheduleFault"]=s["held"]
                 self.note(s,s["held"])
                 self.save(s)
                 return
             if instant == last:
                 return
+            due=[]
             try:
                 if instant - last > timedelta(days=2):
-                    raise ValueError("Long outage")
+                    raise ScheduleError("Long outage. Off may have been missed. Check lights before reapproval.")
                 due = list(events(s["plan"], last, instant))
                 if not due:
                     # The database includes the photo gallery. Avoid rewriting it
@@ -307,6 +324,8 @@ class Engine:
                 self.dispatch(s, target, native, row, data, when.timestamp(), rule["identity"])
             except Exception as exc:
                 message = str(exc) if isinstance(exc, ScheduleError) else "Missed boundary, failed read or changed ownership. Check lights and timers."
-                s.update(authority=False, held=message)
+                if any(rule["identity"]=="off" for _,rule in due) and "Missed Off" not in message:
+                    message="Scheduled Off unconfirmed. Check lights and turn off manually if needed. "+message
+                s.update(authority=False, held=message,scheduleFault=message)
                 self.note(s, s["held"])
                 self.save(s)

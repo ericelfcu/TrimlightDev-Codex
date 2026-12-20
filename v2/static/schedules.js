@@ -14,6 +14,9 @@ function scheduleBoundary(rule,key) {
 }
 
 function scheduleSummary(parent) {
+  if(state.authority){
+    note(parent,"Current schedule · "+(state.activeWindow||title(state.currentRule))+(state.manual?" · overridden":""));
+  }
   const enabled=state.plan.rules.filter(r=>r.enabled).length;
   const nextEvent=state.next;
   if(!enabled)note(parent,"No enabled app schedules.");
@@ -56,6 +59,72 @@ function scheduleCalendar(parent){
   }
 }
 
+function nativeWizard(root,total){
+  const t=state.timers;
+  const box=panel(root,"Native schedules & handoff");
+  const modes=["Off","Manual","Native Timer"];
+  el(box,"strong",state.ownership+" · "+(modes[state.playback?.mode]||"Review needed"));
+  note(box,"1 · Review the controller on your home network. Last schedule read: "+(t.at?new Date(t.at).toLocaleString():"none")+". Timezone: "+state.plan.zone+".");
+  btn(box,"Review controller",()=>send("review")).disabled=!state.pin;
+  if(!state.ready||!t.current){note(box,"Review again for a complete readback before continuing.");return;}
+  const live=t.current;
+  const clock=v=>v?String(v.hours).padStart(2,"0")+":"+String(v.minutes).padStart(2,"0"):"unknown";
+  const description=r=>(r.enable?"Enabled":"Disabled")+" · "+(state.native.find(p=>p.id===r.effectId)?.name||"Preset")+" (#"+r.effectId+") · "+clock(r.startTime)+"–"+clock(r.endTime)+" · repetition "+r.repetition;
+  const blocked=state.pending||state.authority||t.pending||!state.verified||!state.piScheduler;
+  note(box,"2 · Save a verified private backup before changing modes. Keep a protected copy away from this Pi.");
+  if(!t.managed&&!t.changed.length&&state.piScheduler){
+    btn(box,t.checksum?"Create new baseline":"Back up native timers",()=>{
+      if(!t.checksum||confirm("Keep the old archive and start a fresh baseline? Slot proofs reset."))return send("timerBackup",{confirm:true});
+    }).disabled=blocked;
+  }
+  if(t.checksum){
+    const info=el(box,"details");
+    el(info,"summary","Original "+modes[t.original.switchState]+" · "+new Date(t.captured).toLocaleString());
+    note(info,t.backup+" · Schedule SHA-256 "+t.checksum);
+    note(info,"Compare this checksum with the Pi console before supervised validation. Never share private backup files.");
+  }
+  note(box,"Calendar entries: "+live.calendar.length+(t.original?" · originally "+t.original.calendar.length:""));
+  for(const [label,rows] of [["Now",live.calendar],["Original",t.original?.calendar||[]]]){
+    for(const r of rows)note(box,label+" · calendar #"+r.id+" · preset #"+r.effectId+" · "+JSON.stringify(r.startDate)+" "+clock(r.startTime)+" – "+JSON.stringify(r.endDate)+" "+clock(r.endTime));
+  }
+  if(live.calendar.length||t.original?.calendar.length)note(box,"Stop. Calendar schedules cannot be safely disabled.");
+  if(t.drift)note(box,"Presets or controller settings changed since backup. Check independently.");
+  note(box,"3 · Native writes "+(t.window?"in supervised "+t.window+" window":"locked")+". Use the local owner procedure in PI.md. Stop if independent recovery is unavailable. Select Manual or Off separately on Home.");
+  if(t.pending){
+    note(box,"Recovery required. Do not resend. Compare both slots and confirm persistence independently.");
+    btn(box,"Reconcile native result",()=>{
+      const confirm=prompt("After checking independently, type CHECKED INDEPENDENTLY");
+      if(confirm==="CHECKED INDEPENDENTLY")return send("nativeResolve",{confirm});
+    });
+  }
+  for(const r of live.daily){
+    const line=panel(box,"Daily slot "+r.id);
+    note(line,"Now · "+description(r));
+    const old=t.original?.daily.find(x=>x.id===r.id);
+    if(old)note(line,"Original · "+description(old));
+    if(t.proof.includes(r.id))note(line,"Round-trip readback matched. Physical acceptance is separate.");
+    const restore=t.changed.includes(r.id);
+    if(!old||!t.window||blocked||t.drift||live.calendar.length||state.playback.mode===2)continue;
+    if(!restore&&(t.managed||(t.window==="test"?t.changed.length:!r.enable||!t.proof.includes(r.id))))continue;
+    btn(line,restore?"Review restoration":r.enable?"Review disable":"Review enable",async()=>{
+      const proposal=await request({op:"nativePreview",slot:r.id});
+      const confirm=prompt("Physical schedule change · "+proposal.phrase+"\nOnly enable changes. The request resends the whole slot.\n"+JSON.stringify(proposal.body,null,2)+"\nType "+proposal.phrase+" to authorize once.");
+      if(confirm===proposal.phrase)return send("nativeApply",{slot:r.id,token:proposal.token,confirm});
+    });
+  }
+  if(!state.piScheduler)return;
+  note(box,"4 · Verify the trial and restore each original flag. Only after physical acceptance, disable verified slots and approve future Pi events. No immediate playback.");
+  if(!state.authority)btn(box,"Approve Pi scheduling",()=>{
+    const handoff=prompt("Authorize unattended physical lighting, including switching from Off and after reboot. Confirm independent recovery and stop other writers. Type PI OWNS LIGHTS.");
+    if(handoff==="PI OWNS LIGHTS")return send("approve",{confirm:true,handoff});
+  }).disabled=blocked||!total||t.window!=="accepted"||!t.checksum||t.drift||live.daily.some(r=>r.enable)||live.calendar.length>0||state.playback.mode===2;
+  if(t.managed||t.changed.length){
+    note(box,"Return ownership · Pause Pi automation first. Restore each changed slot separately, review, then choose Return to Native Timer on Home and verify here.");
+    if(t.managed&&!t.changed.length&&!blocked&&state.playback.mode===2)
+      btn(box,"Verify native ownership",()=>send("nativeFinish",{confirm:true}));
+  }
+}
+
 function schedules(){
   const root=el(main,"div","","schedules");
   const rules=state.plan.rules;
@@ -80,21 +149,15 @@ function schedules(){
       resume.disabled=!total||!!state.pending||!!state.conflict;
       if(!total)note(card,"Enable a schedule before resuming automation.");
       if(state.pending||state.conflict)note(card,"Review controller state and resolve conflicts before resuming.");
-    }else if(state.piScheduler){
-      note(card,"To transfer scheduling to this Pi, first review and back up the controller. Only after owner approval, disable both native daily timers separately in the official app. Stop if any calendar entries exist. Select Manual or Off, then review again.");
-      btn(actions,"Review controller",()=>send("review"));
-      btn(actions,state.timerBackup?"Save another timer backup":"Back up native timers",()=>send("timerBackup",{confirm:true})).disabled=!state.verified||state.pending;
-      btn(actions,"Approve Pi scheduling",()=>{
-        const handoff=prompt("Authorize future physical changes, including switching from Off to Manual and after reboot. No immediate playback. Stop other schedulers first. Type PI OWNS LIGHTS to confirm.");
-        if(handoff==="PI OWNS LIGHTS")return send("approve",{confirm:true,handoff});
-      }).disabled=!state.timerBackup||!total||!state.verified||state.pending||state.conflict||state.controller?.daily!==0||state.controller?.calendar!==0||state.playback?.mode===2;
-    }else note(card,"Physical automation is locked pending supervised acceptance.");
+    }else if(!state.piScheduler)note(card,"Physical automation is locked here.");
   }
   btn(actions,"Refresh",()=>send("state"));
-  const native=el(card,"details");
-  el(native,"summary","Native controller timers");
-  note(native,state.nativeStatus||"Native timers have not been reviewed.");
-  note(native,"These run on the controller. App schedules never change native timers.");
+  if(state.admin&&state.timers)nativeWizard(root,total);
+  if(state.admin&&state.history){
+    const log=el(card,"details");
+    el(log,"summary","Activity history");
+    for(const [time,message] of state.history.slice(0,50))note(log,new Date(time).toLocaleString()+" · "+message);
+  }
   scheduleCalendar(root);
   const bar=row(root);
   el(bar,"h2","Schedules");

@@ -50,7 +50,8 @@ def read_state(root):
 def portable(original):
     """Retain the source fingerprint as a restriction, never as permission."""
     s=deepcopy(archives.validate_state(original))
-    require(not s["pending"], "Reconcile the outstanding command on the source first")
+    require(not s["pending"] and not s.get("nativeIntent"), "Reconcile the outstanding command on the source first")
+    require(not s.get("nativeChanged") and not s.get("piManaged"), "Finish native recovery before moving hosts")
     require(s["record"] and any(u["admin"] and not u.get("disabled") for u in s["users"].values()),
             "A configured household and enabled administrator are required")
     if s["pin"]:
@@ -101,6 +102,24 @@ def directory(root):
         os.close(fd)
 
 
+def recover_native_file(root,stream):
+    """Only reattach a missing copy. Never replace household state or contact Edge."""
+    from . import native
+    with singleton(root):
+        s=read_state(root)
+        folder=archives.private_directory(root/"edge"/"backups")
+        target=folder/native.filename(s)
+        require(not os.path.lexists(target),"Existing recovery file. Preserve it and investigate.")
+        candidate=receive(root,stream)
+        native.validate_copy(s,candidate)
+        with tempfile.TemporaryDirectory(dir=folder) as stage,directory(folder):
+            file=Path(stage)/"copy"
+            archives.write_archive(file,candidate,False)
+            os.link(file,target)
+            file.unlink()
+        native.validate_copy(s,archives.read_archive(target,False))
+
+
 def backup(root,kind,keep=14):
     require(kind in ("daily","manual","upgrade","portable") and 1<=keep<=365,
             "Invalid retention or backup type")
@@ -108,7 +127,7 @@ def backup(root,kind,keep=14):
     with storage.exclusive(folder/"job"):
         state=read_state(root)
         if kind=="upgrade":
-            require(not state["pending"] and not state["authority"],"Resolve pending work before upgrade")
+            require(not state["pending"] and not state.get("nativeIntent") and not state.get("nativeChanged") and not state.get("piManaged") and not state["authority"],"Resolve pending work before upgrade")
         if kind=="portable":
             state=portable(state)
         stamp=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -133,7 +152,7 @@ def summary(s):
     print("Zones",len(doc["zones"]),"bulbs",doc["zones"][-1]["End"],
           "presets",len(doc["presets"]),"members",len(s["users"]),
           "photos",len(s.get("photos",[])),"rules",len(s["plan"]["rules"]),
-          "approved",bool(s.get("approvedWiring")),"pending",bool(s["pending"]),
+          "approved",bool(s.get("approvedWiring")),"pending",bool(s["pending"] or s.get("nativeIntent")),
           "automation locked",not s["authority"],flush=True)
 
 
@@ -205,9 +224,19 @@ def main(args):
         require(len(rest) in (1,2))
         print(backup(root,rest[0],int(rest[1]) if len(rest)==2 else 14),flush=True)
         return
+    elif command=="native-reattach":
+        recover_native_file(root,sys.stdin.buffer)
+    elif command=="native-export":
+        from types import SimpleNamespace
+        from . import native
+        state=read_state(root)
+        native.baseline(SimpleNamespace(root=root/"edge"),state)
+        print(state["nativeChecksum"],file=sys.stderr)
+        print(root/"edge"/"backups"/state["timerBackup"])
+        return
     elif command=="upgrade-check":
         state=read_state(root)
-        require(not state["pending"] and not state["authority"],"Pause and reconcile before upgrading")
+        require(not state["pending"] and not state.get("nativeIntent") and not state.get("nativeChanged") and not state.get("piManaged") and not state["authority"],"Pause and reconcile before upgrading")
     elif command=="ready":
         state=read_state(root)
         require(state["pin"] and state.get("approvedWiring") and state.get("reviewWiring")==state["approvedWiring"]

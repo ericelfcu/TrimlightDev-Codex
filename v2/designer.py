@@ -263,16 +263,30 @@ def design(engine,s,b,user):
     identity = record["identities"].get(source)
     if source is not None and not visible(s,identity,user):
         abort(403)
+    definition=b.get("definition")
+    if definition is not None:
+        lib.require(op in ("edit","create","preview") and identity and
+                    identity not in s.get("designs",{}) and "draft" not in b and
+                    type(definition) is dict and len(lib.encode(definition))<=lib.LIMIT,
+                    "Open a saved local definition first.")
+        original=doc["presets"][source]
+        for key in ("Type","Tags","Description","Category","Favorite"):
+            lib.require(definition.get(key)==original.get(key),"Preserve the source preset metadata.")
+        checked=raw_preview(doc,definition)
+        if op=="preview":
+            return checked
     if op=="preview":
         raw = doc["presets"][name]
         if "mode" in b:
             return raw_preview(doc,dict(raw,Mode=b["mode"],Speed=b["speed"],Brightness=b["brightness"]))
         return preview_data(s,name)
+    scheduled=op=="edit" and any(rule["identity"]==identity for rule in s["plan"]["rules"])
     if op!="create":
         if not identity or not s["users"][user]["admin"] and s["owners"].get(identity)!=user:
             abort(403)
         if any(rule["identity"]==identity for rule in s["plan"]["rules"]):
-            abort(409, "A schedule uses this preset. Choose a variation or change the schedule first.")
+            if not scheduled or not s["users"][user]["admin"] or s.get("authority") or s.get("pending") or b.get("confirmSchedule") is not True:
+                abort(409, "Pause automation and confirm the scheduled preset edit as administrator, or save a new preset.")
     private = s.setdefault("private",{})
     shared = b.get("shared",op!="create" and not private.get(identity))
     lib.require(type(shared) is bool,"Choose Personal or Shared.")
@@ -289,6 +303,8 @@ def design(engine,s,b,user):
         data["confirm"]=b["confirm"]
     elif op=="share":
         key=identity
+    elif definition is not None:
+        data["preset"]=deepcopy(definition)
     elif draft is not None:
         raw,report_data = compile_design(doc,draft)
         if op=="edit":
@@ -318,6 +334,15 @@ def design(engine,s,b,user):
             data["preset"]["Category"]=lib.label(b["category"])
     if op!="share":
         new=lib.snapshot(lib.change(doc,op,data),record,op)
+        if scheduled:
+            lib.require(shared and new["identities"][name]==identity and
+                        (report_data is None or report_data["compatible"]),
+                        "Scheduled presets must remain shared and physically compatible.")
+            from .scheduling import target_for
+            trial=dict(s,record=new,simulationOnly={})
+            for rule in s["plan"]["rules"]:
+                if rule["identity"]==identity:
+                    target_for(trial,rule,{},False)
         s["record"]=new
         if op=="delete":
             if s.get("activeIdentity")==identity and private.get(identity):

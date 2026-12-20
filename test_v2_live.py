@@ -65,6 +65,18 @@ class LiveManual(unittest.TestCase):
         if expected==200:
             self.state=res.get_json()[0]
 
+    def test_native_copy_edit_never_calls_controller(self):
+        self.login("control")
+        entry=self.state["native"][0]
+        self.step("create",native=entry["scheduleID"],name="Deck Lighting")
+        doc=self.state["record"]["document"]
+        self.assertEqual(doc["presets"]["Deck Lighting"],entry["local"])
+        changed=dict(entry["local"],Colors=["#ffeecc"])
+        self.step("edit",source="Deck Lighting",name="Deck Lighting",definition=changed)
+        self.assertEqual(self.state["record"]["document"]["presets"]["Deck Lighting"],changed)
+        self.assertEqual(self.api.data,self.saved)
+        self.assertFalse(self.api.writes)
+
     def test_manual_timer_and_native(self):
         self.step("switch",403,target=1,confirm=True)
         self.login("control","sam")
@@ -121,6 +133,7 @@ class LiveManual(unittest.TestCase):
         self.assertEqual(self.api.writes,[("mode",1)])
 
     def test_phone_confirmation(self):
+        self.device.pi_scheduler=True
         import shutil
         from playwright.sync_api import sync_playwright, expect
         client=create(self.engine,"control").test_client()
@@ -163,6 +176,12 @@ class LiveManual(unittest.TestCase):
             button("Return to Native Timer").click()
             expect(button("Switch to Manual")).to_be_visible()
             self.assertEqual([w[0] for w in self.api.writes],["mode","preview","mode"])
+            button("Schedules").click()
+            expect(page.get_by_text("Daily slot 0",exact=True)).to_be_visible()
+            button("Back up native timers").click()
+            expect(button("Create new baseline")).to_be_visible()
+            expect(button("Approve Pi scheduling")).to_be_disabled()
+            expect(button("Review disable")).to_have_count(0)
             button("Settings").click()
             page.get_by_text("Household members",exact=True).click()
             button("Allow live control").click()
@@ -180,6 +199,9 @@ class LiveManual(unittest.TestCase):
             self.assertEqual(self.api.writes[-2:],[("mode",1),("mode",0)])
             button("Settings").click()
             expect(page.get_by_text("Household members",exact=True)).to_have_count(0)
+            button("Schedules").click()
+            expect(button("Back up native timers")).to_have_count(0)
+            expect(page.get_by_text("Daily slot 0",exact=True)).to_have_count(0)
             self.assertFalse(errors)
             browser.close()
     def test_restart_and_missing_native_settings(self):
