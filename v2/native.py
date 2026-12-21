@@ -365,6 +365,7 @@ def primary(e,s,b,user):
     require(isolated(s,last),"Controller settings changed. Review again.")
     check_clock(e.controller)
     local_date(last,e.clock(),s["plan"]["zone"])
+    s.update(automatic=False,retryAt=None,recalculate=False,fallback=None)
     s["trial"]=trial_window(e,s,last,b) if supervised else None
     e.trial_deadline=time.monotonic()+900 if supervised else None
     s.update(piApproval=binding(s),authority=True,scheduleFault=None,held=None,
@@ -377,6 +378,8 @@ def return_timer(e,s,b,user):
     from .lighting import manual_read
     require(s.get("isolation") and b.get("confirm") is True,"Confirm release of application authority.")
     # Release before any network request, including a failed read or an ambiguous switch.
+    if s.get("automatic") and s["authority"]:
+        s["fallback"]=s["piApproval"]
     s.update(authority=False,piApproval=None,manual=None,held="Scheduling released. Verify Native Timer.")
     e.note(s,user+" relinquished application scheduling")
     e.save(s)

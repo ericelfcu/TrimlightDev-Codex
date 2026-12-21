@@ -414,6 +414,20 @@ function settings(){
     }
     if(state.pending&&state.ready)btn(c,"Reconcile",()=>confirm("Accept reviewed playback and leave scheduling paused?")&&send("reconcile",{confirm:true}));
     const log=settingsSection(main,"Recent activity");
+    if(state.production){
+      if(state.scheduleFault)note(c,state.scheduleFault);
+      if(!state.modeScheduling&&state.playback&&state.playback.mode!==2&&!location.hostname.endsWith(".ts.net"))
+        btn(c,"Use Native Timer",()=>confirm("Let the native rules control lighting now?")&&send("switch",{target:2,confirm:true}));
+      if(state.modeScheduling&&!location.hostname.endsWith(".ts.net"))btn(c,"Use Native Timer",()=>{
+        if(confirm("Release app scheduling to Native Timer? Lights may change immediately. Activating a preset can reclaim the current plan."))return send("returnTimer",{confirm:true});
+      });
+      btn(log,"Download safe diagnostics",()=>{
+        const data={status:state.connection,events:state.diagnostics};
+        const a=el(log,"a","");a.download="lighting-diagnostics.json";
+        a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+        a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+      });
+    }
     const term=field(log,"Search activity","","search"),list=el(log,"ol");
     function filter(){
       list.replaceChildren();
@@ -427,7 +441,7 @@ function settings(){
     term.oninput=filter;filter();
   }
   const about=settingsSection(main,"About this installation");
-  note(about,"Trimlight Control Center V2 · Practice acceptance build 2.1");
+  note(about,"Trimlight Control Center V2");
   if(state.admin)note(about,"Before updating, back up and verify your household. Install a trusted package separately and test recovery before switching. Automatic updates are disabled.");
 }
 

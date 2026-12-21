@@ -74,7 +74,7 @@ const identities=()=>Object.entries(state.record.identities);
 const title=id=>identities().find(([,v])=>v===id)?.[0]||state.native.find(x=>x.scheduleID===id)?.name||(id==="off"?"Off":"Unavailable");
 const previewOnly=id=>state.cards[id]?.reason||state.simulationOnly[id];
 const liveReady=()=>state.liveAccess&&state.verified&&state.ready&&!state.pending&&!state.conflict;
-const controls=()=>state.mode==="practice"?state.ready&&!state.pending&&!state.conflict:liveReady()&&state.playback?.mode===1&&!state.playback.unknown;
+const controls=()=>state.mode==="practice"?state.ready&&!state.pending&&!state.conflict:liveReady()&&(state.production||state.playback?.mode===1)&&!!state.playback&&!state.playback.unknown;
 function livePanel(p){
   if(state.mode==="practice")return;
   if(!state.admin&&!state.liveAccess){note(p,"Ask an administrator to allow live lighting in Household members.");return;}
@@ -82,6 +82,16 @@ function livePanel(p){
   if(!c){
     if(!state.pending)note(p,state.admin?"Open Settings → Controller and automation safety to select and review your lights.":
       state.ready?"Ask an administrator to verify the controller and layout.":"Choose Review controller to check the approved lights.");
+    return;
+  }
+  if(state.production){
+    const actions=row(p);
+    note(p,state.connection);
+    if(liveReady()){
+      if(state.playback.mode!==0)btn(actions,"Turn off",()=>send("switch",{target:0,confirm:true},"Home"),"danger");
+      else btn(actions,"Turn on",()=>send("switch",{target:1,confirm:true},"Home"),"accent");
+      if(state.admin&&state.automatic)btn(actions,"Resume Schedule",()=>send("resumeNow",{confirm:true,identity:state.currentRule},"Home"));
+    }
     return;
   }
   if(state.admin)note(p,c.name+" · "+state.pin.slice(-8)+" · "+c.firmware);
@@ -110,8 +120,8 @@ function livePanel(p){
 }
 function activate(identity,brightness){
   const t=state.mode==="practice"?"Practice":"Change physical lights";
-  if(state.mode==="practice"||confirm(t+" · "+title(identity)+(brightness===undefined?"":" at brightness "+brightness)+"?"))
-    return send("activate",{identity,brightness,confirm:true},"Home");
+  if(state.production||state.mode==="practice"||confirm(t+" · "+title(identity)+(brightness===undefined?"":" at brightness "+brightness)+"?"))
+    return send("activate",{identity,brightness:state.production?undefined:brightness,confirm:true},"Home");
 }
 function render(target){
   for(const dispose of cleanup.splice(0))dispose();
@@ -122,6 +132,11 @@ function render(target){
   if(!state.record){if(state.admin)setup();else note(main,"Ask an administrator to complete setup.");return;}
   const views={Home:home,Presets:library,Create:designer,Schedules:schedules,Settings:settings};
   for(const name of Object.keys(views))btn(nav,name,()=>render(name)).setAttribute("aria-current",String(name===page));
+  if(state.production){
+    if(state.connection==="Recovering")note(main,"Recovering · checking the lights. Do not repeat the command.");
+    else if(state.pending||state.scheduleFault)note(main,state.admin?"Action required · check lights and review in Settings.":"Administrator action required.");
+    else if(state.connection!=="Connected")note(main,state.connection+" · check actual lighting.");
+  }else{
   if(state.held)note(main,state.held);
   if(state.trial)note(main,"Supervised test only · Off due "+formatTime(new Date(state.trial.stop*1000).toISOString())+". Stay present. Restart or pause cancels automatic Off.");
   if(state.scheduleFault&&state.scheduleFault!==state.held)note(main,state.scheduleFault);
@@ -129,6 +144,7 @@ function render(target){
   if(state.mode!=="practice"&&state.pending)note(main,"Outcome uncertain. Do not repeat. Review state, check the lights and reconcile in Settings.");
   if(state.mode!=="practice"&&state.ready&&!state.pending)note(main,"Controller readback only. Confirm the lights visually.");
   if(state.pending)note(main,"Unconfirmed operation. Ask an administrator to review.");
+  }
   el(main,"h1",target);views[target]();
 }
 function setup(){
@@ -315,7 +331,7 @@ function areaControl(p,a){
     c.addEventListener("input",paint);level.addEventListener("input",paint);paint();
     btn(form,"Apply area color",async()=>{
       if(!c.reportValidity())return;
-      if(state.mode!=="practice"&&!confirm("Change the physical lights in "+zone.Name+"?"))return;
+      if(!state.production&&state.mode!=="practice"&&!confirm("Change the physical lights in "+zone.Name+"?"))return;
       await send("activate",{zone:areaIndex,level:+level.value,color:c.value,confirm:true},"Home");
       const section=main.querySelector("details.area");if(section)section.open=true;
     },"accent");
@@ -327,11 +343,129 @@ function lightingFrame(a){
   if(fx?.category===1)for(const x of fx.pixels)f.push(...Array(x.count).fill(x.disable?0:scaleColor(x.color,fx.brightness)));
   return Array.from({length:size()},(_,i)=>f[i%f.length]||0);
 }
+function patternView(parent,effect,name){
+  if(effect?.category!==1||!effect.pixels?.length){
+    note(parent,"Preview unavailable · the controller supplies no reproducible color pattern.");
+    return;
+  }
+  const cv=el(parent,"canvas");
+  cv.setAttribute("aria-label",name+" · pattern preview");
+  const baseFrame=lightingFrame({effect:{...effect,brightness:255}});
+  const motion=effect.mode;
+  animate(cv,{baseFrame,motion:matchMedia("(prefers-reduced-motion: reduce)").matches?0:motion,
+    speed:effect.speed,brightness:effect.brightness});
+  note(parent,(motions[motion]||"Unknown movement")+" · "+percent(effect.brightness)+" brightness"+
+    (motion?" · speed "+effect.speed+" · illustrative motion":""));
+}
+
+function quick(parent,a){
+  const p=panel(parent,"Quick controls");
+  const choices=[...identities().map(([name,id])=>[id,name]),
+    ...state.native.filter(x=>x.playable).map(x=>[x.scheduleID,x.name+" · Controller "+x.id])];
+  if(!choices.some(([id])=>id===selected))selected=state.activeIdentity||choices[0]?.[0];
+  const choose=select(p,"Choose preset",choices,selected);
+  const sample=el(p,"div");
+  const apply=btn(p,"Activate preset",()=>activate(choose.value),"accent");
+  let version=0;
+  async function preview(){
+    const id=choose.value, seq=++version;
+    selected=id;
+    sample.replaceChildren();
+    apply.disabled=!id||!!previewOnly(id);
+    if(!id)return;
+    const native=state.native.find(x=>x.scheduleID===id);
+    if(native)return patternView(sample,native.preview,native.name);
+    if(previewOnly(id))note(sample,"Preview only · "+previewOnly(id));
+    try{
+      const result=await request({op:"preview",name:title(id)});
+      if(seq!==version||!p.isConnected)return;
+      if(result.builtin||!result.frame?.length)return note(sample,"Preview unavailable for this controller effect.");
+      const cv=el(sample,"canvas");
+      cv.setAttribute("aria-label","Selected pattern");
+      animate(cv,matchMedia("(prefers-reduced-motion: reduce)").matches?{...result,motion:0,tracks:[]}:result,result.speed);
+    }catch{if(seq===version)note(sample,"Preview unavailable. Refresh and try again.");}
+  }
+  choose.onchange=preview;preview();
+  if(a.mode===1&&!a.personal&&!a.unknown){
+    const fx=a.effect;
+    el(p,"h3","Adjust current lights");
+    note(p,"Changes are live. Saved presets stay unchanged.");
+    const custom=fx.category===1;
+    const move=custom?select(p,"Movement",motions.map((n,i)=>[i,n]),fx.mode):null;
+    if(!custom)note(p,"Built-in movement is fixed. Select a custom pattern to change movement or speed.");
+    const light=rangeField(p,"Brightness",fx.brightness);
+    const speed=custom?rangeField(p,"Speed",fx.speed):null;
+    const hint=note(p,"");
+    function limits(){
+      if(speed)speed.disabled=move.value==="0";
+      hint.textContent=speed?.disabled?"Select movement to adjust speed.":"";
+    }
+    limits();
+    const status=el(p,"small","");status.setAttribute("role","status");
+    let pending=false, sending=false, timeout, disposed=false;
+    registerCleanup(()=>{disposed=true;clearTimeout(timeout);});
+    async function flush(){
+      if(disposed||sending||!pending)return;
+      if(busy){status.textContent="Wait for the current action.";delete p.dataset.adjusting;return;}
+      sending=busy=true;
+      try{
+        while(pending&&!disposed){
+          pending=false;
+          const command={op:"activate",adjust:true,confirm:true,brightness:+light.value};
+          if(move)command.movement=+move.value;
+          if(speed&&!speed.disabled)command.speed=+speed.value;
+          const [next,key]=await request(command);
+          state=next;csrf=key;
+          if(next.pending||next.conflict||!next.playback?.effect||next.connection==="Action required")break;
+          if(pending)await new Promise(resolve=>setTimeout(resolve,350));
+        }
+        if(!disposed)render("Home");
+      }catch(err){
+        pending=false;status.textContent="Update unconfirmed. Refresh before changing lighting.";
+        for(const input of [move,speed,light])if(input)input.disabled=true;
+        error(err.message);
+      }finally{busy=sending=false;}
+    }
+    function changed(){
+      p.dataset.adjusting="yes";limits();pending=true;status.textContent="Updating lighting…";
+      clearTimeout(timeout);timeout=setTimeout(flush,350);
+    }
+    for(const input of [move,speed,light])if(input)input.oninput=changed;
+    btn(p,"Save as New Preset",()=>{
+      if(pending||sending)throw Error("Wait for lighting to update.");
+      const name=prompt("New personal preset name");
+      if(name)return send("create",{playback:true,name,shared:false});
+    });
+  }else note(p,"Activate a preset to adjust its current lighting.");
+  if(a.mode===0||a.effect?.category===1&&!a.effect.mode)areaControl(p,a);
+  else note(p,"Turn off or select a static pattern before changing an individual area.");
+}
+
+function followHousehold(){
+  let disposed=false,checking=false;
+  const ready=()=>!disposed&&!busy&&!document.hidden&&!main.querySelector("details.area[open]")&&!main.querySelector("[data-adjusting]");
+  const id=setInterval(async()=>{
+    if(checking||!ready())return;
+    checking=true;
+    try{
+      const {revision}=await request({op:"version"});
+      if(!ready()||revision===state.revision)return;
+      const original=state;
+      const [next,key]=await request({op:"state"});
+      if(!ready()||original!==state)return;
+      if(JSON.stringify(state.photos)!==JSON.stringify(next.photos))return;
+      state=next;csrf=key;render("Home");
+    }catch{if(ready())error("Dashboard unavailable. Check your connection.");}
+    finally{checking=false;}
+  },15000);
+  registerCleanup(()=>{disposed=true;clearInterval(id);});
+}
 function home(){
+  if(state.production)followHousehold();
   const a=state.playback, on=a?.mode===1, name=a?.personal?"Personal lighting":state.activeIdentity?title(state.activeIdentity):"Custom lighting";
   const top=el(main,"div","","dashboard"), p=panel(top,on?"Active · "+name:a?.mode===2?"Native Timer":a?.mode===0||state.mode==="practice"?"Lights off":"Review lighting");
   p.classList.add("hero");
-  if(state.mode!=="practice")el(p,"strong", (on?"Manual Control":a?.mode===2?"Timer":a?.mode===0?"Off":"Awaiting review")+
+  if(state.mode!=="practice"&&!state.production)el(p,"strong", (on?"Manual Control":a?.mode===2?"Timer":a?.mode===0?"Off":"Awaiting review")+
     " · "+({"Raspberry Pi":"Application Scheduling — Active","Paused":"Application Scheduling — Paused","Native Controller":"Native Controller Scheduling"}[state.ownership]||state.ownership)+(state.authority&&state.manual?" · Manual override":""));
   if(a?.unknown)note(p,"Manual · unknown effect. Only Off and Native Timer are available.");
   else if(!a?.personal){
@@ -354,10 +488,11 @@ function home(){
   btn(power,state.mode==="practice"?"Refresh":"Refresh dashboard",()=>send("state"));
   if((state.admin&&state.pin)||(state.liveAccess&&!state.pending))btn(power,"Review controller",()=>send("review"));
   boundaries(p);
-  if(on&&!a.personal&&!a.unknown&&state.mode==="control")note(p,"Manual · "+(a.effect.category===1?"Custom":"Built-in")+" "+a.effect.mode+" · speed "+a.effect.speed);
+  if(!state.production&&on&&!a.personal&&!a.unknown&&state.mode==="control")note(p,"Manual · "+(a.effect.category===1?"Custom":"Built-in")+" "+a.effect.mode+" · speed "+a.effect.speed);
   if(on&&!a.personal&&state.mode==="practice")el(p,"small","Brightness "+a.effect.brightness+" / 255 · Mode "+a.effect.mode,"technical");
   const side=el(top,"div");
-  if(controls()){
+  if(controls()&&state.production)quick(side,a);
+  else if(controls()){
     const options=panel(side,"Quick controls");
     if(identities().length){
       if(!identities().some(([,id])=>id===selected))selected=state.activeIdentity&&identities().some(([,id])=>id===state.activeIdentity)?state.activeIdentity:identities()[0][1];
@@ -384,7 +519,8 @@ function home(){
     if(!on||(!a.personal&&!a.effect.mode&&!a.effect.tracks&&a.effect.category===1))areaControl(options,a);
     else note(options,"Choose static lighting or turn off before changing one area.");
   }
-  scheduleSummary(panel(side,state.authority?"Automation on":"Automation paused"));
+  if(state.production)scheduleSummary(el(side,"div","","compact"));
+  else scheduleSummary(panel(side,state.authority?"Automation on":"Automation paused"));
   el(main,"h2","Favorites");
   const list=el(main,"div","","grid");
   for(const [n,id] of identities())if(state.favorites.includes(id)){
@@ -444,8 +580,23 @@ function library(){
     if(scope.value==="All"&&!category.value)for(const item of state.native){
       if(!item.name.toLowerCase().includes(filter.value.toLowerCase()))continue;
       const p=panel(grid,item.name);el(p,"small","Controller · "+item.id);
+      if(item.preview?.category===1){
+        const frame=lightingFrame({effect:item.preview}),cv=el(p,"canvas","","thumb");
+        cv.width=480;cv.height=42;cv.setAttribute("aria-label",item.name+" · native pattern");
+        const ctx=cv.getContext("2d");
+        for(let i=0;i<24;i++){
+          ctx.fillStyle=hex(frame[i%frame.length]);ctx.beginPath();ctx.arc(i*20+10,21,6,0,Math.PI*2);ctx.fill();
+        }
+        btn(p,"Preview",()=>{
+          const dlg=el(main,"dialog");
+          btn(dlg,"Close",()=>dlg.close());
+          dlg.onclose=()=>dlg.remove();
+          patternView(dlg,item.preview,item.name);
+          dlg.showModal();
+        });
+      }else note(p,"Preview unavailable · firmware effect or incomplete definition.");
       if(item.local)btn(p,"Save local copy",()=>{const n=prompt("Local name",item.name);if(n)return send("create",{native:item.scheduleID,name:n});});
-      else note(p,"Original retained. Unsupported or incomplete definition.");
+      else note(p,"Exact local copy unavailable.");
       if(item.playable&&controls())btn(p,"Activate",()=>activate(item.scheduleID));
     }
     if(!grid.children.length)note(grid,"No matching presets. Try another filter or create your first design.");

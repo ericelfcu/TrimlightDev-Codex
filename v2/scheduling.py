@@ -207,8 +207,10 @@ def command(e,s,b,user,mode):
     if not s["users"][user]["admin"] and op!="toggle":
         abort(403)
     practice=mode=="practice"
+    from . import production
+    automatic=pi and s.get("automatic") and s["authority"] and not s.get("trial")
     if op=="pause":
-        s.update(authority=False,held="Automation paused. Scheduled Off will not run.")
+        s.update(authority=False,piApproval=None,awaitManual=None,retryAt=None,fallback=None,recalculate=False,held="Automation paused. Scheduled Off will not run.")
         e.note(s,user+" paused automation")
         return e.save(s)
     if op=="reconcile":
@@ -265,7 +267,7 @@ def command(e,s,b,user,mode):
         rule=plan["rules"][i]
         was=rule["enabled"]
         rule["enabled"]=b["enabled"]
-        if s["authority"]:
+        if s["authority"] and not automatic:
             instant=e.clock()
             last=datetime.fromtimestamp(s["cursor"],UTC)
             require(0 <= (instant-last).total_seconds() <= (172800 if pi else 120) and not list(events(s["plan"],last,instant)),
@@ -275,10 +277,15 @@ def command(e,s,b,user,mode):
         name=rule.get("name") or f"Window {i+1}"
         message=f"{user} · {name} · {'enabled' if was else 'disabled'} → {'enabled' if b['enabled'] else 'disabled'}"
     else:
-        require(op=="plan" and not s["authority"],"Pause automation before editing schedules.")
+        require(op=="plan" and (not s["authority"] or automatic),"Pause automation before editing schedules.")
         plan=b["plan"]
         message=user+" saved schedule definitions"
     preflight(plan,s,practice)
+    if automatic:
+        e.note(s,message)
+        return production.update(e,s,plan)
+    if pi and op=="plan" and b.get("automatic") is True:
+        return production.adopt(e,s,user,plan)
     s["plan"]=plan
     if pi and s["authority"]:
         require(any(r["enabled"] for r in plan["rules"]),"Ask an administrator to pause before disabling the last window.")

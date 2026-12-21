@@ -8,7 +8,7 @@ function designer(source){
   const scheduled=source&&state.plan.rules.filter(r=>r.identity===identity);
   const studio=el(main,"div","","studio");
   const intro=panel(studio,source?"Edit "+source:"1 · Choose where to light");
-  if(scheduled?.length)note(intro,"Used by "+scheduled.length+" schedule(s) · "+scheduled.map(r=>r.name||r.start+"–"+r.end).join(", ")+". Only administrators can change this shared preset with automation paused. Save a new preset to leave schedules unchanged.");
+  if(scheduled?.length)note(intro,"Used by "+scheduled.length+" schedule(s) · "+scheduled.map(r=>r.name||r.start+"–"+r.end).join(", ")+". Administrator edits to an active preset may immediately replace a manual override. Save a new preset to leave schedules unchanged.");
   const choices=row(intro);
   const scope=legacy?null:select(choices,"Coverage",[["whole","Whole House"],["areas","Custom Areas"]],saved&&!saved.whole?"areas":"whole");
   const name=field(choices,"Preset name",source||"");
@@ -133,7 +133,7 @@ function designer(source){
     if(variation&&value===source)throw Error("Choose a new name for the variation.");
     if(!variation&&source!==value&&Object.hasOwn(doc().presets,value))throw Error("Choose a different preset name.");
     const confirmSchedule=!!scheduled?.length&&!variation;
-    if(confirmSchedule&&!confirm("Update this shared preset in all "+scheduled.length+" schedules? Future events will use this version."))return;
+    if(confirmSchedule&&!confirm("Update this shared preset in all "+scheduled.length+" schedules? An active window will change now and replace any manual override."))return;
     return send(source&&!variation?"edit":"create",{...payload(),name:value,source,confirmSchedule,
       category:category.value.trim(),shared:variation?false:shared.checked},"Presets");
   }
@@ -245,7 +245,7 @@ function designer(source){
         budget.textContent=result.builtin?"Built-in effect":(result.compatible?"Fits Edge":"Preview only · can still save")+" · "+result.segments+" / 30 segments";
         encoding.textContent=result.period?"Exact repeat length "+result.period+" bulbs · "+result.literalSegments+" segments without repeating.":"";
         preview.insertBefore(budget,status);
-        ready=true;save.disabled=!!scheduled?.length&&(!state.admin||state.authority||!result.compatible||!shared.checked);if(copy)copy.disabled=false;
+        ready=true;save.disabled=!!scheduled?.length&&(!state.admin||state.authority&&!state.automatic||!result.compatible||!shared.checked);if(copy)copy.disabled=false;
       }catch(e){
         if(id!==previewId)return;
         canvas.hidden=play.hidden=reset.hidden=true;

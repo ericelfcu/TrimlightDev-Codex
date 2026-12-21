@@ -285,7 +285,7 @@ def design(engine,s,b,user):
         if not identity or not s["users"][user]["admin"] and s["owners"].get(identity)!=user:
             abort(403)
         if any(rule["identity"]==identity for rule in s["plan"]["rules"]):
-            if not scheduled or not s["users"][user]["admin"] or s.get("authority") or s.get("pending") or b.get("confirmSchedule") is not True:
+            if not scheduled or not s["users"][user]["admin"] or (s.get("authority") and not s.get("automatic")) or s.get("pending") or b.get("confirmSchedule") is not True:
                 abort(409, "Pause automation and confirm the scheduled preset edit as administrator, or save a new preset.")
     private = s.setdefault("private",{})
     shared = b.get("shared",op!="create" and not private.get(identity))
@@ -313,6 +313,15 @@ def design(engine,s,b,user):
                 if key in original:
                     raw[key]=original[key]
         data["preset"]=raw
+    elif op=="create" and b.get("playback") is True:
+        from .lighting import personal_owner
+        from trimlight_companion import native_entry
+        actual=s.get("playback") or {}
+        lib.require(not s["pending"] and actual.get("mode")==1 and actual.get("effect") and
+                    personal_owner(s) in (None,user),"Choose your own verified lighting.")
+        entry=native_entry(0,actual["effect"],lib.zones(doc["zones"]))
+        lib.require(entry["local"],"This playback cannot be saved exactly.")
+        data["preset"]=entry["local"]
     elif op=="create" and "native" in b:
         row,=[x for x in s["native"] if x.get("scheduleID")==b["native"] and x.get("local")]
         data["preset"]=deepcopy(row["local"])
@@ -368,4 +377,7 @@ def design(engine,s,b,user):
             if identity in u["favorites"] and (op=="delete" or op!="create" and username!=user):
                 u["favorites"].remove(identity)
     engine.note(s,user+" · "+op+" preset"+("" if op=="delete" else (" · shared" if shared else " · personal")))
+    if scheduled and s["authority"] and s.get("automatic"):
+        from .production import update
+        return update(engine,s,s["plan"],edited=identity)
     engine.save(s)

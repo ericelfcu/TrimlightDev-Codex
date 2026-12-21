@@ -193,7 +193,7 @@ def designate(root,enable):
         if enable:
             require(state["review"] and state.get("reviewWiring")==state.get("approvedWiring")
                     and not state.get("conflict"),"Review in observation first.")
-        state.update(hostApproval=host_key(state) if enable else None,piApproval=None,
+        state.update(automatic=False,retryAt=None,fallback=None,recalculate=False,hostApproval=host_key(state) if enable else None,piApproval=None,
                      isolation=None,revision=state["revision"]+1)
         path=root/"edge"/"household.sqlite"
         with storage.exclusive(path), closing(sqlite3.connect(path)) as db:
@@ -237,14 +237,17 @@ def serve(root,mode):
         worker=threading.Thread(target=server.run,daemon=True)
         signal.signal(signal.SIGTERM,lambda *_: stopping.set())
         worker.start()
-        print("Trimlight ready:",mode,"loopback only, scheduling requires explicit approval",flush=True)
+        print("Trimlight ready:",mode,"loopback only",flush=True)
         try:
             minute=None
             while not stopping.wait(1):
                 # All boundaries (including solar offsets) are minute-aligned.
                 current=int(engine.clock().timestamp()//60)
-                if mode=="control" and engine.running and current!=minute:
-                    engine.tick()
+                if mode=="control" and current!=minute:
+                    from .production import maintain
+                    maintain(engine, startup=minute is None)
+                    if engine.running:
+                        engine.tick()
                     minute=current
                 if not worker.is_alive():
                     raise RuntimeError("HTTP listener exited")

@@ -193,7 +193,7 @@ def restore(engine, s, saved):
     require(not (s["revision"] or s["users"] or s["record"] or s["authority"] or s["pending"] or s["pin"]),
             "Restore to an empty destination only.")
     s.update(deepcopy(saved))
-    s.update(schema=SCHEMA, authority=False, hostApproval=None, piApproval=None, isolation=None, review=None, held="Restored paused. Review state and ownership.")
+    s.update(schema=SCHEMA, automatic=False, fallback=None, retryAt=None, recalculate=False, authority=False, hostApproval=None, piApproval=None, isolation=None, review=None, held="Restored paused. Review state and ownership.")
     engine.note(s, "Household copied from backup")
     engine.save(s)
 

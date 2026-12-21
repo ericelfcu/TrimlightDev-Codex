@@ -66,10 +66,29 @@ def permitted(member):
     return not member.get("disabled") and (member["admin"] or member.get("liveAccess") is True)
 
 
-def manual_read(e,s):
+def manual_read(e,s,*,absolute=False):
     lib.require(not s["pending"] and s.get("approvedWiring")
                 and s["review"], "Review and verify the controller in Settings first.")
-    row,data=e.review(s)
+    from . import production
+    try:
+        row,data=e.review(s)
+        if production.available(e,s) and digest(data)!=s["review"] and absolute:
+            from .native import fixed,guarded_hash
+            from .web import cache_review
+            lib.require(manual_state(data) and wiring(s,data)==s["approvedWiring"] and
+                        fixed(data)==s.get("nativeFixed") and all(
+                        data[k]==(s.get("nativeRead") or {}).get(k) for k in ("daily","calendar")),
+                        "Controller configuration changed. Check Settings.")
+            _,again=e.review(s)
+            lib.require(guarded_hash(data)==guarded_hash(again),
+                        "Lighting is changing. Wait and try again.")
+            cache_review(e,s,row,data)
+    except (OSError,EdgeError) as exc:
+        if production.available(e,s):
+            production.begin(e,s,production.classify(exc))
+            s.update(connection="Reconnecting" if production.transient(exc) else "Action required",probeAt=0)
+            e.save(s)
+        raise
     lib.require(manual_state(data) and digest(data)==s["review"] and
                 wiring(s,data)==s["approvedWiring"],
                 "Live state or wiring changed. No command sent. Review again.")
@@ -78,7 +97,7 @@ def manual_read(e,s):
 
 def switch(e,s,target):
     lib.require(type(target) is int and target in (0,1,2), "Choose Off, Manual or Timer.")
-    row,data=manual_read(e,s)
+    row,data=manual_read(e,s,absolute=target==0)
     if target==2 and s.get("piManaged"):
         from . import native
         native.verify(e,s,data,native.baseline(e,s))
@@ -104,9 +123,13 @@ def activate(e,s,b,user,mode):
     else:
         if mode!="control" or not permitted(s["users"][user]):
             abort(403)
-        row,data=manual_read(e,s)
-        lib.require(data["switchState"]==1 and identity!="off",
+        row,data=manual_read(e,s,absolute=bool(identity) and "zone" not in b and not b.get("adjust"))
+        from .production import available
+        production=available(e,s)
+        lib.require((production or data["switchState"]==1) and identity!="off",
                     "Use the separate mode controls on Home first.")
+        if production and "zone" in b:
+            lib.require(data["switchState"]!=2,"Turn off or choose a static preset first. Timer output is unknown.")
         lib.require(not current(e,data).get("unknown"),
                     "Unsupported current effect. Only Off or Native Timer is available.")
         if "zone" not in b and not b.get("adjust"):
@@ -114,10 +137,13 @@ def activate(e,s,b,user,mode):
                         type(identity) is str,"Choose one reviewed preset.")
     native = None
     if b.get("adjust") is True:
-        lib.require(set(b) <= {"op","revision","confirm","adjust","brightness","speed"}, "Choose one action.")
+        lib.require(set(b) <= {"op","revision","confirm","adjust","brightness","speed","movement"}, "Choose one action.")
         target=current(e,data)
-        lib.require(target["mode"]==1 and ("brightness" in b or "speed" in b), "Turn the lights on to adjust brightness.")
+        lib.require(target["mode"]==1 and ("brightness" in b or "speed" in b or "movement" in b), "Turn the lights on to adjust brightness.")
         identity=s.get("activeIdentity")
+        if "movement" in b:
+            lib.require(not practice and target["effect"]["category"]==1,"Movement needs a custom pattern.")
+            target["effect"]["mode"]=lib.number(b["movement"],0,16)
         if "speed" in b:
             lib.require(not practice and target["effect"]["category"]==1 and
                         target["effect"]["mode"]!=0,"Select a supported animated custom pattern.")
@@ -140,4 +166,7 @@ def activate(e,s,b,user,mode):
         lib.require(target["mode"]==1,"Brightness cannot be applied to Off.")
         target["effect"]["brightness"]=lib.number(b["brightness"])
         native=None
+    if not practice and production:
+        from .production import reclaim
+        reclaim(e,s,data)
     return e.dispatch(s,target,native,row,data,identity=None if identity=="off" else identity)

@@ -62,6 +62,10 @@ def settings(data):
     return lib.revision([data.get(k) for k in ("daily","calendar","effects","ports","colorOrder","ic","state","combinedEffect","overlayEffects","fwVersionName")])
 
 
+class ModeUnconfirmed(ActivationError):
+    """Only stale/unavailable reads. No evidence of competing playback, no effect sent."""
+
+
 class Physical(Controller):
     def __init__(self, api, writable=False, *, simulated=False):
         super().__init__(api, set())
@@ -107,14 +111,24 @@ class Physical(Controller):
                     reason="cloud read unavailable"
                 elif isinstance(exc,EdgeError) and str(exc).startswith(("Authentication failed.","Cloud rejected request (code ")):
                     reason="read rejected"
+                elif isinstance(exc,EdgeError) and str(exc)=="Controller ownership changed":
+                    reason="configuration or native rules changed"
+                elif isinstance(exc,EdgeError) and str(exc)=="Controller identity mismatch.":
+                    reason="identity mismatch"
                 else:
-                    reason="invalid response, identity or configuration conflict"
+                    reason="invalid controller response"
                 log(f"ACT-03 read {attempt} · {reason}")
                 if reason in ("transport or response unavailable","cloud read unavailable"):
                     last=reason
                     continue
                 raise ActivationError("ACT-03 mode readback",exc,reason+". No effect sent.",True) from None
             with stage("ACT-03 mode readback","Unexpected mode or changed configuration. No effect sent.",attempted=True):
+                if not manual_state(current):
+                    log(f"ACT-03 read {attempt} · incomplete mode or native data")
+                elif settings(current)!=guard:
+                    log(f"ACT-03 read {attempt} · configuration changed")
+                elif current["switchState"]!=mode and state_hash(current)!=before:
+                    log(f'ACT-03 read {attempt} · competing playback in mode {current["switchState"]}')
                 check(manual_state(current) and settings(current)==guard,"Configuration changed")
                 if current["switchState"]!=mode:
                     check(state_hash(current)==before,"Conflicting playback")
@@ -131,14 +145,14 @@ class Physical(Controller):
                 break
             log(f"ACT-03 read {attempt} · verified mode {mode}")
             return current
-        raise ActivationError("ACT-03 mode readback",EdgeError(),
+        raise ModeUnconfirmed("ACT-03 mode readback",EdgeError(),
                               "Verification expired · "+last+". No effect sent.",True)
 
     def apply(self, row, data, target, native, *, scheduled=False, isolated=False,
               log=lambda message:None, fresh=lambda:True):
         if scheduled and (not self.pi_scheduler or not (manual_state(data) if isolated else safe(data)) or target["mode"] not in (0,1)):
             raise EdgeError("Unsafe scheduled transition")
-        if not scheduled and self.manual_only and target["mode"] == 1 and target["effect"] != "resume" and data["switchState"] != 1:
+        if not scheduled and not self.pi_scheduler and self.manual_only and target["mode"] == 1 and target["effect"] != "resume" and data["switchState"] != 1:
             raise EdgeError("Explicit Manual transition required")
         if not self.writable or not (manual_state(data) if self.manual_only else safe(data)):
             raise EdgeError("Observation only or native timer active")
@@ -220,7 +234,11 @@ def open_engine(root, mode, *, pi_scheduler=False):
     device.pi_scheduler = pi_scheduler and mode == "control"
     engine = Engine(root / "edge", device)
     with engine.session() as state:
-        if not state["authority"] and state["review"]:
+        if (device.pi_scheduler and state["authority"] and state.get("isolation")
+                and not state.get("trial") and not state.get("automatic")):
+            state["automatic"]=True
+            engine.save(state)
+        if not state["authority"] and state["review"] and not (device.pi_scheduler and state.get("hostApproval")):
             state.update(authority=False, review=None, playback=None, conflict=True,
                          held="Review the live controller before any command.")
             engine.save(state)

@@ -64,6 +64,17 @@ function primaryControls(card,total){
   if(!state.admin||!t||!state.piScheduler||t.managed||t.pending||t.changed.length)return;
   if(location.hostname.endsWith(".ts.net")){note(card,"Use local HTTPS for ownership changes. You can pause here.");return;}
   if(!t.primary){note(card,"Designate the Pi once from its console before enabling application scheduling.");return;}
+  if(state.production){
+    if(!state.authority&&!state.scheduleFault&&!state.pending){
+      btn(card,"Use application schedules",()=>{
+        if(confirm("Use all enabled windows, including any active now? Remove temporary test windows first. Native rules stay stored and may still run in Timer."))
+          return send("automatic",{confirm:true});
+      },"accent");
+    }
+    if(state.automatic)note(card,"Changing the current window immediately updates lighting and replaces a manual override.");
+    const details=el(card,"details");el(details,"summary","Advanced scheduling and diagnostics");
+    card=details;
+  }
   btn(card,"Review controller for scheduling",()=>send("review"));
   if(!state.ready||!t.current||state.pending){note(card,"Review playback and resolve pending commands first.");return;}
   const timers=t.current.calendar.length||t.current.daily.some(r=>r.enable);
@@ -81,6 +92,7 @@ function primaryControls(card,total){
         if(handoff==="SUPERVISE ONCE")return send("supervise",{handoff,confirm:true,times:pair.map(x=>x.time)});
       }).disabled=!state.verified||!!t.current.calendar.length||!!state.scheduleFault;
     }else note(card,"Add a short schedule with Off as its next end, then refresh.");
+    if(!state.production){
     el(card,"h3","Unattended operation");
     note(card,"Next boundaries can leave Native Timer automatically. No native rules are edited. Check "+state.plan.zone+" and the forecast first.");
     if(timers)note(card,"Native rules present. First observe Manual and Off through native start and stop times. If either mode permits native changes, leave scheduling paused.");
@@ -90,9 +102,10 @@ function primaryControls(card,total){
         (timers?"Confirm you observed both Manual and Off suppress native events. ":"")+"Stop other writers. Type "+phrase);
       if(handoff===phrase)return send("primary",{confirm:true,handoff});
     },"accent").disabled=!total||!state.verified;
+    }
   }
   if(t.isolated)btn(card,"Return to Native Timer",()=>{
-    if(confirm("Release application scheduling and switch to Native Timer? Rules may turn lights on or off immediately. The Pi will not reclaim control until reapproved."))
+    if(confirm("Release application scheduling and switch to Native Timer? Rules may turn lights on or off immediately. Activating a preset can restore application scheduling."))
       return send("returnTimer",{confirm:true});
   });
 }
@@ -177,13 +190,15 @@ function schedules(){
   el(heading,"span",total+" of "+rules.length+(rules.length===1?" schedule enabled":" schedules enabled"));
   scheduleSummary(card);
   primaryControls(card,total);
-  const actions=row(card);
+  const maintenance=state.automatic&&state.admin?el(card,"details"):null;
+  if(maintenance)el(maintenance,"summary","Maintenance");
+  const actions=row(maintenance||card);
   if(state.admin){
     if(state.authority){
       btn(actions,state.mode==="practice"?"Pause automation":"Pause Application Scheduling",()=>{
         if(confirm("Pause all app schedules? Automatic Off will also stop. Current lights will remain unchanged."))return send("pause");
       });
-      note(card,"Pause before editing schedules. Changing the current active window requires review.");
+      note(card,"Pausing cancels future actions including Off.");
     }else if(state.mode==="practice"){
       const resume=btn(actions,"Resume automation",()=>{
         if(confirm("Give the practice app ownership of scheduled lighting, including after restart? Only future events will run. This does not change the physical controller."))
@@ -207,7 +222,7 @@ function schedules(){
   const editor=el(root,"div","","schedule-editor");
   const days=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
   const planFor=updated=>({...state.plan,rules:updated});
-  if(state.admin&&!state.authority){
+  if(state.admin&&(!state.authority||state.automatic)){
     if(rules.length<32)btn(bar,"Add window",()=>edit(-1,{}),"accent");
     else note(root,"All 32 schedule slots are used.");
   }
@@ -228,10 +243,10 @@ function schedules(){
     el(controls,"span","Priority "+(rule.priority||0));
     const action=rule.enabled?"Disable":"Enable";
     if(state.admin||state.mode==="practice"||state.piScheduler&&state.liveAccess&&state.scheduleAccess)btn(controls,action,()=>{
-      if(confirm(action+" “"+name+"”? "+(state.authority?"This changes upcoming automatic events.":"Automation stays paused.")))
+      if(confirm(action+" “"+name+"”? "+(state.authority?"Changes to active lighting take effect immediately.":"Automation stays paused.")))
         return send("toggle",{index,enabled:!rule.enabled});
     });
-    if(state.admin&&!state.authority){
+    if(state.admin&&(!state.authority||state.automatic)){
       btn(controls,"Edit",()=>edit(index,rule));
       btn(controls,"Delete",()=>{
         if(confirm("Delete “"+name+"”? This leaves the preset unchanged."))return send("plan",{plan:planFor(rules.filter((_,i)=>i!==index))});
@@ -323,7 +338,11 @@ function schedules(){
     const buttons=row(p);
     const save=btn(buttons,"Save window",async()=>{
       const plan=await validate(true);
-      if(plan)return send("plan",{plan});
+      if(plan){
+        const automatic=state.production&&!state.authority&&!state.scheduleFault&&!window.location.hostname.endsWith(".ts.net")&&plan.rules.some(r=>r.enabled);
+        if(automatic&&!confirm("Save and start all enabled schedules? Remove temporary tests first. An active window will change lighting immediately."))return;
+        return send("plan",{plan,automatic});
+      }
     },"accent");
     btn(buttons,"Cancel",()=>{editor.replaceChildren();error("");bar.querySelector("button")?.focus();});
     function candidate(){

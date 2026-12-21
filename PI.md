@@ -1,5 +1,7 @@
 # Trimlight Household for Raspberry Pi 5
 
+**Upgrading production from 2c682af?** Follow [Everyday Pi control](#everyday-pi-control). The earlier supervised procedures below are historical or optional diagnostics.
+
 For **a3836bb** use [Scheduling verification upgrade](#scheduling-verification-upgrade). Start with the short supervised test.
 
 For **0292e7e** use [Primary application scheduling](#primary-application-scheduling). The optional flag trials elsewhere in this guide are a separate alternative. Skip those trials for mode-based scheduling.
@@ -581,3 +583,76 @@ sudo trimlight check && sudo trimlight health
 ```
 
 Repeat the address, remote and data checks above. If validation fails stop and retain both releases and backups. Do not overwrite the live database.
+
+## Everyday Pi control
+
+### Upgrade from 2c682af
+
+Keep the existing approved Pi running in control mode, Windows stopped and other writers idle. Use a quiet interval away from starts and stops. If scheduling is already running, a compatible restart retains it and can apply a missed effective boundary. For the first transition, pause app scheduling before maintenance if any test windows are enabled. Pausing cancels scheduled Off. Manually check actual lighting. Do not leave a supervised trial running.
+
+In SSH check the previous version, current household counts and local HTTPS. Retain these for comparison. Resolve pending operations on the current version first in Settings by reviewing actual lighting and reconciling only if understood. Never clear the database to get past the installer.
+
+```sh
+readlink /opt/trimlight-v2/current
+sudo trimlight check && sudo trimlight health
+sudo trimlight certificate | openssl x509 -noout -fingerprint -sha256
+sudo trimlight backup
+```
+
+Keep the backup private and follow section 6 for a separate copy. Download Trimlight-Pi-aarch64.zip. Use section 1's PowerShell transfer with this release's inner tar SHA-256. After transfer run the following on the Pi, pasting the filename and tar hash from the release report. Stop on any error.
+
+```sh
+cd ~/trimlight-inbox
+printf 'Package filename including .tar.gz? '
+read -r pkg
+printf 'Expected tar SHA-256? '
+read -r hash
+dir=$(mktemp -d) &&
+printf '%s  %s\n' "$hash" "$pkg" | sha256sum -c - &&
+tar xzf "$pkg" -C "$dir" &&
+sudo sh "$dir/${pkg%.tar.gz}/deploy/pi/install.sh" &&
+readlink /opt/trimlight-v2/current &&
+sudo trimlight check && sudo trimlight health
+```
+
+The installer validates the package and existing state, stops services, verifies a private pre-upgrade archive by rereading it and comparing the full household, then activates the compatible release. It retains the existing SQLite database, current enabled flags, personal and shared data, records, mappings, credentials, certificates, backups, private gateway and host-bound designation. No new enrollment, restoration, designation or routine observe/control commands. If control fails to resume, stop and check the existing designation and service health. Do not transfer ownership as a workaround. An unapproved or deliberately stopped service must not be silently promoted.
+
+Repeat the certificate and count checks. For an existing Tailscale gateway run `sudo trimlight remote refresh` and test an authorized login. Confirm both https://trimlight.local and https://192.168.22.63 work. Sessions restart. Sign in again.
+
+### One transition for a paused household
+
+1. Open Schedules over local HTTPS as administrator. Check timezone, existing windows and enabled flags. Remove temporary tests and retain intentional disables. If an old alert remains, use Advanced scheduling and diagnostics to review and acknowledge it only after checking the lights. Use Settings for unresolved intents.
+2. Select **Use application schedules** once, or accept the first local save that starts the enabled plan. Review the whole forecast including overlapping windows before accepting. An active winner applies immediately. Existing approved running mode schedules retain authority automatically. Optional supervised windows expire separately.
+3. Subsequent enabled windows run after saving. An edit to the winning time, preset, brightness or active shared preset applies now, including Off if no winner remains. Renaming a schedule or changing unrelated future windows keeps an override. Family members need live permission and a separate grant to toggle enabled flags. They cannot edit definitions. Maintenance pause, security revocation, real faults and Native Timer fallback remain distinct from an idle schedule.
+4. Use Home to choose a preset directly from Off or Timer. Initial playback may be briefly visible when switching. Turn on resumes prior lighting. Current adjustments are temporary. Select Save as New Preset for an exact personal copy when possible. A manual change lasts until the next effective boundary. Area edits require known static lighting at full brightness or Off. A Timer's visible output cannot be inferred. Native patterns use returned segments. Animation timing is illustrative. Firmware-defined effects with no exposed pattern have no invented preview. Mode and speed editing requires a supported custom pattern.
+5. Settings → Controller and automation safety → Use Native Timer releases application ownership. A subsequent preset activation reclaims the previously active automatic plan only with the same approval and configuration. Use the separate release procedure before moving control to Windows. Never run two writers. First-time OS provisioning, encrypted enrollment and host designation still require the trusted host administrator. Ordinary users never receive shell privileges.
+
+### Failure analysis and diagnostics
+
+Both paths share the same process, serialized engine, selected fingerprint, systemd credential source, signed requests, fresh HTTPS connections, 12-second timeout and strict response parser. Waitress handles interactive actions. The service's main loop checks minute boundaries. SQLite connections belong to individual locked sessions. Both use devices then device/get, device/update for switchState only when switching, readback, then one device/effect/preview or device/effect/view and effect verification. Scheduled actions also require a synchronized clock, stable two-read evidence, host/plan binding, a current winning action and no intervening native configuration change. No deliberate API difference explains the incidents.
+
+The first ACT-03 identifies a mode-read failure before preview. The second incident has no captured stage. The old minute worker could permanently pause after an unavailable read or stale boundary and skip future Off. That is a reproducible failure mechanism. The 17:50 observation alone cannot establish whether that happened. A native boundary is not necessary for this failure. No firmware-specific equivalence is assumed.
+
+The worker checks the current winner after reconnect or restart, avoids reapplying exact matched playback and never iterates historical commands. Transient pre-delivery failures use backoff up to five minutes, evaluated on minute ticks. A gap over 370 days, clock reversal, configuration changes or ambiguous outcomes can require intervention. The service records intent before writes. Automatic pending checks use two matching reads and at most four recovery probes per uninterrupted session. Only a known unsent effect following inconclusive mode visibility can continue after exact raw Manual verification, including another stable pair before dispatch. Contradictory evidence stops continuation. A lost write response never triggers a blind resend. If a warning remains, inspect actual lights, review and reconcile in Settings. Verify Off manually whenever a failure could have interrupted it.
+
+For support open Settings → Recent activity → Download safe diagnostics. This exports bounded operation identifiers, timestamps and fixed stage descriptions, excluding the full activity log, household names, controller identifiers, configuration and secrets. Record the actual wall time and observed lighting separately.
+
+The Pi has priority at application events. Native daily/calendar definitions remain unchanged. No documented atomic ownership primitive excludes another writer between read and write. Whether Manual and Off suppress every native boundary on firmware 1.17.79 still requires observation. If native interference occurs, pause automation, retain the original rule backups and seek separate approval for a supported handoff. Do not disable rules automatically.
+
+### Short physical acceptance
+
+Use a quiet interval outside native boundaries and stay present. Start Off and activate a known preset. Try a native preset from Timer, verify its preview when available, then adjust a custom pattern from Home. Confirm equivalent family access. Save a short window starting several minutes ahead, watch the physical start, choose another preset and verify the scheduled end turns off. During another active window change the winner and verify the immediate result. Restart the Pi well before the end with no pending action and verify approval, override and subsequent Off. Check the daily and calendar entries. Readback alone cannot establish physical success. Export diagnostics if anything differs.
+
+### Roll back to 2c682af
+
+Pause scheduling, resolve pending commands and verify actual lighting. Confirm the previous release is still installed. Keep the current household and a fresh backup. No destructive database restore.
+
+```sh
+old=/opt/trimlight-v2/releases/2c682af1d4c13ee3ae6501c5ce2b89051e9234b7
+sudo trimlight backup && cd "$old" &&
+sudo -u trimlight-v2 ./env/bin/python -E -s -B -m v2.pi check &&
+sudo sh "$old/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight health
+```
+
+Compare the release path, household, certificate and remote access again. The earlier version uses the earlier approval workflow. Leave scheduling paused if verification fails.

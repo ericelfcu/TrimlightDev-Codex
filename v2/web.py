@@ -16,8 +16,8 @@ import trimlight_week as week
 from trimlight_companion import native_entry, native_effects, scheduled_target
 from trimlight_edge import playback, EdgeError, TransportFailure
 from .engine import digest, safe
-from . import remote, scheduling, archives, settings, lighting, native
-from .platform import SIM, manual_state, wiring
+from . import production, remote, scheduling, archives, settings, lighting, native
+from .platform import SIM, Simulator, manual_state, wiring
 
 
 def account(password, admin):
@@ -37,6 +37,32 @@ def bootstrap(engine):
                 raise ValueError("Passwords differ")
         s["users"]["admin"] = account(password,True)
         engine.save(s)
+
+
+def cache_review(e,s,row,data):
+    layout=lib.zones(s["record"]["document"]["zones"])
+    entries=[]
+    for number, raw in native_effects(data).items():
+        try:
+            item=native_entry(number,raw,layout)
+            if item["playable"]:
+                from trimlight_edge import clean_effect
+                item["preview"]=clean_effect(raw)
+            entries.append(item)
+        except (ValueError,EdgeError,KeyError,TypeError):
+            entries.append(dict(name=str(number),playable=False,local=None))
+    if digest(data)!=s["review"]:
+        s["activeIdentity"]=None
+    s.update(review=digest(data),playback=lighting.current(e,data),native=entries,
+             nativeRaw=data.get("effects"),conflict=not safe(data))
+    if not isinstance(e.controller,Simulator):
+        native.remember(e,s,data)
+        s["reviewWiring"]=wiring(s,data)
+        s["conflict"]=not (manual_state(data) and s["reviewWiring"])
+        s["controllerInfo"]=dict(name=row["name"],firmware=row["firmware"],
+            daily=sum(r["enable"] for r in data["daily"]) if manual_state(data) else None,
+            calendar=len(data["calendar"]) if manual_state(data) else None,
+            ports=[[p["id"],p["start"],p["end"]] for p in data["ports"]] if s["reviewWiring"] else [])
 
 
 def view(e,s,user,mode):
@@ -76,6 +102,11 @@ def view(e,s,user,mode):
                 designs=subset("designs"),owners=subset("owners"),private=subset("private"),
                 simulationOnly=subset("simulationOnly"),activeIdentity=active,cards=cards,
                 native=s.get("native",[]),ready=bool(s["review"]),conflict=s.get("conflict",False))
+    result.update(production=mode=="control" and production.available(e,s),
+                  automatic=bool(s.get("automatic") and s["authority"]),
+                  connection=s.get("connection","Connected" if s["review"] else "Checking"))
+    if u["admin"]:
+        result["diagnostics"]=s.get("diagnostics",[])
     result["ownership"]=native.owner(s)
     result["modeScheduling"]=bool(s.get("isolation"))
     result["nativeBlocked"]=bool(s.get("nativeChanged") or s.get("nativeIntent"))
@@ -121,6 +152,10 @@ def command(e,s,b,user,mode):
     u=s["users"][user]
     op=b["op"]
     admin=u["admin"]
+    if op=="automatic":
+        if not admin or mode!="control" or b.get("confirm") is not True:
+            abort(403)
+        return production.adopt(e,s,user,s["plan"])
     if op in ("primary","supervise","returnTimer","ackFault"):
         if not admin or mode!="control" or not getattr(e.controller,"pi_scheduler",False) or not e.controller.writable or s.get("nativeIntent") or s["pending"]:
             abort(403)
@@ -128,7 +163,7 @@ def command(e,s,b,user,mode):
             if s["authority"] or not s.get("scheduleFault") or b.get("confirm") is not True:
                 abort(409)
             lighting.manual_read(e,s)
-            s.update(scheduleFault=None,held="Alert acknowledged. Scheduling remains paused.")
+            s.update(scheduleFault=None,connection="Connected",held="Alert acknowledged. Scheduling remains paused.")
             e.note(s,user+" acknowledged the schedule fault after review")
             return e.save(s)
         action=native.return_timer if op=="returnTimer" else native.primary
@@ -145,7 +180,7 @@ def command(e,s,b,user,mode):
         abort(409)
     if op=="plan" and (s.get("nativeChanged") or s.get("piManaged")) and b["plan"]["zone"]!=s["nativeZone"]:
         abort(409)
-    if op=="switch" and b.get("target")==2 and (s.get("isolation") or s.get("nativeChanged") or
+    if op=="switch" and b.get("target")==2 and (production.available(e,s) and (not admin or isinstance(g.scope,tuple)) or s.get("isolation") or s.get("nativeChanged") or
             s.get("piManaged") and not admin):
         abort(403)
     if not admin and not s["authority"] and (s.get("nativeChanged") or s.get("piManaged")) and op in ("switch","activate"):
@@ -168,8 +203,8 @@ def command(e,s,b,user,mode):
         return archives.command(e,s,b,user,mode)
     if op in ("toggle","plan","validatePlan","approve","pause","reconcile","resumeNow","timerBackup"):
         return scheduling.command(e,s,b,user,mode)
-    if op in ("disable","user") and s.get("isolation") and (s["users"].get(b.get("name"),{}).get("admin") or b.get("admin")):
-        s.update(authority=False,piApproval=None,scheduleFault="Administrator changed. Review and reapprove scheduling.")
+    if op in ("disable","user") and (s.get("isolation") or s.get("fallback")) and (s["users"].get(b.get("name"),{}).get("admin") or b.get("admin")):
+        s.update(authority=False,piApproval=None,fallback=None,scheduleFault="Administrator changed. Review and reapprove scheduling.")
         e.note(s,s["scheduleFault"])
     if op=="verifyController" and mode=="control" and s.get("hostApproval"):
         abort(409,"Use observation and designate the Pi again after wiring changes.")
@@ -216,32 +251,10 @@ def command(e,s,b,user,mode):
             s.update(authority=False,held="External change. Check lights and review ownership.")
             s["scheduleFault"]=s["held"]
             e.note(s,s["held"])
-        layout=lib.zones(s["record"]["document"]["zones"])
-        entries=[]
-        for number, raw in native_effects(data).items():
-            try:
-                entries.append(native_entry(number,raw,layout))
-            except (ValueError,EdgeError,KeyError,TypeError):
-                entries.append(dict(name=str(number),playable=False,local=None))
-        if not changed and safe(data) and not s["pending"] and not s["authority"]:
-            s["held"]="Reviewed. Scheduling paused."
-        if digest(data)!=s["review"]:
-            s["activeIdentity"]=None
-        s.update(review=digest(data),playback=lighting.current(e,data),native=entries,
-                 nativeRaw=data.get("effects"),conflict=not safe(data))
-        if not safe(data) and not stable:
-            s.update(authority=False,held="Native timers or incomplete state. Physical control blocked.")
-        if mode!="practice":
-            native.remember(e,s,data)
-            s["reviewWiring"]=wiring(s,data)
-            s["conflict"]=not (manual_state(data) and s["reviewWiring"])
-            s["controllerInfo"]=dict(name=row["name"],firmware=row["firmware"],
-                daily=sum(r["enable"] for r in data["daily"]) if manual_state(data) else None,
-                calendar=len(data["calendar"]) if manual_state(data) else None,
-                ports=[[p["id"],p["start"],p["end"]] for p in data["ports"]] if s["reviewWiring"] else [])
-            if not changed and not s["pending"] and not s.get("nativeIntent"):
-                s["held"]=("Incomplete native settings or port coverage. Control blocked." if s["conflict"]
-                           else None if s["authority"] else "V2 automation locked. Native rules remain stored.")
+        cache_review(e,s,row,data)
+        s["connection"]="Connected"
+        if not changed and not s["pending"] and not s.get("nativeIntent"):
+            s["held"]="Check wiring or timer settings." if s["conflict"] else None
     elif op=="groups":
         if s["authority"] or s["pending"]:
             abort(409)
@@ -373,6 +386,8 @@ def create(engine,mode,*,pi_hosts=None):
                 if op not in ("login","state"):
                     if not secrets.compare_digest(request.headers.get("X-CSRF",""),csrf):
                         abort(403)
+                    if op=="version":
+                        return jsonify(revision=s["revision"])
                     if op=="logout":
                         sessions.pop(sid)
                         response=jsonify({})
@@ -380,7 +395,7 @@ def create(engine,mode,*,pi_hosts=None):
                         return response
                     if type(body.get("revision")) is not int or body["revision"]!=s["revision"]:
                         abort(409,"Another action changed this household. Refresh before trying again.")
-                    if isinstance(g.scope,tuple) and (op.startswith("native") or op in ("approve","timerBackup","primary","supervise","ackFault","returnTimer") and mode=="control"):
+                    if isinstance(g.scope,tuple) and (op=="automatic" or op=="plan" and body.get("automatic") is True or op.startswith("native") or op in ("approve","timerBackup","primary","supervise","ackFault","returnTimer") and mode=="control"):
                         abort(403)
                     result=command(engine,s,body,name,mode)
                     if type(result) is dict:
