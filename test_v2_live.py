@@ -164,7 +164,7 @@ class LiveManual(unittest.TestCase):
             options={} if browser_name!="chromium" else dict(executable_path=shutil.which("chromium"),
                 args=["--disable-background-networking","--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND"])
             browser=getattr(pw,browser_name).launch(**options)
-            page=browser.new_page(offline=True,service_workers="block",viewport={"width":390,"height":844})
+            page=browser.new_page(offline=browser_name!="firefox",service_workers="block",viewport={"width":390,"height":844})
             page.set_default_timeout(5000)
             page.context.route("**/*",route)
             page.on("pageerror",lambda err:errors.append(str(err)))
