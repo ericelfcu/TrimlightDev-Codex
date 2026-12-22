@@ -36,6 +36,19 @@ class ApplianceTests(unittest.TestCase):
             guard.start()
             self.addCleanup(guard.stop)
 
+    def test_worker_watchdog(self):
+        with patch.dict(os.environ,{"WATCHDOG_USEC":"300000000","NOTIFY_SOCKET":"@test-watchdog"}), \
+                patch.object(pi.socket,"AF_UNIX",1,create=True),patch.object(pi.socket,"socket") as factory:
+            pi.watchdog()
+            channel=factory.return_value.__enter__.return_value
+            channel.sendto.assert_called_once_with(b"WATCHDOG=1","\0test-watchdog")
+            os.environ.pop("NOTIFY_SOCKET")
+            pi.watchdog()
+            self.assertEqual(factory.call_count,1)
+        unit=(Path(__file__).parent/"deploy/pi/trimlight-v2.service").read_text()
+        for directive in ("Restart=on-failure","WatchdogSec=300","NotifyAccess=main"):
+            self.assertIn(directive,unit)
+
     def test_portable_round_trip(self):
         archives.write_archive(self.file,self.s,False)
         clean=pi.portable(archives.read_archive(self.file,False))

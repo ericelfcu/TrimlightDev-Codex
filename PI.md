@@ -1,5 +1,7 @@
 # Trimlight Household for Raspberry Pi 5
 
+**Upgrading from e356875 or 6c292f8?** Use [Autonomous scheduling recovery](#autonomous-scheduling-recovery). This supersedes the earlier missed-start policy.
+
 **Upgrading from e356875?** Follow [Advanced area groups](#advanced-area-groups). The matrix and household checks below apply to this release.
 
 **Updating bd1add5?** Use [Scheduling reliability and live areas](#scheduling-reliability-and-live-areas). No new designation, enrollment or routine scheduling confirmation is required.
@@ -777,3 +779,37 @@ Custom preview accepts indices 0–29, counts up to 60, one global speed and bri
 ### Owner acceptance
 
 Compare the previous counts, photographs, sign-ins and solar forecast. Preview a duplicated group and check overlap resolution without activating. Try a supported static group, inspect boundaries, then test one shared motion while present. Verify that Quick changes show the expected override expiration and that the next scheduled action and Off actually occur. The automated fixtures cannot prove physical output.
+
+## Autonomous scheduling recovery
+
+### December 22 investigation
+
+The three scheduled Off → Manual requests returned API acceptance in 350, 355 and 314 ms. Each had six unchanged Off reads. No effect was sent. The interactive request returned acceptance in 319 ms, verified Manual on read two and matched its effect. Scheduled Off was accepted in 305 ms and verified on the first read. The earlier 04:08 success needed no mode switch. These morning failures do not require a coincident evening timer event. No capture establishes the cause inside the cloud or firmware.
+
+Interactive and background actions share the same controller client, signed device/update payload with switchState 1, fresh HTTPS requests, pinned identity, credentials, transaction and locks. Browser authentication gates user actions. The Pi minute loop runs independently of the browser, with additional ownership, clock, schedule and stability checks. No separate background authentication or HTTP timeout was found.
+
+Review refreshes discovery, current playback, wiring and the native catalog. Reconcile reads again and can accept different playback on explicit administrator instruction. Neither sends lighting commands. The interactive activation was a new write. Previously, four recovery probes could retire a start as missed without attempting a correction. A 60-second delay calculated after each read could skip the next minute tick. The 06:50 operation reached that terminal path. The other two had one and two recorded probes respectively. The export cannot establish the exact intervening operator actions.
+
+### Recovery policy
+
+* A mode acknowledgement is not execution proof. A timed-out verification with no effect sent can qualify for correction. Two stable read pairs on separate cycles must still show the prior guarded state. The worker checks the current winner, clock, plan approval, controller, wiring, native configuration and fresh stable playback again before dispatch.
+* The worker allows up to three additional absolute mode requests at nominal intervals of 2, 5 and 15 minutes from the previous attempt's minute. Connectivity, startup and verification can delay them. A matching delayed Manual transition can continue to the still-due preview without repeating Manual. An ambiguous transport failure or potentially delivered effect does not qualify for blind retransmission.
+* Pending intent, correction budget and deadlines survive service restarts. A new effective boundary supersedes stale work. When Off already matches after an abandoned Manual transition, the worker can watch for the exact late transition for three further checks. There is no firmware cancellation primitive or guaranteed delivery deadline.
+* A verified manual change cancels queued correction and lasts until the next effective boundary. Pausing revokes scheduled writes. An unresolved in-flight operation can temporarily block manual changes. Configuration drift, competing playback, rejected credentials or persistent failure can require intervention. Check the actual lights, especially after an unconfirmed Off. Use Settings → Recent activity → Download safe diagnostics before troubleshooting.
+* Home shows worker health separately from the plan and manual override. The main loop signals systemd every 30 seconds. A five-minute watchdog and restart-on-failure cover hangs and unexpected failure, subject to systemd rate limits. A disconnected browser cannot report an outage. Use `sudo systemctl status trimlight-v2 --no-pager` if the site is unavailable.
+
+### In-place installation and acceptance
+
+Use the [advanced groups upgrade steps](#update-from-e356875) with this release's archive. Keep the existing household, Pi designation and certificates. Save the backup filename, check pending is False, and choose a quiet period. Never reinstall credentials or restore an old household over live data. Verify both HTTPS addresses, Tailscale, counts, prior authorization and the next event after installation. An already authorized worker may execute a due transition on restart.
+
+Observe a normal start from Off with browsers closed. Verify actual color and subsequent Off. If a start is delayed, allow automatic review and inspect diagnostics afterward. Do not induce a controller failure. Verify one manual change persists until the next scheduled event. Do not rely on unattended Off until the physical check passes.
+
+For rollback, pause scheduling, wait for pending work to clear, back up again, and use the original installed release directory. Run its household check first. If an older version rejects new group offsets, keep this release and preserve the newer data.
+
+```sh
+old=/opt/trimlight-v2/releases/e3568751b4e603afd83bc97888b1608c6b483ba4
+sudo trimlight backup && cd "$old" &&
+sudo -u trimlight-v2 ./env/bin/python -E -s -B -m v2.pi check &&
+sudo sh "$old/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight health
+```

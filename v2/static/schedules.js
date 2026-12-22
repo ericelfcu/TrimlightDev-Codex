@@ -23,6 +23,7 @@ function scheduleSummary(parent) {
     if(s.next)note(parent,"Next "+(s.health==="Active"?"":"planned ")+(state.next.identity==="off"?"Off":title(state.next.identity))+" · "+formatTime(s.next.time));
     else note(parent,"No upcoming change in the forecast");
     if(s.override)note(parent,"Manual override"+(s.overrideUntil?" until "+formatTime(s.overrideUntil):" · no upcoming boundary"));
+    if(s.retryAt)note(parent,"Next automatic check · "+formatTime(s.retryAt*1000));
     if(s.pending)note(parent,"Unconfirmed "+s.pending.toLowerCase()+" command. Check the lights.");
     return;
   }

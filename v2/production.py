@@ -114,8 +114,14 @@ def update(e,s,plan,*,first=False,edited=None):
     plan=dict(plan,owner="dashboard")
     changed=(bool(proposed) if first else previous!=outcome(plan,now) or
              bool(edited and proposed and proposed["identity"]==edited))
+    if changed:
+        s.pop("correction",None)
+        s.pop("lateGuard",None)
     s.update(plan=plan,cursor=now.timestamp())
     s["piApproval"]=binding(s)
+    for key in ("correction","lateGuard"):
+        if s.get(key):
+            s[key]["grant"]=s["piApproval"]
     begin(e,s,"Active schedule revised" if changed else "Schedule saved")
     if changed:
         s.update(recalculate=True,manual=None)
@@ -126,15 +132,18 @@ def update(e,s,plan,*,first=False,edited=None):
 
 def schedule_retry(e,s,reason):
     n=s.get("attempts",0)+1
-    delay=min(300,15*2**min(n-1,5))
-    s.update(attempts=n,retrySince=e.clock().timestamp(),retryAt=e.clock().timestamp()+delay,
+    now=e.clock()
+    due=minute_after(now)+min(240,60*(2**min(n-1,3)-1))
+    s.update(attempts=n,retrySince=now.timestamp(),retryAt=due,
              connection="Temporarily unavailable" if n==1 else "Reconnecting")
-    trace(e,s,reason+" · read again in "+str(delay)+"s")
+    trace(e,s,reason+f" · next check {due}")
     e.save(s)
 
 
 def stop(e,s,reason):
     message=reason+". Check lights and review in Settings."
+    s.pop("correction",None)
+    s.pop("lateGuard",None)
     keep=approved(e,s)
     if keep:
         s["cursor"]=max(s["cursor"],e.clock().timestamp())
@@ -148,6 +157,7 @@ def stop(e,s,reason):
 def run(e,s):
     """Resolve the current winner once, never replay a backlog."""
     now=e.clock()
+    event=None
     action="event"
     try:
         last=datetime.fromtimestamp(s["cursor"],UTC)
@@ -162,12 +172,26 @@ def run(e,s):
             retry_since=datetime.fromtimestamp(s.get("retrySince",s["cursor"]),UTC)
             if not next(events(s["plan"],retry_since,now),None):
                 return
-        if not event and not s.get("recalculate") and not s.get("retryAt"):
+        repair=s.get("correction")
+        watch=s.get("lateGuard")
+        if event:
+            if repair:
+                trace(e,s,"Window changed · abandoned obsolete correction")
+            s.pop("correction",None)
+            s.pop("lateGuard",None)
+        elif repair or watch:
+            task=repair or watch
+            if s["manual"] or task["grant"]!=binding(s):
+                return stop(e,s,"Recovery authorization changed")
+            if now.timestamp()<task["due"]:
+                return
+            begin(e,s,"Corrective review" if repair else "Late mode check")
+        elif not s.get("recalculate") and not s.get("retryAt"):
             if (now-last).total_seconds()>=21600:
                 s.update(cursor=now.timestamp())
                 e.save(s,public=False)
             return
-        if not s.get("retryAt") and not s.get("recalculate"):
+        if event and not s.get("retryAt") and not s.get("recalculate"):
             begin(e,s,"Scheduled boundary "+event[0].isoformat())
         intended=active(s["plan"],now)
         action="Off" if not intended or intended["identity"]=="off" else "preset"
@@ -185,12 +209,43 @@ def run(e,s):
             return stop(e,s,"Clock moved backwards")
         rule=active(s["plan"],stamp) or {"identity":"off"}
         action="Off" if rule["identity"]=="off" else "preset"
+        trace(e,s,f'Automatic review · mode {data["switchState"]} · desired {action}')
+        crossed=next(events(s["plan"],now,stamp),None)
+        if crossed:
+            s.pop("correction",None)
+            s.pop("lateGuard",None)
+        guard=None
+        if event or crossed:
+            guard=(s["pending"] or {}).get("awaitManual") or (repair or {}).get("expected")
+            s["awaitManual"]=None
+        elif repair:
+            if guarded_hash(data) not in (repair["before"],repair["expected"]) and not (
+                    action=="Off" and data["switchState"]==0):
+                return stop(e,s,"Playback changed before correction")
+            trace(e,s,f'Correction {repair["attempt"]} of {len(BACKOFF)} · desired {action}')
+        elif watch:
+            if data["switchState"]==0:
+                watch["remaining"]-=1
+                if not watch["remaining"]:
+                    s.pop("lateGuard",None)
+                else:
+                    watch["due"]=minute_after(stamp)
+                s.update(connection="Connected",retryAt=None,attempts=0)
+                trace(e,s,"Off still verified")
+                return e.save(s)
+            if action!="Off" or guarded_hash(data)!=watch["expected"]:
+                return stop(e,s,"Unexpected playback after Off")
+            s.pop("lateGuard",None)
+            trace(e,s,"Delayed Manual detected · current winner Off")
         if s["pending"]:
             p=s["pending"]
-            # A later opposite action is a new intent, never a retry. The
-            # approved plan, identity, configuration and two reads must agree.
-            if p.get("approved")!=binding(s) or p.get("requireReview") or (
-                    (p["target"]["mode"]==0)==(action=="Off") and e.current(data)!=p["target"]):
+            # Only adopt a new boundary with fresh stable evidence. Never
+            # replay a possibly sent effect to resolve an ambiguous intent.
+            if p.get("approved")!=binding(s) or (
+                    p.get("requireReview") and action!="Off") or (
+                    (p["target"]["mode"]==0)==(action=="Off") and e.current(data)!=p["target"]
+                    and not (p.get("acknowledged") and guarded_hash(data) in
+                             (p["beforeMode"],p.get("awaitManual")))):
                 return stop(e,s,"Blocked scheduled "+action+" · previous command unresolved")
             trace(e,s,"Previous intent superseded at a new verified boundary")
             s.update(pending=None,awaitManual=None)
@@ -199,6 +254,10 @@ def run(e,s):
         target,ref=target_for(s,rule,data,False)
         s.update(recalculate=False,awaitManual=None,attempts=0,retryAt=None,connection="Connected",scheduleFault=None,held=None)
         if e.current(data)==target:
+            s.pop("correction",None)
+            if guard and not target["mode"]:
+                s["lateGuard"]=dict(expected=guard,grant=binding(s),remaining=3,due=minute_after(stamp))
+                trace(e,s,"Off verified · watching for delayed Manual")
             s.update(cursor=stamp.timestamp(),manual=None,areaLayer=None,playbackOwner=None,
                      activeIdentity=rule["identity"] if target["mode"] else None)
             trace(e,s,"Readback already matches current schedule")
@@ -206,66 +265,96 @@ def run(e,s):
         trace(e,s,"Current winner · "+("Off" if not target["mode"] else "preset"))
         e.dispatch(s,target,ref,row,data,stamp.timestamp(),rule["identity"])
     except Exception as exc:
-        if not s["pending"] and transient(exc):
+        if transient(exc) and (not s["pending"] or event):
             return schedule_retry(e,s,classify(exc))
         stop(e,s,"Blocked scheduled "+action+" · "+classify(exc))
 
 
+# Minutes after each accepted, unconfirmed absolute mode update. Each fresh
+# corrective command must independently earn its own budget.
+BACKOFF=(2,5,15)
+
+
+def minute_after(now):
+    return (int(now.timestamp()//60)+1)*60
+
+
+def reviewed_match(e,s,row,data):
+    """Same refresh and target comparison as admin Review + Reconcile.
+    Only the administrator may accept arbitrary differing playback.
+    """
+    from .web import cache_review
+    target=s["pending"]["target"]
+    cache_review(e,s,row,data)
+    actual=s["playback"]
+    return actual==target or (target.get("effect")=="resume" and actual["mode"]==1)
+
+
 def reconcile(e,s):
-    """Read only. An unmatched intent is never assumed undelivered."""
-    pending=s["pending"]
-    if not pending or pending.get("requireReview") or not available(e,s) or not s.get("isolation"):
+    """Read only. A separate worker tick decides whether a write is safe."""
+    p=s["pending"]
+    if not p or p.get("requireReview") or not available(e,s) or not s.get("isolation"):
         return False
     _,first=e.review(s)
     row,data=e.review(s)
-    if not isolated(s,data) or guarded_hash(first)!=guarded_hash(data):
-        pending["requireReview"]=True
+    current=guarded_hash(data)
+    if not isolated(s,data) or guarded_hash(first)!=current:
+        p["requireReview"]=True
+        trace(e,s,"Automatic review blocked · configuration or playback conflict")
         return False
-    resume=bool(s.get("automatic") and pending.get("approved")==binding(s)
-                and s.get("piApproval")==binding(s))
-    if e.current(data)!=pending["target"]:
-        expected=pending.get("awaitManual")
-        if not (resume and expected and guarded_hash(data)==expected):
-            if expected and guarded_hash(data)==pending.get("beforeMode"):
-                pending["stablePrior"]=pending.get("stablePrior",0)+1
-            if expected and guarded_hash(data)!=pending.get("beforeMode"):
-                pending["requireReview"]=True
-            elif (resume and expected and pending["stablePrior"]>=4 and
-                  e.clock().timestamp()-pending["when"]>=180 and
-                  guarded_hash(data)==pending.get("beforeMode")):
-                # Mode update acknowledged, no effect ever sent. Retire this
-                # occurrence as missed, never resend it or claim success.
-                from .web import cache_review
-                cache_review(e,s,row,data)
-                msg="Scheduled activation missed · unchanged prior mode. Next boundary retained."
-                s.update(pending=None,authority=True,connection="Connected",scheduleFault=msg,
-                         held=None,manual=None,missed=msg)
-                trace(e,s,msg)
-                return True
-            return False
-        # The only write was a mode switch. Resume at the current winner after
-        # another stable pair, with the original raw P4-1 expectation intact.
-        s.update(recalculate=True,awaitManual=expected)
+    now=e.clock()
+    resume=bool(s["authority"] and approved(e,s) and p.get("approved")==binding(s))
+    trace(e,s,f'Automatic review · prior {p.get("prior","unknown")} · current {data["switchState"]} · intended {p["target"]["mode"]}')
+    if p.get("awaitManual") and current not in (p["beforeMode"],p["awaitManual"]):
+        p["requireReview"]=True
+        trace(e,s,"Unexpected playback during mode recovery")
+        return False
+    if reviewed_match(e,s,row,data):
+        s.update(activeIdentity=p.get("identity"),playbackOwner=p.get("owner"),areaLayer=None)
+        trace(e,s,"Confirmed prior intent by two matching reads")
+    elif resume and p.get("awaitManual")==current:
+        s.update(recalculate=True,awaitManual=current)
         trace(e,s,"Delayed Manual verified · no effect previously dispatched")
-    s.update(pending=None,areaLayer=None,authority=resume or approved(e,s),held=None,scheduleFault=None,playback=e.current(data),
-             review=digest(data),activeIdentity=None if s.get("awaitManual") else pending.get("identity"),playbackOwner=pending.get("owner"),
-             connection="Connected",manual=None if pending.get("when") else s.get("manual"))
-    trace(e,s,"Confirmed prior intent by two matching reads")
-    e.save(s)
+    elif resume and p.get("acknowledged") and p.get("beforeMode")==current:
+        # Separate worker cycles, not consecutive requests or a rapid reboot.
+        if "firstStable" not in p:
+            p["firstStable"]=now.timestamp()
+        if now.timestamp()-p["firstStable"]<30 or now.timestamp()-p["when"]<60:
+            trace(e,s,"Unchanged prior mode · awaiting independent review")
+            return False
+        attempt=p["corrections"]
+        s.update(pending=None,manual=None,held=None,connection="Connected",scheduleFault=None)
+        if attempt>=len(BACKOFF):
+            msg="Scheduled "+("Off" if not p["target"]["mode"] else "activation")+" unconfirmed after corrections. Check lights."
+            s.update(connection="Action required",scheduleFault=msg,held=msg)
+            trace(e,s,msg)
+            return True
+        due=(int(p["when"]//60)+BACKOFF[attempt])*60
+        s["correction"]=dict(before=current,expected=p.get("awaitManual"),
+                             grant=binding(s),due=due,attempt=attempt+1)
+        trace(e,s,f'Reconciled unchanged prior mode · correction {attempt+1} due {int(due)}')
+        return True
+    else:
+        if p.get("beforeMode") and current!=p["beforeMode"]:
+            p["requireReview"]=True
+            trace(e,s,"Recovery blocked · unexpected playback")
+        return False
+    s.update(pending=None,held=None,scheduleFault=None,connection="Connected",
+             manual=None if p.get("when") else s.get("manual"))
     return True
 
 
 def maintain(e,startup=False):
     """Startup and outage probes are read-only, including crash reconciliation."""
     with e.session() as s:
-        if not available(e,s) or s.get("retryAt") and s["authority"]:
+        if not available(e,s) or s.get("retryAt") and s["authority"] and not s["pending"]:
             return
         if not startup and not s["pending"] and s.get("connection") not in ("Reconnecting","Temporarily unavailable"):
             return
-        if s.get("probeAt",0)>e.clock().timestamp() and not startup:
+        if s.get("probeAt",0)>e.clock().timestamp() and not startup and s.get("probeCount",0):
             return
         if s["pending"] and (s["pending"].get("requireReview") or
-                not startup and s.get("probeCount",0)>=4):
+                s["pending"].get("when") and not s["authority"]):
             return
         if s["pending"] and s["pending"].get("operation"):
             s["operation"]=s["pending"]["operation"]
@@ -278,10 +367,16 @@ def maintain(e,startup=False):
                     s.update(probeAt=0,probeCount=0)
                     e.save(s)
                     return
-                s["connection"]="Action required" if (s.get("probeCount",0)>=3 or
-                        s["pending"].get("requireReview")) else "Recovering"
+                blocked=s["pending"].get("requireReview") or (
+                    s.get("probeCount",0)>=3 and not s["pending"].get("acknowledged"))
+                s["connection"]="Action required" if blocked else "Recovering"
                 trace(e,s,"Pending intent could not be confirmed")
-                s.update(probeCount=s.get("probeCount",0)+1,probeAt=e.clock().timestamp()+60)
+                due=minute_after(e.clock())+(240 if blocked else 0)
+                s.update(probeCount=s.get("probeCount",0)+1,probeAt=due)
+                if s["pending"].get("requireReview"):
+                    trace(e,s,"Review required")
+                else:
+                    trace(e,s,f'Next read-only review {due}')
             else:
                 from .web import cache_review
                 row,data=e.review(s)
@@ -298,10 +393,10 @@ def maintain(e,startup=False):
             if transient(exc):
                 s.update(probeCount=s.get("probeCount",0)+1,connection="Reconnecting",
                          probeAt=e.clock().timestamp()+min(300,30*2**min(4,s.get("probeCount",0))))
-                if s["pending"] and s["probeCount"]>=4:
-                    s["connection"]="Action required"
-                trace(e,s,classify(exc))
+                trace(e,s,classify(exc)+f' · next probe {int(s["probeAt"])}')
             else:
+                if s["pending"]:
+                    s["pending"]["requireReview"]=True
                 return stop(e,s,classify(exc))
         e.save(s)
 
@@ -337,6 +432,10 @@ def status(e,s,view):
         health="Paused" if not s["authority"] else "Authorization blocked"
     elif not alive:
         health="Worker heartbeat missing"
+    elif connection in ("Reconnecting","Temporarily unavailable"):
+        health="Controller unavailable"
+    elif s.get("correction"):
+        health="Scheduled action delayed"
     elif s["pending"] or s.get("retryAt") or connection!="Connected":
         health="Action required" if connection=="Action required" else "Recovering"
     elif s.get("scheduleFault"):
@@ -347,10 +446,18 @@ def status(e,s,view):
     expired=bool(s["manual"] and (now<last or (now-last).days>3 or next(events(plan,last,now),None)))
     manual=bool(granted and s["manual"] and not expired)
     pending=s["pending"]
+    due=s.get("retryAt") or (s.get("correction") or s.get("lateGuard") or {}).get("due")
+    if not due and (connection=="Reconnecting" or pending and not pending.get("requireReview")):
+        due=s.get("probeAt") or None
     return dict(authorized=granted,health=health,enabled=total,windows=len(plan["rules"]),
                 winner=dict(number=hit[1]+1,action=label(plan["rules"][hit[1]])) if hit else None,
                 next=dict(time=upcoming["time"],action=label(upcoming)) if upcoming else None,
                 override=manual,overrideUntil=upcoming["time"] if manual and upcoming else None,
                 heartbeat=beat.isoformat() if beat else None,connection=connection,
                 pending=("Scheduled" if pending.get("when") else "Interactive") if pending else None,
-                recoveryReads=s.get("probeCount",0),retryAt=s.get("retryAt"))
+                desired=label(plan["rules"][hit[1]]) if granted and hit else "Off" if granted and total else None,
+                previousMode=pending.get("prior") if pending else None,
+                currentMode=(s.get("playback") or {}).get("mode"),
+                correction=(s.get("correction") or {}).get("attempt"),
+                workerAlive=alive,recoveryReads=s.get("probeCount",0),
+                retryAt=due)

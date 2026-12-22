@@ -294,7 +294,8 @@ class Production(unittest.TestCase):
             at(17,minute)
             production.maintain(self.engine)
             self.engine.tick()
-        self.api.mode.assert_called_once()
+        # Two independently reviewed attempts, then waiting for backoff.
+        self.assertEqual(self.api.mode.call_count,2)
         self.assertFalse(self.api.writes)
         self.api.mode=mode
         self.login("control")
@@ -488,3 +489,243 @@ class Production(unittest.TestCase):
         self.assertEqual(self.state["activeIdentity"],self.ids["CandyCane"])
         self.assertTrue(self.state["authority"])
         self.assertEqual(self.original["daily"],self.api.data["daily"])
+
+    def cycle(self,minutes=1,startup=False):
+        self.now+=timedelta(minutes=minutes)
+        if startup:
+            self.engine=Engine(self.engine.root,self.device,lambda:self.now,pause=lambda _:None)
+        production.maintain(self.engine,startup)
+        self.engine.tick()
+
+    def test_autonomous_dec22_without_browser(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from v2.engine import UTC
+        zone=ZoneInfo("America/Chicago")
+        self.now=datetime(2026,12,22,4,7,tzinfo=zone).astimezone(UTC)
+        with self.engine.session() as s:
+            s["cursor"]=self.now.timestamp()
+            self.engine.save(s)
+        self.login("control")
+        self.step("switch",target=1,confirm=True)
+        self.plan.update(zone=str(zone),rules=[dict(self.plan["rules"][0],start=start,end=end)
+            for start,end in [("04:08","04:10"),("06:50","07:00"),("07:12","07:15"),("07:16","07:30")]])
+        self.step("plan",plan=self.plan,automatic=True)
+        self.api.log.clear()
+        mode=self.api.mode
+        starts=[]
+        def accept(device,n):
+            if n:
+                starts.append(self.now.astimezone(zone).strftime("%H:%M"))
+                if starts[-1] in ("06:50","07:12","07:16"):
+                    return
+            mode(device,n)
+        self.api.mode=accept
+        for h,m in [(4,8),(4,10),(6,50),(7,12),(7,16)]:
+            self.now=datetime(2026,12,22,h,m,tzinfo=zone).astimezone(UTC)
+            self.cycle(0)
+            if h==4:
+                self.assertEqual(self.api.writes[-1][0],"preview" if m==8 else "mode")
+                continue
+            with self.engine.session() as s:
+                op=s["pending"]["operation"]
+                reads=[t for _,i,t in s["diagnostics"] if i==op and "unchanged prior mode" in t and "ACT-03 read " in t]
+                self.assertEqual(len(reads),6)
+            self.cycle()
+            self.assertEqual(self.api.data["switchState"],0)
+            self.cycle(startup=h==6)
+            self.assertEqual(self.api.data["switchState"],1)
+            self.assertEqual(self.api.writes[-1][0],"preview")
+            self.cycle(8 if h==6 else 1 if m==12 else 12)
+            self.assertEqual(self.api.writes[-1],("mode",0))
+        self.assertEqual(starts,["06:50","06:52","07:12","07:14","07:16","07:18"])
+        self.assertEqual(self.original["daily"],self.api.data["daily"])
+
+    def test_bounded_persistent_backoff_and_later_off(self):
+        self.step("automatic",confirm=True)
+        attempts=[]
+        self.api.mode=Mock(side_effect=lambda *_:attempts.append((self.now.hour,self.now.minute)))
+        self.boundary(17)
+        for minute in range(1,26):
+            self.cycle(startup=minute in (4,16))
+        self.assertEqual(attempts,[(17,0),(17,2),(17,7),(17,22)])
+        self.login("control")
+        self.assertEqual(self.state["scheduler"]["health"],"Action required")
+        self.assertTrue(self.state["authority"])
+        self.assertFalse(self.state["pending"])
+        self.assertFalse(self.api.writes)
+        self.api.data["switchState"]=1
+        self.api.mode=type(self.api).mode.__get__(self.api)
+        self.boundary(23)
+        self.assertEqual(self.api.writes,[("mode",0)])
+
+    def test_delayed_original_during_backoff_only_previews(self):
+        self.step("automatic",confirm=True)
+        self.api.mode=Mock()
+        self.boundary(17)
+        for _ in range(4):
+            self.cycle()
+        self.api.data["switchState"]=1
+        self.cycle(3,startup=True)
+        self.assertEqual(self.api.mode.call_count,2)
+        self.assertEqual([w[0] for w in self.api.writes],["preview"])
+
+    def test_expired_start_and_late_manual_corrected_to_off(self):
+        self.plan["rules"][0]["end"]="17:02"
+        self.step("plan",plan=self.plan,automatic=True)
+        mode=self.api.mode
+        self.api.mode=Mock()
+        self.boundary(17)
+        self.cycle()
+        self.cycle()
+        self.api.mode.assert_called_once()
+        self.assertFalse(self.api.writes)
+        self.api.mode=mode
+        self.api.data["switchState"]=1
+        self.cycle(startup=True)
+        self.assertEqual(self.api.writes,[("mode",0)])
+
+    def test_uncertain_delivery_never_resent_and_pause_revokes(self):
+        self.step("automatic",confirm=True)
+        self.api.mode=Mock(side_effect=TimeoutError())
+        self.boundary(17)
+        for _ in range(8):
+            self.cycle()
+        self.api.mode.assert_called_once()
+        self.login("control")
+        self.step("pause")
+        self.cycle(startup=True)
+        self.assertFalse(self.engine.running)
+        self.api.mode.assert_called_once()
+
+    def test_changed_native_plan_during_correction_blocks_write(self):
+        self.step("automatic",confirm=True)
+        self.api.mode=Mock()
+        self.boundary(17)
+        self.cycle()
+        self.api.data["daily"][0]["enable"]=not self.api.data["daily"][0]["enable"]
+        self.cycle()
+        self.api.mode.assert_called_once()
+        self.login("control")
+        self.assertEqual(self.state["scheduler"]["health"],"Action required")
+        self.assertFalse(self.api.writes)
+
+    def test_off_recovery_and_connectivity(self):
+        self.step("automatic",confirm=True)
+        self.boundary(17)
+        mode=self.api.mode
+        self.api.mode=Mock()
+        self.boundary(23)
+        self.api.online=False
+        self.cycle()
+        self.login("control")
+        self.assertEqual(self.state["scheduler"]["health"],"Controller unavailable")
+        self.api.online=True
+        self.cycle(2)
+        self.api.mode.assert_called_once()
+        self.api.mode=mode
+        self.cycle()
+        self.assertEqual(self.api.writes[-1],("mode",0))
+        self.assertTrue(self.engine.running)
+
+    def test_solar_group_recovery_and_manual_override(self):
+        from datetime import datetime,timezone
+        self.now=datetime(2027,1,1,20,tzinfo=timezone.utc)
+        draft=dict(whole=False,mode=6,speed=80,brightness=200,areas=[
+            dict(name="Peaks",groups=[0,1],offset=3,steps=[
+                dict(count=5,color="#ff0000"),dict(count=4,color="#000000")]),
+            dict(name="Lower",groups=[2],steps=[dict(count=1,color="#00ff00")])])
+        self.step("create",name="Dusk",draft=draft,shared=True)
+        key=self.state["record"]["identities"]["Dusk"]
+        self.plan.update(zone="America/Chicago",location=dict(latitude=41.88,longitude=-87.63))
+        self.plan["rules"][0].update(startSolar="sunset",endSolar="sunrise",identity=key)
+        self.step("plan",plan=self.plan,automatic=True)
+        window=self.state["weekWindows"][0]
+        self.now=datetime.fromisoformat(window["start"]).astimezone(timezone.utc)
+        mode=self.api.mode
+        self.api.mode=Mock()
+        self.cycle(0)
+        self.cycle()
+        self.api.mode=mode
+        self.cycle()
+        self.login("control","sam")
+        self.assertEqual(self.state["activeIdentity"],key)
+        self.assertEqual(self.api.writes[-1][1]["mode"],6)
+        self.step("activate",adjust=True,brightness=94,confirm=True)
+        self.api.log.clear()
+        self.cycle(5,startup=True)
+        self.assertFalse(self.api.writes)
+        self.now=datetime.fromisoformat(window["end"]).astimezone(timezone.utc)
+        self.cycle(0)
+        self.assertEqual(self.api.writes,[("mode",0)])
+
+    def test_backoff_cancelled_by_manual_and_pause(self):
+        self.step("automatic",confirm=True)
+        mode=self.api.mode
+        self.api.mode=Mock()
+        self.boundary(17)
+        for _ in range(4):
+            self.cycle()
+        self.login("control","sam")
+        self.assertEqual(self.state["scheduler"]["health"],"Scheduled action delayed")
+        self.api.mode=mode
+        self.step("activate",identity=self.ids["Nebraska"],confirm=True)
+        self.api.log.clear()
+        self.cycle(4,startup=True)
+        self.assertFalse(self.api.writes)
+        self.boundary(23)
+        self.assertEqual(self.api.writes,[("mode",0)])
+
+    def test_dec22_manual_second_read_cancels_correction(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from v2.engine import UTC
+        zone=ZoneInfo("America/Chicago")
+        self.now=datetime(2026,12,22,7,15,tzinfo=zone).astimezone(UTC)
+        with self.engine.session() as s:
+            s["cursor"]=self.now.timestamp()
+            self.engine.save(s)
+        self.login("control")
+        self.plan["zone"]="America/Chicago"
+        self.plan["rules"][0].update(start="07:16",end="07:30")
+        self.step("plan",plan=self.plan,automatic=True)
+        mode=self.api.mode
+        self.api.mode=Mock()
+        self.cycle()
+        self.cycle()
+        # Review/accept is still available if an administrator chooses to
+        # intervene before the autonomous review completes.
+        self.login("control")
+        self.step("review")
+        self.step("reconcile",confirm=True)
+        self.assertFalse(self.api.writes)
+        self.api.mode.assert_called_once()
+        self.api.mode=mode
+        read=self.api.read
+        def delayed(device):
+            data=read(device)
+            if self.api.writes==[("mode",1)]:
+                data["switchState"]=0
+                self.api.read=read
+            return data
+        self.api.read=delayed
+        self.now+=timedelta(minutes=2)
+        self.step("activate",identity=self.ids["Nebraska"],confirm=True)
+        self.assertIn("ACT-03 read 2 · verified mode 1",str(self.state["diagnostics"]))
+        self.cycle(11)
+        self.assertEqual([x[0] for x in self.api.writes],["mode","preview","mode"])
+        self.assertEqual(self.api.writes[-1],("mode",0))
+
+    def test_pause_during_approved_backoff_cancels_repair(self):
+        self.step("automatic",confirm=True)
+        self.api.mode=Mock()
+        self.boundary(17)
+        for _ in range(4):
+            self.cycle()
+        self.login("control")
+        self.assertEqual(self.state["scheduler"]["correction"],2)
+        self.step("pause")
+        self.cycle(30,startup=True)
+        self.assertFalse(self.engine.running)
+        self.assertEqual(self.api.mode.call_count,2)
+        self.assertFalse(self.api.writes)

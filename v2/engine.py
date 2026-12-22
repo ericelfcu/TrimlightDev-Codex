@@ -154,6 +154,9 @@ class Engine:
             yield s
 
     def save(self, s, public=True):
+        if not s["authority"]:
+            s.pop("correction",None)
+            s.pop("lateGuard",None)
         if not s["authority"] and s.get("trial"):
             s.update(trial=None,piApproval=None)
             self.trial_deadline=None
@@ -249,8 +252,8 @@ class Engine:
             raise ValueError("Review playback and native timers")
         if when:
             check_clock(self.controller)
-        elif s["authority"] and s.get("automatic") and (s.get("retryAt") or s.get("recalculate")):
-            raise ScheduleError("A schedule is recovering. Pause it before intervening.")
+        elif s["authority"] and s.get("automatic") and s.get("recalculate"):
+            raise ScheduleError("A verified schedule transition is in progress. Refresh shortly.")
         stamp = self.clock().timestamp()
         if not when and s["authority"]:
             last = datetime.fromtimestamp(s["cursor"], UTC)
@@ -284,11 +287,15 @@ class Engine:
         if physical and when and s.get("automatic") and target["mode"]==1:
             trace(self,s,"Scheduled saved effect" if native is not None else "Scheduled custom preview")
         s.update(probeAt=0,probeCount=0)
+        correction=s.pop("correction",None)
         s["pending"] = dict(target=target, when=when, native=native, owner=owner, identity=identity,operation=s.get("operation"),
                             approved=s.get("piApproval") if s["authority"] else None)
         s["cursor"] = max(s["cursor"], stamp)
         if not when:
-            s["manual"] = stamp
+            s.update(manual=stamp,retryAt=None,attempts=0)
+            if correction:
+                trace(self,s,"Manual override cancelled scheduled correction")
+            s.pop("lateGuard",None)
         self.note(s, "Dispatch intent " + ("scheduled" if when else "manual"))
         self.save(s)
         try:
@@ -321,11 +328,13 @@ class Engine:
                     s["held"]=str(problem)
                     if not problem.attempted:
                         s["pending"]=None
-            if (when and s.get("automatic") and isinstance(problem,ModeUnconfirmed)
-                    and target["mode"]==1 and s["pending"]):
+            if when and approved(self,s) and isinstance(problem,ModeUnconfirmed) and s["pending"]:
                 from .native import guarded_hash
-                s["pending"]["beforeMode"]=guarded_hash(data)
-                s["pending"]["awaitManual"]=guarded_hash(dict(data,switchState=1))
+                s["held"]=str(problem).split(" No automatic retry.")[0]+" Automatic review pending."
+                s["pending"].update(beforeMode=guarded_hash(data), prior=data["switchState"],
+                                    acknowledged=True, corrections=correction["attempt"] if correction else 0)
+                if target["mode"]==1:
+                    s["pending"]["awaitManual"]=guarded_hash(dict(data,switchState=1))
             if when:
                 s["scheduleFault"]=("Scheduled Off unconfirmed. Check the lights. " if target["mode"]==0 else "Scheduled playback unconfirmed. ")+s["held"]
             if physical:
@@ -334,7 +343,9 @@ class Engine:
                 if s["pending"] and s.get("automatic") and when:
                     if isinstance(problem,ModeUnconfirmed) or (
                             isinstance(problem,ActivationError) and str(problem).startswith(("[ACT-02","[ACT-05","[ACT-06"))):
-                        s["connection"]="Recovering"
+                        from .production import minute_after
+                        s.update(connection="Recovering",probeAt=minute_after(self.clock()))
+                        trace(self,s,f'Automatic review due {s["probeAt"]}')
                     else:
                         s["pending"]["requireReview"]=True
             else:
@@ -365,12 +376,11 @@ class Engine:
         return True
 
     def reconcile(self, s):
-        _, data = self.review(s)
+        from .production import reviewed_match
+        row,data=self.review(s)
         if not s["pending"] or digest(data) != s["review"]:
             raise ValueError("Review first")
-        target=s["pending"]["target"]
-        actual=self.current(data)
-        matched = actual == target or (target.get("effect")=="resume" and actual["mode"]==1)
+        matched=reviewed_match(self,s,row,data)
         self.note(s, "Reviewed matching playback" if matched else "Administrator accepted different playback")
         if matched:
             s["playbackOwner"] = s["pending"].get("owner")

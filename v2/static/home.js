@@ -135,7 +135,9 @@ function render(target){
   if(state.production){
     if(state.scheduler?.health==="Missed action")note(main,"Scheduled start missed. Select a preset to turn on now. The next scheduled change remains authorized.");
     else if(state.scheduler?.health==="Worker heartbeat missing")note(main,"Schedule worker not responding. Check lights and Pi service.");
-    else if(state.connection==="Recovering")note(main,"Recovering · checking the lights. Do not repeat the command.");
+    else if(state.scheduler?.health==="Controller unavailable")note(main,"Controller unavailable · reconnecting automatically. Check the lights.");
+    else if(state.scheduler?.health==="Scheduled action delayed")note(main,"Scheduled action delayed · the Pi will check again before changing the lights.");
+    else if(state.scheduler?.health==="Recovering"||state.connection==="Recovering")note(main,"Automatically recovering · checking the lights. Do not repeat the command.");
     else if(state.scheduleFault?.includes("Off"))note(main,"Scheduled Off unconfirmed. Check the lights now and review in Settings.");
     else if(state.pending||state.scheduleFault)note(main,state.admin?"Action required · check lights and review in Settings.":"Administrator action required.");
     else if(state.connection!=="Connected")note(main,state.connection+" · check actual lighting.");

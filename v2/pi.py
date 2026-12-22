@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import secrets
 import signal
+import socket
+import time
 import sqlite3
 import sys
 import tempfile
@@ -210,6 +212,18 @@ def upgrade_safe(state):
             state.get("isolation") and authorized(state)), "Pause or reconcile before upgrade.")
 
 
+def watchdog():
+    """The main scheduling loop alone signals progress to the systemd supervisor."""
+    endpoint=os.environ.get("NOTIFY_SOCKET")
+    if not endpoint or not os.environ.get("WATCHDOG_USEC"):
+        return
+    if endpoint.startswith("@"):
+        endpoint="\0"+endpoint[1:]
+    with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as sock:
+        sock.settimeout(2)
+        sock.sendto(b"WATCHDOG=1",endpoint)
+
+
 def serve(root,mode):
     from waitress import create_server
     from .web import create
@@ -240,6 +254,7 @@ def serve(root,mode):
         print("Trimlight ready:",mode,"loopback only",flush=True)
         try:
             minute=None
+            notify_at=0
             while not stopping.wait(1):
                 # All boundaries (including solar offsets) are minute-aligned.
                 current=int(engine.clock().timestamp()//60)
@@ -252,6 +267,9 @@ def serve(root,mode):
                     minute=current
                 if not worker.is_alive():
                     raise RuntimeError("HTTP listener exited")
+                if time.monotonic()>=notify_at:
+                    watchdog()
+                    notify_at=time.monotonic()+30
         finally:
             # Do not interrupt an in-flight delivery. Later requests must fail closed.
             with engine.lock:

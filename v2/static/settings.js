@@ -426,7 +426,7 @@ function settings(){
         if(confirm("I recognize "+info.name+" ("+state.pin.slice(-8)+") and confirm my "+size()+" bulbs match the reviewed wiring. This does not turn on the lights."))return send("verifyController",{pin:state.pin,confirm:true},"Home");
       });
     }
-    if(state.pending&&state.ready)btn(c,"Reconcile",()=>confirm("Accept reviewed playback and leave scheduling paused?")&&send("reconcile",{confirm:true}));
+    if(state.pending&&state.ready)btn(c,"Reconcile",()=>confirm(state.automatic?"Accept reviewed playback until the next scheduled change?":"Accept reviewed playback and leave scheduling paused?")&&send("reconcile",{confirm:true}));
     const log=settingsSection(main,"Recent activity");
     if(state.production){
       if(state.scheduleFault)note(c,state.scheduleFault);
