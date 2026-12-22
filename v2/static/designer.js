@@ -1,9 +1,9 @@
 "use strict";
 
 // Placement, color and movement stay in the draft until Save. No controller requests.
-function designer(source){
+function designer(source,variation){
   const identity=source&&state.record.identities[source];
-  const saved=identity&&state.designs[identity], old=source&&doc().presets[source];
+  const saved=variation||(identity&&state.designs[identity]), old=source&&doc().presets[source];
   const legacy=Boolean(old&&!saved);
   const scheduled=source&&state.plan.rules.filter(r=>r.identity===identity);
   const studio=el(main,"div","","studio");
@@ -84,6 +84,7 @@ function designer(source){
   const motion=panel(studio,"3 · Fine-tune the lights");
   const brightness=rangeField(motion,"Brightness",saved?.brightness??old?.Brightness??(legacy?255:128));
   const independent=field(motion,"Animate groups independently · simulation only",saved?.independent??false,"checkbox");
+  note(motion,"Physical groups share movement, speed and brightness. Moving colors may leave their assigned areas. Only Static fixes colors in place.");
   const sharedMotion=row(motion);
   const labels=["Static","Chase forward","Chase backward","Middle out","Outside in","Stars","Breath","Comet forward","Comet backward","Comet out","Comet in","Wave forward","Wave backward","Wave out","Wave in","Strobe · preview disabled","Solid fade"];
   const options=labels.map((n,i)=>[i,n]);
@@ -94,6 +95,9 @@ function designer(source){
   canvas.setAttribute("aria-label","Simulation of your selected lighting");
   const status=note(preview,"");
   status.setAttribute("role","status");
+  const views=houseViews(preview);
+  const optionsBox=el(preview,"div");
+  let focus=[];
   const controls=row(preview);
   let playing=!matchMedia("(prefers-reduced-motion: reduce)").matches;
   let stop=()=>{}, ready=false, lastRequest, timeout;
@@ -120,7 +124,7 @@ function designer(source){
       brightness:+brightness.value,areas:activeBlocks().map(x=>x.read())};
   }
   function activeBlocks(){
-    const current=blocks.filter(x=>x.group.isConnected);
+    const current=Array.from(areaList.children,node=>blocks.find(x=>x.group===node));
     return scope.value==="whole"?current.slice(0,1):current;
   }
   function payload(){
@@ -139,24 +143,61 @@ function designer(source){
   }
   function add(area){
     const group=el(areaList,"details");group.open=true;
+    group.addEventListener("input",()=>{
+      focus=checks.flatMap((c,i)=>c.checked?[i]:[]);
+    });
     const title=el(group,"summary","Color sequence");
     const inside=panel(group);
     const assignment=el(inside,"div");
     const label=field(assignment,"Group name",area?.name||"Group "+(blocks.length+1));
     label.maxLength=64;
+    const phase=field(assignment,"Group offset in bulbs",area?.offset??0,"number");
+    phase.min=0;phase.max=size()-1;
     const shortcuts=row(assignment);
     const chips=el(assignment,"div","","chips");
     const checks=groups.map((z,i)=>field(chips,z.name+" · "+bulbCount(z),area?.groups?.includes(i),"checkbox"));
     const other=()=>new Set(activeBlocks().filter(x=>x.group!==group).flatMap(x=>x.read().groups));
     const choose=(indexes,remaining=false)=>{
-      const taken=other();
+      focus=indexes;const taken=other();
       checks.forEach((c,i)=>c.checked=!taken.has(i)&&(indexes.includes(i)||remaining&&!c.checked));
       update();
     };
     btn(shortcuts,"Select All",()=>choose(groups.map((_,i)=>i)));
     btn(shortcuts,"Clear All",()=>choose([]));
     btn(shortcuts,"Remaining Areas",()=>choose(checks.flatMap((c,i)=>c.checked?[i]:[]),true));
-    for(const shortcut of state.shortcuts||[])btn(shortcuts,shortcut.name,()=>choose(shortcut.groups));
+    const conflict=note(assignment,"");
+    const resolve=row(assignment);
+    function include(ids){
+      const taken=other();
+      const overlap=ids.filter(i=>taken.has(i));
+      resolve.replaceChildren();conflict.textContent="";
+      const adopt=move=>{
+        for(const i of ids){
+          if(taken.has(i)&&!move)continue;
+          if(move)for(const x of activeBlocks())x.checks[i].checked=false;
+          checks[i].checked=true;
+        }
+        focus=ids;resolve.replaceChildren();conflict.textContent="";update();
+      };
+      if(!overlap.length)return adopt(false);
+      conflict.textContent="Already assigned: "+overlap.map(i=>groups[i].name).join(", ")+". Empty groups must be reassigned or removed.";
+      btn(resolve,"Move to this group",()=>adopt(true));
+      btn(resolve,"Add only unused areas",()=>adopt(false));
+      btn(resolve,"Cancel assignment",()=>{resolve.replaceChildren();conflict.textContent="";});
+    }
+    for(const shortcut of state.shortcuts||[])btn(shortcuts,shortcut.name,()=>include(shortcut.groups));
+    const takeover=el(assignment,"details");
+    el(takeover,"summary","Move an assigned area here");
+    const switchArea=select(takeover,"Move area",groups.map((z,i)=>[i,z.name]),0);
+    switchArea.setAttribute("aria-label","Move area");
+    btn(takeover,"Select area",()=>include([+switchArea.value]));
+    const tools=row(assignment);
+    btn(tools,"Duplicate group",()=>{
+      const row=blocks.find(x=>x.group===group).read();
+      add({...row,name:row.name.slice(0,50)+" copy",groups:[]});update();
+      areaList.lastChild.scrollIntoView({block:"nearest"});
+    });
+    moveButtons(tools,group,update);
     const groupMotion=row(assignment);
     const movement=select(groupMotion,"Group motion",options,area?.mode??+mode.value);
     const pace=rangeField(groupMotion,"Group speed",area?.speed??+speed.value);
@@ -179,7 +220,7 @@ function designer(source){
     btn(inside,"Add color",()=>{step("#ffffff");update();});
     const remove=btn(inside,"Remove group",()=>{group.remove();update();});
     blocks.push({group,title,assignment,label,groupMotion,remove,checks,read:()=>({
-      name:label.value.trim(),groups:scope.value==="whole"?[]:checks.flatMap((c,i)=>c.checked?[i]:[]),
+      name:label.value.trim(),...(scope.value!=="whole"&&+phase.value?{offset:+phase.value}:{}),groups:scope.value==="whole"?[]:checks.flatMap((c,i)=>c.checked?[i]:[]),
       mode:+movement.value,speed:+pace.value,steps:Array.from(steps.children,p=>sequence.find(x=>x.p===p).read())})});
   }
   let readDefinition;
@@ -219,7 +260,7 @@ function designer(source){
         });
       });
     }
-    ready=false;save.disabled=true;if(copy)copy.disabled=true;
+    optionsBox.replaceChildren();ready=false;save.disabled=true;if(copy)copy.disabled=true;
     status.textContent="Checking your pattern…";budget.textContent=encoding.textContent="";
     let data;
     try{data=payload();}catch(e){status.textContent=e.message;return;}
@@ -236,6 +277,13 @@ function designer(source){
         if(!result.builtin){
           if(playing&&moves&&!flash)stop=animate(canvas,result,result.speed,result.brightness)||(()=>{});
           else draw(canvas,result.frame);
+        }
+        if(!result.builtin){
+          views(result,legacy||data.draft.whole?[]:focus.length?focus:data.draft.areas.flatMap(a=>a.groups));
+          alternatives(optionsBox,result,draft=>{
+            areaList.replaceChildren();blocks.length=0;
+            draft.areas.forEach(add);update();
+          });
         }
         if(strip?.parentElement.open)drawStrip(result.frame);
         const on=result.frame.filter(Boolean).length;
@@ -379,6 +427,10 @@ function importedEditor(root,old,groups,options,mode,speed,brightness,update){
     sections.push({box,read:()=>({ranges:read(),effect:settings()})});
   }
   for(const section of old.Sections||[])addSection(section);
+  for(const item of state.shortcuts||[])btn(root,"Add "+item.name,()=>{
+    const ranges=item.groups.flatMap(i=>groups[i].ranges).sort((a,b)=>a[0]-b[0]);
+    addSection({ranges,effect:{Colors:["#ffffff"]}});update();
+  });
   const chooser=select(root,"New pattern area",groups.map((g,i)=>[i,g.name]),0);
   btn(root,"Add group",()=>{addSection({ranges:groups[+chooser.value].ranges,effect:{Colors:["#ffffff"]}});update();});
   note(root,"Saved bulb edits appear as custom areas. Edit their ranges or remove them to reveal the underlying pattern.");

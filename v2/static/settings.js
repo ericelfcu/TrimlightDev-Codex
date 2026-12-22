@@ -374,15 +374,29 @@ function areaSettings(parent){
       impact.bulbs+" bulbs, "+impact.schedules+" schedules, "+impact.photos+" photos and "+impact.shortcuts+
       " shortcuts. Existing lighting patterns stay fixed. Save?"))await send("settings.areas",{groups,confirm:true});
   },"accent");
-  const shortcuts=panel(p,"Shortcuts for Create");
+  const shortcuts=panel(p,"Reusable area groups");
+  note(shortcuts,"Groups can overlap. Changing a group never changes saved designs, schedules or wiring.");
+  const editor=el(shortcuts,"div");
+  function editGroup(index){
+    editor.replaceChildren();
+    const item=state.shortcuts[index];
+    const name=field(editor,"Area group name",item?.name||"");
+    name.maxLength=64;
+    const chips=el(editor,"div","","chips");
+    const checks=zones().map((g,i)=>field(chips,g.name,item?.groups.includes(i),"checkbox"));
+    const actions=row(editor);
+    btn(actions,item?"Save group changes":"Create area group",()=>send("settings.shortcut",
+      {index,name:name.value.trim(),groups:checks.flatMap((x,i)=>x.checked?[i]:[])}),"accent");
+    if(item)btn(actions,"Cancel",()=>editGroup());
+    if(item)name.focus();
+  }
+  editGroup();
   for(const [index,item] of state.shortcuts.entries()){
     note(shortcuts,item.name+" · "+item.groups.map(i=>zones()[i].name).join(", "));
-    btn(shortcuts,"Remove "+item.name,()=>confirm("Remove this shortcut?")&&send("settings.removeShortcut",{index,confirm:true}));
+    const actions=row(shortcuts);
+    btn(actions,"Edit "+item.name,()=>editGroup(index));
+    btn(actions,"Remove "+item.name,()=>confirm("Remove this group? Saved presets will stay unchanged.")&&send("settings.removeShortcut",{index,confirm:true}));
   }
-  const name=field(shortcuts,"New shortcut name");
-  const chips=el(shortcuts,"div","","chips");
-  const checks=zones().map(g=>field(chips,g.name,false,"checkbox"));
-  btn(shortcuts,"Save shortcut",()=>send("settings.shortcut",{name:name.value.trim(),groups:checks.flatMap((x,i)=>x.checked?[i]:[])}));
 }
 
 function settings(){

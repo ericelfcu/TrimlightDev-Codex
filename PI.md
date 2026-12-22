@@ -1,5 +1,7 @@
 # Trimlight Household for Raspberry Pi 5
 
+**Upgrading from e356875?** Follow [Advanced area groups](#advanced-area-groups). The matrix and household checks below apply to this release.
+
 **Updating bd1add5?** Use [Scheduling reliability and live areas](#scheduling-reliability-and-live-areas). No new designation, enrollment or routine scheduling confirmation is required.
 
 **Upgrading production from 2c682af?** Follow [Everyday Pi control](#everyday-pi-control). The earlier supervised procedures below are historical or optional diagnostics.
@@ -724,3 +726,54 @@ Choose **Add window** or **Edit**. Select **Fixed Time**, **Sunrise** or **Sunse
 The Pi uses a local NOAA approximation rounded to the nearest minute, standard atmospheric refraction, latitude −60° through 60° and longitude −180° through 180°. No geolocation or external solar service is used. Local terrain and weather can shift visible daylight. The household timezone handles seasonal clock changes. Fixed times in a spring gap advance to the next valid minute. Repeated fixed times use the first occurrence. Solar offsets are elapsed minutes. End times earlier than the start are recalculated for the next day. Equal instants have no duration. Weekday selection belongs to the nominal start day.
 
 Next seven days lists enabled windows by actual local start date, including overnight end dates. Upcoming effective changes reflect priority. A manual override expires at the next effective boundary. Check the forecast after location or seasonal edits, especially if solar times can cross a fixed time.
+
+## Advanced area groups
+
+### Update from e356875
+
+Use a quiet period away from scheduled changes. Do not remove your existing Pi designation or enroll again. Confirm `sudo trimlight check` reports the expected household, approved controller and no pending command. Take a verified `sudo trimlight backup` and retain it separately. Stop if either check fails. Copy the verified tar.gz and matching .sha256 from the Pi artifact to ~/trimlight-inbox and substitute the actual filename.
+
+```sh
+cd ~/trimlight-inbox
+pkg=trimlight-pi-FIRST12.tar.gz
+dir=$(mktemp -d) &&
+sha256sum -c "$pkg.sha256" &&
+tar xzf "$pkg" -C "$dir" &&
+sudo sh "$dir/${pkg%.tar.gz}/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight health
+```
+
+Compare counts, approval, scheduler status, local addresses and certificate fingerprint. For existing Tailscale access use `sudo trimlight remote refresh` and verify login. A resumed approved worker can act on due events. Native rules are untouched. Keep the previous release and backup. Group-specific offsets are an additive draft field. Older releases cannot validate drafts with that field. Before any downgrade back up again and run the older version's check against the current household. If validation fails, stay on this build and keep the newer data. Never overwrite the active household with an earlier snapshot.
+
+### Household guide
+
+1. As administrator open Settings → Areas and shortcuts → Reusable area groups. Create up to 32 named selections. Existing shortcuts are already available. These groups select the existing mapped areas without changing wiring, ranges or photographs. Overlap between saved selections is allowed.
+2. Choose Create → Custom Areas, or Edit a designer preset. Select reusable groups or individual areas. Selecting another group adds its members. For conflicts choose Move to this group or Add only unused areas. Each area has one color sequence. Reassign or remove any emptied group. Moving a group up or down changes its display order, never physical bulb order. Duplicate group copies the pattern with no assigned areas.
+3. Add color steps, set bulbs per color and use Black / Off for dark positions. Group offset rotates the pattern right in addition to the overall offset. Continue across selected areas follows bulb order within each group. Otherwise each range restarts. Individual bulb edits take precedence. Save as New Preset keeps the original. Imported definitions retain their own editor with reusable group range shortcuts. Verify any existing range overlaps before saving.
+4. Group selections are copied into the design. Editing or deleting a reusable group does not alter saved presets. Add supported shared presets to fixed or solar schedules as usual. Personal designs remain private. Favorites keep the same preset identity on edit.
+5. Home → Quick controls → Individual areas applies temporary overrides to a custom pattern. From Off use Group lighting from Off for a dark base. Applying from Off requests Manual. A controller may briefly resume prior playback. Use Reset and then Apply to remove an override. The next effective application boundary replaces temporary adjustments. Save combined preset makes a personal copy.
+6. House views automatically chooses the photograph covering the most selected areas. Choose All mapped photographs for stills of the same combined frame on each mapped view. Motion in the main preview is illustrative. No photos are sent to the controller.
+7. The segment display checks the exact requested design. Expand a proposed variation for its strip, colors and count. Only Use this variation in Create changes the draft. Save separately before activation. Changing run lengths or using the first color per group changes the pattern. No suggested variation is automatically applied. Some designs have no fitting suggestion.
+
+### Controller capability matrix
+
+Source: [Edge OAuth API v1.4.0, 26 September 2024](https://github.com/djmattyb206/TrimlightHomeAssistant/blob/4b4eff166d0dd43708a14fd9dfd6550d3df1ccbc/docs/Trimlight_Edge_API_Documentation%201.4.0%209262024.pdf), sections 4, 10–11, 18–26 and appendices 4–5. Compared with prior sanitized field summaries for firmware 1.17.79. The original three sanitized files were unavailable for fresh parsing. The two reported December 18 controllers included saved custom modes beyond static, including 1, 5 and 6, combined IDs 1 and 6 and no reported active overlay definitions. Saved modes prove storage only. IDs above 16 observed in the friend's list are outside the documented custom preview contract.
+
+|Capability|Documented representation|Simulator or editor|Physical evidence and limits|
+|---|---|---|---|
+|0 Static|One repeating pixel list|Exact RGB frame before brightness|Owner verified CandyCane and Nebraska. New group layouts need visual validation|
+|1–4 Chase forward, backward, middle out, outside in|Global mode|Moves colors across boundaries|No verified boundary confinement|
+|5 Stars, 6 Breath|Global mode|Keeps color positions and changes intensity|Boundary retention unverified on hardware|
+|7–10 Comet and 11–14 Wave, same four directions|Global mode|Moves or alters colors across boundaries|Crossing possible. No per-area guarantee|
+|15 Strobe|Global mode|No flashing preview|Physical position behavior unverified|
+|16 Solid fade|Global mode|Cycles colors across the house|No guarantee of preserving positions|
+|Built-ins 0–179|Category 0, firmware palette and length|No exact editable group palette|Cannot encode arbitrary group colors|
+|Independent motion or speed|No field per pixel or area in custom preview|Independent tracks are simulation only|Blocked from activation and live schedules|
+|Independent brightness|One global value 0–255|Legacy static intensity can be encoded into RGB|No independently controllable group dimmers|
+|Combined effects, controller groups and overlays|Sequences of saved effects, sets of devices, Lightning or Snow overlays|No arbitrary layered writes|No documented localized pattern compression or per-group playback|
+
+Custom preview accepts indices 0–29, counts up to 60, one global speed and brightness. For static output a valid repeated sequence must start with the requested frame's prefix. The shortest repeating prefix minimizes the number of capped runs because extending it cannot reduce the count. For movement, shortening the cycle can alter animation, so the compiler preserves the full requested cycle. A synthetic 387-bulb regression uses 309 bulbs of red/white triples followed by 78 blue bulbs. That needs 103 alternating runs plus two blue runs. This reproduces 105 segments without assuming the household's exact sunroom mapping. No verified alternate encoding bypasses the 30-entry limit.
+
+### Owner acceptance
+
+Compare the previous counts, photographs, sign-ins and solar forecast. Preview a duplicated group and check overlap resolution without activating. Try a supported static group, inspect boundaries, then test one shared motion while present. Verify that Quick changes show the expected override expiration and that the next scheduled action and Off actually occur. The automated fixtures cannot prove physical output.

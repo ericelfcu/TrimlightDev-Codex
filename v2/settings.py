@@ -27,7 +27,7 @@ def info(e, s, user):
     member = s["users"][user]
     result = dict(preferences={**DEFAULTS, **member.get("preferences", {})},
                   shortcuts=s.get("shortcuts", []), photoLimit=PHOTO_LIMIT,
-                  photos=[dict(name=p["name"],key=image_key(p)) for p in s.get("photos", [])])
+                  photos=[dict(name=p["name"],key=image_key(p),mapped=[i for i,line in enumerate(p["points"]) if line]) for p in s.get("photos", [])])
     if member["admin"]:
         result["members"] = [dict(name=name, admin=x["admin"], scheduleAccess=x.get("scheduleAccess") is True, liveAccess=x.get("liveAccess") is True, disabled=x.get("disabled", False))
                              for name, x in s["users"].items()]
@@ -233,12 +233,16 @@ def command(e, s, b, user, mode):
     elif op=="shortcut":
         items=s.setdefault("shortcuts",[])
         name=lib.label(b["name"])
-        require(len(items)<32 and all(x["name"].casefold()!=name.casefold() for x in items),
-                "Use a unique shortcut name. Up to 32 are supported.")
+        index=_index(b["index"],items) if "index" in b else len(items)
+        require(index<32 and all(i==index or x["name"].casefold()!=name.casefold()
+                                 for i,x in enumerate(items)),
+                "Use a unique area group name. Up to 32 are supported.")
         groups=areas(s["record"]["document"])
         ids=b["groups"]
         require(isinstance(ids,list) and 1<=len(ids)<=len(groups),"Select at least one area.")
-        items.append(dict(name=name,groups=sorted({_index(i,groups) for i in ids})))
+        members=sorted({_index(i,groups) for i in ids})
+        require(len(members)==len(ids),"Select each area once.")
+        items[index:index+1]=[dict(name=name,groups=members)]
     elif op=="areas":
         impact=change_areas(s,b)
         if impact:

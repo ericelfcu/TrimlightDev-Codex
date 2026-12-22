@@ -170,25 +170,26 @@ function setup(){
     return send("setup",{zones,zone:zone.value},"Settings");
   },"accent");
 }
-function draw(canvas,frame,map=zones(),offset=0){
+function draw(canvas,frame,map=zones(),offset=0,backdrop=photo){
   const cols=32, ctx=canvas.getContext("2d");
-  canvas.width=800;
-  canvas.height=photo?Math.round(800*photo.height/photo.width):Math.ceil(frame.length/cols)*25+12;
-  if(photo)ctx.drawImage(photo,0,0,800,canvas.height);
+  const ratio=backdrop?Math.max(backdrop.width,backdrop.height)/800:1;
+  canvas.width=backdrop?Math.max(1,Math.round(backdrop.width/ratio)):800;
+  canvas.height=backdrop?Math.max(1,Math.round(backdrop.height/ratio)):Math.ceil(frame.length/cols)*25+12;
+  if(backdrop)ctx.drawImage(backdrop,0,0,canvas.width,canvas.height);
   const dot=(x,y,i)=>{
-    ctx.beginPath();ctx.arc(x,y,photo?3:8,0,2*Math.PI);
+    ctx.beginPath();ctx.arc(x,y,backdrop?3:8,0,2*Math.PI);
     ctx.fillStyle="#"+(frame[(i+offset)%frame.length]||0).toString(16).padStart(6,"0");
     ctx.fill();ctx.strokeStyle="#73839a";ctx.stroke();
   };
-  if(!photo){frame.forEach((_,i)=>dot(i%cols*25+13,Math.floor(i/cols)*25+15,i));return;}
+  if(!backdrop){frame.forEach((_,i)=>dot(i%cols*25+13,Math.floor(i/cols)*25+15,i));return;}
   for(const group of map){
-    const pts=photo.points?.[map.indexOf(group)]||group.points||[];
+    const pts=backdrop.points?.[map.indexOf(group)]||group.points||[];
     if(!pts.length)continue;
     const bulbs=group.ranges.flatMap(([a,b])=>Array.from({length:b-a+1},(_,i)=>i+a-1));
     bulbs.forEach((bulb,i)=>{
       const t=i*(pts.length-1)/Math.max(1,bulbs.length-1), a=Math.floor(t),b=Math.min(a+1,pts.length-1);
       const at=k=>(pts[a][k]+(pts[b][k]-pts[a][k])*(t-a))/10000;
-      dot(at(0)*800,at(1)*canvas.height,bulb);
+      dot(at(0)*canvas.width,at(1)*canvas.height,bulb);
     });
   }
 }
@@ -361,22 +362,105 @@ function patternView(parent,effect,name){
     (motion?" · speed "+effect.speed+" · illustrative motion":""));
 }
 
+// Render the same validated bulb frame on each mapped view. Keep the main
+// preview and mapping editor independent of the image used for each tile.
+function houseViews(parent){
+  const mapped=state.photos.map((p,i)=>({...p,index:i})).filter(p=>p.mapped.length);
+  if(!mapped.length)return ()=>{};
+  const box=el(parent,"details");
+  el(box,"summary","House views · combined still");
+  const selectView=select(box,"Photograph",[["auto","Best match"],["all","All mapped photographs"],
+    ...mapped.map(p=>[p.index,p.name])],"auto");
+  selectView.setAttribute("aria-label","Photograph");
+  const grid=el(box,"div","","houseViews");
+  const cache=new Map();
+  async function view(i){
+    const image=await readImage(i);
+    const cv=document.createElement("canvas");
+    const factor=Math.min(1,800/Math.max(image.width,image.height));
+    cv.width=Math.max(1,Math.round(image.width*factor));
+    cv.height=Math.max(1,Math.round(image.height*factor));
+    cv.getContext("2d").drawImage(image,0,0,cv.width,cv.height);
+    cv.points=image.points;
+    return cv;
+  }
+  let frame, ids=[], generation=0, available;
+  async function paint(){
+    const id=++generation;
+    if(!frame||!box.open||!box.isConnected)return;
+    const score=p=>p.mapped.filter(i=>ids.includes(i)).length;
+    const best=mapped.reduce((a,b)=>score(a)>=score(b)?a:b);
+    grid.replaceChildren();
+    if(selectView.value==="auto"&&ids.length&&!score(best)){
+      note(grid,"No photograph maps the selected areas.");return;
+    }
+    const targets=selectView.value==="all"?mapped:selectView.value==="auto"?[best]:
+      mapped.filter(p=>p.index===+selectView.value);
+    for(const item of targets){
+      if(id!==generation||!box.isConnected)return;
+      const tile=el(grid,"div");
+      el(tile,"strong",item.name);
+      try{
+        if(!cache.has(item.index))cache.set(item.index,view(item.index));
+        const image=await cache.get(item.index);
+        if(id!==generation||!box.isConnected)return;
+        const canvas=el(tile,"canvas");canvas.setAttribute("aria-label",item.name+" lighting");
+        draw(canvas,frame,zones(),0,image);
+
+      }catch{note(tile,"Photograph unavailable. Refresh and try again.");}
+    }
+  }
+  selectView.onchange=paint;
+  box.ontoggle=paint;
+  return (data,focus)=>{
+    frame=data.frame;ids=focus;
+    if(available===undefined){available=true;box.open=true;}
+    else paint();
+  };
+}
+
+function alternatives(parent,result,accept){
+  parent.replaceChildren();
+  if(!result.alternatives?.length)return;
+  note(parent,"Optional changes · preview a different design. Your original stays unchanged.");
+  for(const option of result.alternatives){
+    const box=el(parent,"details");
+    el(box,"summary",option.label+" · "+option.segments+" / 30");
+    const cv=el(box,"canvas");
+    draw(cv,option.frame,zones(),0,null);
+    note(box,"Starting frame · "+option.draft.areas.map(a=>a.steps.map(s=>s.color+" × "+s.count).join(", ")).join(" / "));
+    btn(box,"Use this variation in Create",()=>accept(option.draft));
+  }
+}
+
+function openVariation(draft){
+  render("Create");main.replaceChildren();designer(null,draft);
+}
+
 function liveAreas(parent,fx){
-  const box=el(parent,"details","","area");el(box,"summary","Individual areas");
+  const box=el(parent,"details","","area");el(box,"summary",fx?"Individual areas":"Group lighting from Off");
+  if(!fx)note(box,"Applying switches to Manual. Unselected areas start dark at full global brightness.");
   const groups=zones(), choices=el(box,"div","","areaChoices");
   const checks=groups.map(g=>field(choices,g.name,false,"checkbox"));
+  const picks=row(box);
+  for(const item of state.shortcuts||[])btn(picks,item.name,()=>{
+    item.groups.forEach(i=>checks[i].checked=true);dirty();
+  });
+  btn(picks,"Clear selection",()=>{checks.forEach(c=>c.checked=false);redraw();});
   const sequence=el(box,"div"), steps=[];
-  const movement=select(box,"Shared movement",motions.map((name,i)=>[i,name]),fx.mode);
+  const movement=select(box,"Shared movement",motions.map((name,i)=>[i,name]),fx?.mode??0);
   note(box,"Each range repeats the selected colors. Movement, speed and brightness apply to the whole house. Moving patterns can cross area boundaries.");
   const changes=structuredClone(state.areaChanges||{}), edits=el(box,"div");
   const display=el(box,"div"), message=note(box,"");
   message.setAttribute("role","status");
   let serial=0, delay, stop=()=>{};
   const body=()=>({movement:+movement.value,areas:changes});
+  let focus=[];
   const stage=btn(box,"Set selected areas",()=>{
     const pattern=steps.map(x=>({color:x.color.value,count:+x.count.value}));
     if(!checks.some(c=>c.checked))throw Error("Select at least one area.");
     if(!pattern.length||steps.some(x=>!x.count.reportValidity()))throw Error("Use 1–60 bulbs per color.");
+    focus=checks.flatMap((c,i)=>c.checked?[i]:[]);
     checks.forEach((c,i)=>{if(c.checked)changes[i]=pattern;c.checked=false;});
     redraw();
   });
@@ -390,7 +474,7 @@ function liveAreas(parent,fx){
     if(name)return send("areaSave",{...body(),name},"Presets");
   });
   btn(actions,"Reset all areas",()=>{
-    for(const k of Object.keys(changes))delete changes[k];
+    focus=[];for(const k of Object.keys(changes))delete changes[k];
     checks.forEach(c=>c.checked=false);redraw();
   });
   const input=row(sequence);
@@ -406,7 +490,7 @@ function liveAreas(parent,fx){
   btn(sequence,"Add color",()=>{add("#ff0000");dirty();});
   btn(sequence,"Add dark bulbs",()=>{add("#000000");dirty();});
   function dirty(){
-    ++serial;clearTimeout(delay);apply.disabled=save.disabled=true;
+    ++serial;clearTimeout(delay);stop();display.replaceChildren();apply.disabled=save.disabled=true;
     message.textContent="Choose areas and tap Set selected areas to update the preview.";
   }
   checks.forEach(c=>c.onchange=dirty);
@@ -418,7 +502,7 @@ function liveAreas(parent,fx){
       const line=row(edits);
       el(line,"strong",groups[+id].name);
       el(line,"small",values.map(x=>(x.color==="#000000"?"Dark":x.color)+" × "+x.count).join(" · "));
-      btn(line,"Reset "+groups[+id].name,()=>{delete changes[id];checks.forEach(c=>c.checked=false);redraw();});
+      btn(line,"Reset "+groups[+id].name,()=>{focus=[+id];delete changes[id];checks.forEach(c=>c.checked=false);redraw();});
     }
     apply.disabled=save.disabled=true;
     message.textContent="Checking combined lighting…";
@@ -430,10 +514,12 @@ function liveAreas(parent,fx){
         const paint=()=>{stop();stop=animate(canvas,matchMedia("(prefers-reduced-motion: reduce)").matches?
           {...data,motion:0}:data,data.speed);};
         photoChoice(display,paint);paint();
+        houseViews(display)(data,focus.length?focus:Object.keys(changes).map(Number));
+        alternatives(el(display,"div"),data,openVariation);
         message.textContent=data.segments+" of 30 segments · "+(data.compatible?
           "Ready to apply. Scheduled changes replace these overrides.":
           "Preview only. "+data.reason+" Try static movement, a solid base or longer color runs. You can save this as a preview-only design.");
-        apply.disabled=!data.compatible;save.disabled=false;
+        apply.disabled=!data.compatible||(!fx&&!Object.keys(changes).length);save.disabled=false;
       }catch(err){if(n===serial)message.textContent=err.message;}
     },180);
   }
@@ -521,7 +607,10 @@ function quick(parent,a){
     });
   }else note(p,"Activate a preset to adjust its current lighting.");
   if(a.mode===1&&!a.personal&&!a.unknown&&a.effect?.category===1)liveAreas(p,a.effect);
-  else if(a.mode===0)areaControl(p,a);
+  else if(a.mode===0){
+    areaControl(p,a);
+    if(state.production)liveAreas(p,null);
+  }
   else note(p,"Turn off or select a static pattern before changing an individual area.");
 }
 

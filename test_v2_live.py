@@ -142,7 +142,7 @@ class LiveManual(unittest.TestCase):
         self.api.data["daily"][0].update(startTime=dict(hours=17,minutes=0),endTime=dict(hours=23,minutes=0))
         self.step("review")
         with self.engine.session() as s:
-            s.update(hostApproval="demo",plan=dict(owner="dashboard",zone="UTC",rules=[
+            s.update(shortcuts=[dict(name="House peaks",groups=[0,1])],hostApproval="demo",plan=dict(owner="dashboard",zone="UTC",rules=[
                 dict(identity=self.ids["CandyCane"],days=list(range(7)),start="16:03",end="16:07",enabled=True)]))
             self.engine.save(s)
         import shutil,os
@@ -230,7 +230,8 @@ class LiveManual(unittest.TestCase):
             button("Activate preset").click()
             expect(page.locator("main")).to_contain_text("Active · Native")
             page.get_by_text("Individual areas",exact=True).click()
-            page.locator(".areaChoices input").first.check()
+            button("House peaks").click()
+            expect(page.locator(".areaChoices input:checked")).to_have_count(2)
             button("Set selected areas").click()
             expect(button("Apply combined lighting")).to_be_enabled()
             button("Apply combined lighting").click()

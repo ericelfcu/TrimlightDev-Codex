@@ -106,7 +106,7 @@ def compile_design(doc, draft, *, legacy=False):
     lib.require(type(offset) is int and 0 <= offset < size and type(continuous) is bool and
                 isinstance(edits,list) and len(edits)<=size, "Check offset and bulb edits.")
     for area in rows:
-        lib.require(isinstance(area, dict) and area.keys() <= {"name","groups","steps","mode","speed"},
+        lib.require(isinstance(area, dict) and area.keys() <= {"name","groups","steps","mode","speed","offset"},
                     "Check group name, areas and colors.")
         if "name" in area:
             lib.label(area["name"])
@@ -125,7 +125,9 @@ def compile_design(doc, draft, *, legacy=False):
                         type(step["count"]) is int and 1 <= step["count"] <= 60,
                         "Enter 1–60 bulbs per color.")
             sequence.extend([lib.color(step["color"])]*step["count"])
-        shift = offset % len(sequence)
+        local=area.get("offset",0)
+        lib.require(type(local) is int and 0<=local<size,"Check the group offset.")
+        shift = (offset+local) % len(sequence)
         sequence = sequence[-shift:] + sequence[:-shift]
         if whole:
             frame = [sequence[i % len(sequence)] for i in range(size)]
@@ -162,7 +164,7 @@ def compile_design(doc, draft, *, legacy=False):
         pixels = static_pixels(frame)
         colors = [f'#{p["color"]:06X}' for p in pixels]
         counts = [[p["count"],False] for p in pixels]
-    elif whole and not offset and not edits:
+    elif whole and not offset and not local and not edits:
         colors = [step["color"] for step in steps]
         counts = [[step["count"], False] for step in steps]
     else:
@@ -250,12 +252,43 @@ def practice_target(s, identity):
     return dict(mode=1,effect=effect)
 
 
+def draft_preview(doc,draft):
+    """Return separately compiled variations. Never substitute one on save or apply."""
+    result=compile_design(doc,draft)[1]
+    if result["compatible"] or draft.get("independent"):
+        return result
+    options=[]
+    seen={tuple(result["baseFrame"])}
+    for factor in (2,4,6,8,12,20,60,0):
+        if factor and options:
+            continue
+        candidate=deepcopy(draft)
+        for row in candidate["areas"]:
+            if factor:
+                for step in row["steps"]:
+                    step["count"]=min(60,step["count"]*factor)
+            else:
+                row["steps"]=row["steps"][:1]
+        try:
+            preview=compile_design(doc,candidate)[1]
+        except lib.LibraryError:
+            continue
+        key=tuple(preview["baseFrame"])
+        if not preview["compatible"] or key in seen:
+            continue
+        seen.add(key)
+        title=(f"Longer runs · ×{factor} (max 60)" if factor else "First color only in each group")
+        options.append(dict(label=title,draft=candidate,segments=preview["segments"],frame=preview["frame"]))
+    result["alternatives"]=options
+    return result
+
+
 def design(engine,s,b,user):
     op = b["op"]
     record = s["record"]
     doc = record["document"]
     if op=="preview" and "draft" in b:
-        return compile_design(doc,b["draft"])[1]
+        return draft_preview(doc,b["draft"])
     if op not in ("create","edit","delete","share","preview"):
         abort(400)
     name = lib.label(b["name"])

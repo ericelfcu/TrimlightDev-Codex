@@ -26,6 +26,38 @@ class StudioTests(TestCase):
         design(self.engine,self.s,dict(op="create",name="Duet",draft=self.draft,category="Holiday"),"owner")
         return self.s["record"]["identities"]["Duet"]
 
+    def test_exact_105_segment_case_and_explicit_variations(self):
+        from v2.designer import draft_preview
+        draft=dict(whole=True,mode=0,speed=127,brightness=255,overrides=[[310,387,"#0000ff"]],
+                   areas=[dict(steps=[dict(count=3,color="#ff0000"),dict(count=3,color="#ffffff")])])
+        original=deepcopy(draft)
+        result=draft_preview(self.doc,draft)
+        self.assertEqual(result["segments"],105)
+        self.assertFalse(result["compatible"])
+        self.assertEqual(draft,original)
+        self.assertEqual(len(result["alternatives"]),2)
+        for option in result["alternatives"]:
+            _,actual=compile_design(self.doc,option["draft"])
+            self.assertTrue(actual["compatible"])
+            self.assertEqual(actual["frame"],option["frame"])
+            self.assertEqual(actual["frame"][309:],[255]*78)
+            self.assertNotEqual(actual["frame"],result["frame"])
+
+    def test_group_offsets_shared_motion(self):
+        draft=deepcopy(self.draft)
+        draft.update(independent=False,mode=6,continuous=False)
+        draft["areas"][0].update(offset=1)
+        draft["areas"][1].update(steps=[dict(color="#0000ff",count=1)])
+        raw,report=compile_design(self.doc,draft)
+        self.assertTrue(report["compatible"])
+        self.assertEqual(report["frame"][:4],[0xffffff,0xff0000,0xff0000,0xffffff])
+        self.assertEqual(report["frame"][20:49],[255]*29)
+        self.assertEqual(compile_live(raw,lib.zones(self.doc["zones"]))["mode"],6)
+        for offset in (-1,387,False):
+            draft["areas"][0]["offset"]=offset
+            with self.assertRaises(lib.LibraryError):
+                compile_design(self.doc,draft)
+
     def test_simulation_tracks_and_controller_denial(self):
         identity = self.create()
         saved = self.s["record"]
@@ -141,6 +173,9 @@ class StudioBrowserTests(TestCase):
         fixture = AcceptanceTests("test_browser")
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
+        with fixture.engine.session() as state:
+            state["shortcuts"]=[dict(name="All peaks",groups=[0,1]),dict(name="Left peak",groups=[1])]
+            fixture.engine.save(state)
         errors = []
 
         def route_to_fixture(route):
@@ -180,10 +215,19 @@ class StudioBrowserTests(TestCase):
             page.get_by_label("Preset name").fill("My duet")
             page.get_by_label("Coverage").select_option("areas")
             page.get_by_label("Group name").fill("Garages")
-            page.get_by_label("Right Garage / North Front").check()
-            button("Add group").click()
-            expect(page.get_by_label("Right Garage / North Front").nth(1)).to_be_disabled()
-            page.get_by_label("Left Garage").nth(1).check()
+            button("All peaks").click()
+            page.get_by_label("Group offset in bulbs").fill("1")
+            button("Duplicate group").click()
+            expect(page.get_by_label("Group offset in bulbs").last).to_have_value("1")
+            button("Left peak").last.click()
+            button("Move to this group").click()
+            expect(page.get_by_role("checkbox",name="Left Garage").last).to_be_checked()
+            page.get_by_label("Group name").last.fill("Bedroom")
+            button("Move up").nth(2).click()
+            expect(page.get_by_label("Group name").first).to_have_value("Bedroom")
+            button("Move down").first.click()
+            expect(page.get_by_role("checkbox",name="Right Garage / North Front").nth(1)).to_be_disabled()
+            page.get_by_role("checkbox",name="Left Garage").nth(1).check()
             page.get_by_label("Animate groups independently").check()
             page.get_by_label("Group motion").nth(0).select_option("1")
             page.get_by_label("Group motion").nth(1).select_option("2")

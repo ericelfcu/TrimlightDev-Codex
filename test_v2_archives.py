@@ -163,6 +163,33 @@ class HouseholdArchives(unittest.TestCase):
             self.assertEqual(state["photos"],[item])
             self.assertEqual(state["shortcuts"],self.saved["shortcuts"])
 
+    def test_group_preset_roundtrip(self):
+        from v2.designer import design,preview_data
+        self.seed()
+        engine=Engine(self.root,Simulator())
+        with engine.session() as s:
+            s["shortcuts"]=[dict(name="North",groups=[0,1]),dict(name="Both",groups=[0,2])]
+            draft=dict(whole=False,mode=6,speed=80,brightness=200,areas=[
+                dict(name="Peaks",groups=[0,1],offset=3,steps=[
+                    dict(count=5,color="#ff0000"),dict(count=4,color="#000000")]),
+                dict(name="Lower",groups=[2],steps=[dict(count=1,color="#00ff00")])])
+            design(engine,s,dict(op="create",name="Peaks",shared=True,draft=draft),"admin")
+            key=s["record"]["identities"]["Peaks"]
+            s["users"]["guest"]["favorites"].append(key)
+            s["plan"]["location"]=dict(latitude=41.88,longitude=-87.63)
+            s["plan"]["rules"][0].update(identity=key,startSolar="sunset",startOffset=-13,endSolar="sunrise")
+            expected=preview_data(s,"Peaks")
+            engine.save(s)
+            path=self.root/"backups"/archives.snapshot(engine,s,"manual")
+        restored=Engine(self.root/"restored",Simulator())
+        restore_household(restored,path)
+        with restored.session() as s:
+            self.assertEqual(s["designs"][key],draft)
+            self.assertEqual(preview_data(s,"Peaks"),expected)
+            self.assertIn(key,s["users"]["guest"]["favorites"])
+            self.assertEqual(s["plan"]["rules"][0]["identity"],key)
+            self.assertEqual(len(s["shortcuts"]),2)
+
     def test_physical_automation_prohibited_even_with_simulation_flag(self):
         from v2.platform import Physical, GuardedAPI, EdgeAPI
         for cls in (EdgeAPI, GuardedAPI):

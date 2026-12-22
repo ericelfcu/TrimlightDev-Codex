@@ -50,6 +50,22 @@ class SettingsTests(unittest.TestCase):
             return state
         return value
 
+    def test_reusable_group_crud_and_restart(self):
+        self.ok("settings.shortcut",name="Peaks",groups=[0])
+        self.ok("settings.shortcut",name="Front",groups=[0])
+        self.assertEqual(self.post("settings.shortcut",index=0,name="front",groups=[0]).status_code,400)
+        self.assertEqual(self.post("settings.shortcut",index=False,name="Bad",groups=[0]).status_code,400)
+        self.ok("settings.shortcut",index=0,name="All peaks",groups=[0])
+        self.e=Engine(self.root,Simulator())
+        self.connect()
+        family=self.login("sam")
+        self.assertEqual(family["shortcuts"],[dict(name="All peaks",groups=[0]),dict(name="Front",groups=[0])])
+        self.assertEqual(self.post("settings.shortcut",index=0,name="Change",groups=[0]).status_code,403)
+        self.login("admin")
+        result=self.ok("settings.removeShortcut",index=1,confirm=True)
+        self.assertEqual(result["shortcuts"],family["shortcuts"][:1])
+        self.assertEqual(result["record"]["document"]["zones"],LAYOUT)
+
     def test_family_permissions_preferences(self):
         family=self.login("sam")
         self.assertNotIn("members",family)
@@ -272,5 +288,9 @@ class SettingsTests(unittest.TestCase):
             page.get_by_label("Search activity").fill("photo")
             expect(page.locator("ol li").filter(has_text="photo").first).to_be_visible()
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+            click("Create")
+            expect(page.locator(".houseViews canvas")).to_have_count(1)
+            page.get_by_label("Photograph",exact=True).select_option("all")
+            expect(page.locator(".houseViews canvas")).to_have_count(14)
             self.assertEqual(failures,[])
             browser.close()

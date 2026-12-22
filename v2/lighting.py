@@ -183,7 +183,7 @@ def layer(s):
 
 def combined(e,s,b,user,mode):
     """Compile a temporary area composition against an immutable playback snapshot."""
-    from .designer import compile_design, design
+    from .designer import compile_design, design, draft_preview
     from .production import available
     from .settings import areas
     from trimlight_edge import compile_live
@@ -192,7 +192,11 @@ def combined(e,s,b,user,mode):
         abort(403)
     actual=s.get("playback") or {}
     fx=actual.get("effect")
-    lib.require(s["review"] and actual.get("mode")==1 and fx and fx["category"]==1,
+    dark=actual.get("mode")==0
+    if dark:
+        fx=dict(mode=0,category=1,speed=127,brightness=255,
+                pixels=[dict(index=0,count=1,color=0,disable=False)])
+    lib.require(s["review"] and (dark or actual.get("mode")==1) and fx and fx["category"]==1,
                 "Activate a custom color preset first.")
     prior=layer(s)
     base=prior["base"] if prior else fx
@@ -223,13 +227,14 @@ def combined(e,s,b,user,mode):
                brightness=fx["brightness"] if b.get("brightness") is None else lib.number(b["brightness"]),
                speed=fx["speed"] if b.get("speed") is None else lib.number(b["speed"]),
                areas=[dict(steps=sequence)],overrides=edits)
-    raw,preview=compile_design(doc,draft)
     if b["op"]=="areaPreview":
-        return preview
+        return draft_preview(doc,draft)
+    raw,preview=compile_design(doc,draft)
     if b["op"]=="areaSave":
         return design(e,s,dict(op="create",name=b["name"],draft=draft,shared=False),user)
     if b["op"]!="areaApply" or b.get("confirm") is not True:
         abort(403)
+    lib.require(not dark or changes,"Select areas before switching on.")
     lib.require(preview["compatible"],preview["reason"])
     effect=compile_live(raw,lib.zones(doc["zones"])) if changes else dict(base,mode=moves,
             brightness=fx["brightness"],speed=fx["speed"])

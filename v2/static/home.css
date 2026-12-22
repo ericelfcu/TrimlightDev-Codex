@@ -112,3 +112,4 @@ dialog::backdrop{background:#061023c9}
 .area small {overflow-wrap:anywhere}
 .compact {padding:1rem;border:1px solid var(--line);border-radius:1rem;margin-top:1rem}
 .compact p {margin:.4rem 0}
+.houseViews{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:.8rem}.houseViews canvas{width:100%;height:auto}
