@@ -51,6 +51,7 @@ function scheduleCalendar(parent){
   }catch { /* A browser may lack localized generic time zone names. */ }
   const box=panel(parent,"Next seven days");
   note(box,(friendly===zone?zone:friendly+" · "+zone)+(state.authority?"":" · Forecast only"));
+  note(box,"Scheduled windows show local start and end times. Changes below them reflect priority and include only upcoming actions.");
   const calendar=el(box,"div","","schedule-week");
   const ymd=state.scheduleNow?.slice(0,10)||now.toISOString().slice(0,10);
   const day=new Date(ymd+"T12:00:00Z");
@@ -61,7 +62,14 @@ function scheduleCalendar(parent){
     el(tile,"b",i===0?"Today":label);
     const key=day.toISOString().slice(0,10);
     const items=(state.weekEvents||[]).filter(event=>event.time.slice(0,10)===key);
-    if(!items.length)el(tile,"span","—");
+    const windows=(state.weekWindows||[]).filter(w=>w.start.slice(0,10)===key);
+    if(!items.length&&!windows.length)el(tile,"span","—");
+    for(const w of windows){
+      const rule=state.plan.rules[w.index],line=el(tile,"div","","window-times");
+      el(line,"strong",rule.name||title(rule.identity));
+      const next=w.end.slice(0,10)!==key?" · "+shortDay.format(new Date(w.end.slice(0,10)+"T12:00:00Z")):"";
+      el(line,"div",w.skipped?"Skipped · no duration":scheduleClock(w.start.slice(11,16))+" – "+scheduleClock(w.end.slice(11,16))+next);
+    }
     for(const event of items){
       const item=el(tile,"div","",event.identity==="off"?"schedule-end":"schedule-start");
       el(item,"time",scheduleClock(event.time.slice(11,16))).dateTime=event.time;
@@ -228,6 +236,19 @@ function schedules(){
     el(log,"summary","Activity history");
     for(const [time,message] of state.history.slice(0,50))note(log,new Date(time).toLocaleString()+" · "+message);
   }
+  if(state.admin&&(!state.authority||state.automatic)){
+    const place=el(card,"details");
+    el(place,"summary","Household location · "+(state.plan.location?"configured":"set up sunrise and sunset"));
+    note(place,"Enter decimal degrees once. Use negative longitude west of Greenwich. Times are estimated on this device in "+state.plan.zone+". Saving updates all solar windows and can change active lighting immediately.");
+    const coords=row(place);
+    const lat=field(coords,"Household latitude",state.plan.location?.latitude??"","number");
+    const lon=field(coords,"Household longitude",state.plan.location?.longitude??"","number");
+    lat.step=lon.step="any";
+    btn(place,"Save household location",()=>{
+      if(!lat.value||!lon.value)throw Error("Enter both coordinates.");
+      return send("plan",{plan:{...state.plan,location:{latitude:+lat.value,longitude:+lon.value}}});
+    });
+  }
   scheduleCalendar(root);
   const bar=row(root);
   el(bar,"h2","Schedules");
@@ -291,7 +312,7 @@ function schedules(){
     const clocks=el(p,"div","","schedule-pair");
     function clock(key,label,initial){
       const wrap=el(clocks,"div");
-      const kind=select(wrap,label,[["","Set time"],["sunrise","Sunrise"],["sunset","Sunset"]],rule[key+"Solar"]||"");
+      const kind=select(wrap,label,[["","Fixed Time"],["sunrise","Sunrise"],["sunset","Sunset"]],rule[key+"Solar"]||"");
       kind.setAttribute("aria-label",label);
       const fields=el(wrap,"div","","schedule-clock");
       const [hh,mm]=(rule[key]||initial).split(":").map(Number);
@@ -299,22 +320,29 @@ function schedules(){
       const minutes=select(fields,"Minute",Array.from({length:60},(_,i)=>[i,String(i).padStart(2,"0")]),mm);
       const half=select(fields,"AM/PM",[["AM","AM"],["PM","PM"]],hh<12?"AM":"PM");
       for(const [control,title] of [[hours,"hour"],[minutes,"minute"],[half,"AM/PM"]])control.setAttribute("aria-label",label+" "+title);
-      const offset=field(wrap,label+" offset in minutes",rule[key+"Offset"]||0,"number");
-      offset.min="-180";offset.max="180";
+      const solar=el(wrap,"div");
+      const saved=rule[key+"Offset"]||0;
+      const direction=select(solar,label+" timing",[["0","At event"],["-1","Before"],["1","After"]],Math.sign(saved));
+      const offset=field(solar,label+" offset in minutes",Math.abs(saved)||15,"number");
+      offset.min="1";offset.max="180";offset.required=true;
+      direction.onchange=update;
       function get(){
         const time=String(+hours.value%12+(half.value==="PM"?12:0)).padStart(2,"0")+":"+minutes.value.padStart(2,"0");
-        return kind.value?{[key]:time,[key+"Solar"]:kind.value,[key+"Offset"]:+offset.value}:{[key]:time};
+        if(kind.value&&+direction.value&&!offset.validity.valid)throw Error("Choose 1 to 180 whole minutes.");
+        return kind.value?{[key]:time,[key+"Solar"]:kind.value,[key+"Offset"]:+direction.value*(+offset.value||0)}:{[key]:time};
       }
       function update(){
         fields.hidden=!!kind.value;
-        offset.parentElement.hidden=!kind.value;
+        solar.hidden=!kind.value;
+        offset.parentElement.hidden=!+direction.value;
       }
       update();
       return {kind,get,update};
     }
     const start=clock("start","Start","17:00"), end=clock("end","End","23:00");
     const location=el(p,"div");
-    note(location,"Solar times are local estimates. Enter the household location for all solar schedules (latitude within 60° of the equator). Negative minutes start earlier, positive later (up to 180). Each solar schedule needs its own priority.");
+    note(location,"Solar times are local estimates. Enter the household location for all solar schedules (latitude within 60° of the equator). Choose At event or up to 180 minutes before or after. Each solar schedule needs its own priority.");
+    if(state.plan.location)location.firstChild.textContent="Using household location · "+state.plan.zone+". Each solar window needs a distinct priority. End times before the start run into the next day.";
     const coords=row(location);
     const lat=field(coords,"Latitude",state.plan.location?.latitude??"","number");
     const lon=field(coords,"Longitude",state.plan.location?.longitude??"","number");
@@ -322,6 +350,7 @@ function schedules(){
     function visibility(){
       start.update();end.update();
       location.hidden=!start.kind.value&&!end.kind.value;
+      coords.hidden=!!state.plan.location;
     }
     start.kind.onchange=end.kind.onchange=visibility;
     visibility();

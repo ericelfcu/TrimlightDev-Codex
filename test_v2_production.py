@@ -432,3 +432,38 @@ class Production(unittest.TestCase):
         self.now+=timedelta(minutes=3)
         self.login("control")
         self.assertEqual(self.state["scheduler"]["health"],"Worker heartbeat missing")
+
+    def test_solar_restart_edit_override_and_end(self):
+        from datetime import datetime
+        from v2.engine import UTC
+        self.now=datetime(2027,1,1,20,tzinfo=UTC)
+        self.plan.update(zone="America/Chicago",location=dict(latitude=41.88,longitude=-87.63))
+        rule=self.plan["rules"][0]
+        rule.update(startSolar="sunset",startOffset=-17,endSolar="sunrise",endOffset=8)
+        self.step("plan",plan=self.plan,automatic=True)
+        window=self.state["weekWindows"][0]
+        self.assertEqual(self.state["next"]["time"],window["start"])
+        self.now=datetime.fromisoformat(window["start"]).astimezone(UTC)
+        self.engine.tick()
+        self.login("control")
+        self.assertEqual(self.state["activeIdentity"],rule["identity"])
+        rule.update(identity=self.ids["Nebraska"],startOffset=-22)
+        self.step("plan",plan=self.plan)
+        self.assertEqual(self.state["activeIdentity"],rule["identity"])
+        self.assertEqual(self.state["next"]["time"],window["end"])
+        self.login("control","sam")
+        self.assertNotIn("location",self.state["plan"])
+        self.step("activate",identity=self.ids["CandyCane"],confirm=True)
+        self.assertEqual(self.state["scheduler"]["overrideUntil"],window["end"])
+        self.api.log.clear()
+        self.engine=Engine(self.engine.root,self.device,lambda:self.now)
+        production.maintain(self.engine,True)
+        self.now+=timedelta(hours=2)
+        self.engine.tick()
+        self.assertFalse(self.api.writes)
+        self.now=datetime.fromisoformat(window["end"]).astimezone(UTC)
+        self.engine.tick()
+        self.assertEqual(self.api.writes,[("mode",0)])
+        self.login("control")
+        self.assertTrue(self.state["scheduler"]["authorized"])
+        self.assertEqual(self.state["plan"]["location"],self.plan["location"])

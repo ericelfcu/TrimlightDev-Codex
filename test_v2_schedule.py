@@ -138,6 +138,33 @@ class ScheduleAcceptance(unittest.TestCase):
             with self.assertRaises(sched.ScheduleError):
                 sched.validate(dict(plan,rules=[dict(rule,startOffset=v)]))
 
+    def test_solar_calendar_dst_seasons_and_mixed_boundaries(self):
+        from zoneinfo import ZoneInfo
+        zone=ZoneInfo("America/Chicago")
+        site=dict(latitude=41.88,longitude=-87.63)
+        rule=dict(self.rule,startSolar="sunset",startOffset=-17,endSolar="sunrise",endOffset=12)
+        plan=dict(self.plan,zone=str(zone),location=site,rules=[rule])
+        for month,day,change in [(3,7,1),(10,31,-1)]:
+            instant=datetime(2026,month,day,12,tzinfo=UTC)
+            windows=sched.week_windows(plan,instant)
+            self.assertEqual(len(windows),7)
+            first=windows[0]
+            a,b=[datetime.fromisoformat(first[k]) for k in ("start","end")]
+            self.assertEqual(b.utcoffset()-a.utcoffset(),timedelta(hours=change))
+            self.assertEqual(b.date(),a.date()+timedelta(days=1))
+            self.assertEqual([t for t,_ in events(plan,a-timedelta(seconds=1),b)],[a,b])
+            self.assertEqual(sched.winner(plan,a)[1],0)
+            self.assertIsNone(sched.winner(plan,b))
+        summer,winter=[sched.solar(datetime(2026,m,21).date(),"sunset",zone,41.88,-87.63).astimezone(zone) for m in (6,12)]
+        self.assertGreaterEqual(summer.hour-winter.hour,3)
+        for r in [dict(self.rule,startSolar="sunset",startOffset=23),
+                  dict(self.rule,endSolar="sunrise",endOffset=-12)]:
+            mixed=dict(plan,rules=[r])
+            sched.validate(mixed)
+            a,b=sched.window(mixed,r,summer.date(),zone)
+            self.assertEqual([t for t,_ in events(mixed,a-timedelta(seconds=1),b)],[a,b])
+            self.assertEqual((b if "startSolar" in r else a).astimezone(zone).hour,23 if "startSolar" in r else 17)
+
     def test_concurrent_processes_exactly_one_intent(self):
         self.command()
         instant=self.clock+timedelta(minutes=1)

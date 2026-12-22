@@ -174,6 +174,25 @@ def forecast(plan_text, minute):
             [c for c in changes if datetime.fromisoformat(c["time"]) <= week_end])
 
 
+def week_windows(plan, instant):
+    """Nominal windows by actual household start date, before priority resolution."""
+    zone=week.timezone(plan["zone"])
+    today=instant.astimezone(zone).date()
+    rows=[]
+    # Offsets may shift a start onto the previous or following local date.
+    for delta in range(-1,8):
+        day=today+timedelta(days=delta)
+        for i,rule in enumerate(plan["rules"]):
+            if not rule["enabled"] or not week.applies(rule,day):
+                continue
+            start,end=window(plan,rule,day,zone)
+            local=start.astimezone(zone)
+            if 0 <= (local.date()-today).days < 7:
+                rows.append(dict(index=i,start=local.isoformat(),end=end.astimezone(zone).isoformat(),
+                                 skipped=end<=start))
+    return sorted(rows,key=lambda r:r["start"])
+
+
 def info(e,s,mode):
     plan=s["plan"]
     instant=e.clock()
@@ -194,7 +213,7 @@ def info(e,s,mode):
     return dict(piScheduler=pi,timerBackup=bool(s.get("nativeChecksum")),
                 activeWindow=plan["rules"][hit[1]].get("name") if hit else None,
                 currentRule=plan["rules"][hit[1]]["identity"] if hit else "off",
-                plan=plan,next=next_action,weekEvents=week_events,nativeStatus=native,
+                plan=plan,next=next_action,weekEvents=week_events,weekWindows=week_windows(plan,instant),nativeStatus=native,
                 scheduleNow=instant.astimezone(week.timezone(plan["zone"])).isoformat(),
                 automationStatus=status)
 

@@ -74,3 +74,5 @@
   .schedule-editor .chips{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 .schedules p{overflow-wrap:anywhere}
+.window-times{font-size:.84rem;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.window-times div{color:var(--muted)}

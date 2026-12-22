@@ -714,3 +714,13 @@ sudo trimlight check && sudo trimlight health
 ```
 
 Verify release, household, both local addresses and remote login again. Keep a manual Off plan.
+
+### Sunrise and sunset
+
+In Schedules, open **Household location** as administrator. Enter decimal degrees once, with negative longitude for locations west of Greenwich. Check the displayed household timezone. Use **Save household location**. The first solar window can also set these values inline. This setting is shared by all schedules. Family responses and safe diagnostics omit the coordinates. Protect household backups.
+
+Choose **Add window** or **Edit**. Select **Fixed Time**, **Sunrise** or **Sunset** independently for Start and End. For solar times choose **At event**, **Before** or **After** with 1–180 whole minutes. For example, use sunset 17 minutes before and sunrise 9 minutes after. Give each enabled solar window a distinct priority because overlaps change through the year. Higher priority wins. Saving a changed active window or location on an authorized Pi recalculates the current outcome immediately. Paused schedules remain subject to the existing ownership controls.
+
+The Pi uses a local NOAA approximation rounded to the nearest minute, standard atmospheric refraction, latitude −60° through 60° and longitude −180° through 180°. No geolocation or external solar service is used. Local terrain and weather can shift visible daylight. The household timezone handles seasonal clock changes. Fixed times in a spring gap advance to the next valid minute. Repeated fixed times use the first occurrence. Solar offsets are elapsed minutes. End times earlier than the start are recalculated for the next day. Equal instants have no duration. Weekday selection belongs to the nominal start day.
+
+Next seven days lists enabled windows by actual local start date, including overnight end dates. Upcoming effective changes reflect priority. A manual override expires at the next effective boundary. Check the forecast after location or seasonal edits, especially if solar times can cross a fixed time.
