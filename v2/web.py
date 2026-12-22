@@ -52,6 +52,7 @@ def cache_review(e,s,row,data):
         except (ValueError,EdgeError,KeyError,TypeError):
             entries.append(dict(name=str(number),playable=False,local=None))
     if digest(data)!=s["review"]:
+        s["areaLayer"]=None
         s["activeIdentity"]=None
     s.update(review=digest(data),playback=lighting.current(e,data),native=entries,
              nativeRaw=data.get("effects"),conflict=not safe(data))
@@ -132,6 +133,12 @@ def view(e,s,user,mode):
                                         s.get("approvedWiring")==s.get("reviewWiring")))
     result.update(settings.info(e,s,user))
     result.update(scheduling.info(e,s,mode))
+    if result["production"]:
+        result["scheduler"]=production.status(e,s,result)
+        if result["liveAccess"] and not s["pending"] and lighting.personal_owner(s) in (None,user):
+            result["areaChanges"]=(lighting.layer(s) or {}).get("areas",{})
+        result["automationStatus"]=result["scheduler"]["health"]
+        result["manual"]=result["scheduler"]["override"]
     if not u["admin"]:
         result["plan"]={k:v for k,v in s["plan"].items() if k!="location"}
     return result
@@ -152,6 +159,8 @@ def command(e,s,b,user,mode):
     u=s["users"][user]
     op=b["op"]
     admin=u["admin"]
+    if op in ("areaPreview","areaApply","areaSave"):
+        return lighting.combined(e,s,b,user,mode)
     if op=="automatic":
         if not admin or mode!="control" or b.get("confirm") is not True:
             abort(403)
@@ -248,7 +257,7 @@ def command(e,s,b,user,mode):
             s["manual"]=e.clock().timestamp()
             e.note(s,"External playback reviewed. Next application boundary retains priority.")
         if changed:
-            s.update(authority=False,held="External change. Check lights and review ownership.")
+            s.update(authority=production.approved(e,s),held="External change. Check lights and review ownership.")
             s["scheduleFault"]=s["held"]
             e.note(s,s["held"])
         cache_review(e,s,row,data)
@@ -387,7 +396,7 @@ def create(engine,mode,*,pi_hosts=None):
                     if not secrets.compare_digest(request.headers.get("X-CSRF",""),csrf):
                         abort(403)
                     if op=="version":
-                        return jsonify(revision=s["revision"])
+                        return jsonify(revision=s["revision"],heartbeat=engine.heartbeat.isoformat() if engine.heartbeat else None)
                     if op=="logout":
                         sessions.pop(sid)
                         response=jsonify({})

@@ -104,3 +104,11 @@ dialog::backdrop{background:#061023c9}
 .bulb-strip button{padding:3px;margin:1px;font-size:.9rem}
 .bulb-strip canvas{display:block;width:16px;height:16px;border:1px solid #8592a3;margin:2px auto}
 .bulb-strip [aria-pressed=true]{outline:2px solid var(--accent);outline-offset:1px}
+
+.areaChoices {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:.4rem}
+.areaChoices label {display:flex;align-items:center;min-height:44px;gap:.5rem;overflow-wrap:anywhere}
+.area .row {flex-wrap:wrap}
+.area .row label {min-width:0;flex:1}
+.area small {overflow-wrap:anywhere}
+.compact {padding:1rem;border:1px solid var(--line);border-radius:1rem;margin-top:1rem}
+.compact p {margin:.4rem 0}

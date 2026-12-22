@@ -1,5 +1,7 @@
 # Trimlight Household for Raspberry Pi 5
 
+**Updating bd1add5?** Use [Scheduling reliability and live areas](#scheduling-reliability-and-live-areas). No new designation, enrollment or routine scheduling confirmation is required.
+
 **Upgrading production from 2c682af?** Follow [Everyday Pi control](#everyday-pi-control). The earlier supervised procedures below are historical or optional diagnostics.
 
 For **a3836bb** use [Scheduling verification upgrade](#scheduling-verification-upgrade). Start with the short supervised test.
@@ -656,3 +658,59 @@ sudo trimlight check && sudo trimlight health
 ```
 
 Compare the release path, household, certificate and remote access again. The earlier version uses the earlier approval workflow. Leave scheduling paused if verification fails.
+
+## Scheduling reliability and live areas
+
+### December 21 findings
+
+The scheduled start c9a0059c57 and interactive On 10d898e1e7 both reached Physical.transition. The minute worker and authenticated HTTP handler use the same serialized engine, household file lock, SQLite transaction handling, approved controller, signed device/update with switchState 1, new HTTPS connection, 12-second request timeout and mode verification. The worker additionally checks the plan, time, isolation, two stable controller reads and freshness. Going directly to a preset also checks for intervening playback changes before preview. On alone resumes playback.
+
+At 17:00 the mode call returned without a reported API rejection. All six reads still showed Off. The preview stage was planned but never transmitted. Four later probes could not verify the intent. At 17:46 the second read showed Manual. The morning start needed no mode change. The capture cannot distinguish delayed or ignored delivery, stale cloud reads or interference near the native 17:00 rule. API acceptance and elapsed milliseconds now appear separately from playback evidence. More polling alone would not guarantee delivery.
+
+Previously, dispatch failure cleared authority, saving also stopped worker ticks, and manual reconciliation left that flag off. That explains the interactive labels and missing Off. The export does not establish exactly how the pending intent was cleared. An intact bound production grant can now survive or recover from that flag loss. Pause and release revoke the grant. Check Home before relying on automation. A previously approved plan may resume on upgrade and apply a boundary crossed during downtime.
+
+The worker decides the current winner at each boundary. A later opposite intent can supersede an unresolved write only with matching authorization and fresh stable evidence. Contradictory evidence blocks unsafe dispatch. Four stable prior-mode recovery pairs over at least three minutes after a mode timeout with no preview retire that start as missed. This never proves that a delayed write cannot arrive. No blind command retries. A verified delayed Manual permits continuation only after rechecking playback and the current winner. Native rules are neither modified nor disabled.
+
+### In-place upgrade
+
+Use a quiet period away from boundaries. Avoid concurrent changes. Download the Pi artifact for this exact commit, unzip on Windows and copy the tar.gz and matching .sha256 to ~/trimlight-inbox. In SSH check the release, counts and pending status. Stop if pending is True or backup fails. Keep the previous release installed.
+
+```sh
+readlink /opt/trimlight-v2/current
+sudo trimlight check && sudo trimlight backup
+```
+
+Set pkg to the downloaded archive filename. Compare the digest with the release report as well as the sidecar.
+
+```sh
+cd ~/trimlight-inbox
+pkg=trimlight-pi-REPLACE_WITH_FIRST_12_COMMIT_CHARACTERS.tar.gz
+dir=$(mktemp -d) &&
+sha256sum -c "$pkg.sha256" &&
+tar xzf "$pkg" -C "$dir" &&
+sudo sh "$dir/${pkg%.tar.gz}/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight health
+```
+
+Confirm the running approved Pi resumed control, the counts match, and both local HTTPS addresses work. For existing Tailscale access run `sudo trimlight remote refresh` and check the remote login. If services remain stopped, stop here and inspect authorization and service health. Do not repeat enrollment. Home separates enabled windows from worker health. A missing heartbeat, missed start or unresolved Off requires checking actual lights. Download safe diagnostics from Settings → Recent activity. A disconnected browser cannot provide live warnings.
+
+### Household check
+
+1. While present, use an existing safe window outside a native boundary if possible. Start Off. Verify actual start and readback. Compare with the next ordinary 17:00 start and 23:00 Off. Keep a manual fallback during validation.
+2. Choose an editable custom color effect. In Home → Quick controls → Individual areas select several areas, add colors or dark bulbs and lengths, then Set selected areas. Inspect the combined frame and budget before Apply combined lighting. Reset individual areas or all, then apply. Save combined preset creates a personal design without changing the source.
+3. Each mapped range starts its sequence anew. Motion, speed and brightness are global. Moving colors can cross boundaries. The known API accepts one pattern, up to 30 segments of up to 60 bulbs each. No independent overlay operation has been verified. The static optimizer checks exact repeating prefixes. Local exceptions may prevent compression. Try a solid base or longer runs. Preview-only designs cannot run physically.
+4. Confirm Home shows an override until the next boundary. Close browsers and verify actual Off and next day's activation. The saved design survives, the temporary adjustment expires. Record discrepancies with time and safe diagnostics.
+
+### Rollback to bd1add5
+
+Pause application schedules explicitly before rollback because the older release can miss Off. Confirm no pending command and keep the new backup. This switches code without restoring an older household.
+
+```sh
+old=/opt/trimlight-v2/releases/bd1add5d6f2cd56d8f3b6b4c4a08e5c38c2b40aa
+sudo trimlight backup && cd "$old" &&
+sudo -u trimlight-v2 ./env/bin/python -E -s -B -m v2.pi check &&
+sudo sh "$old/deploy/pi/install.sh" &&
+sudo trimlight check && sudo trimlight health
+```
+
+Verify release, household, both local addresses and remote login again. Keep a manual Off plan.

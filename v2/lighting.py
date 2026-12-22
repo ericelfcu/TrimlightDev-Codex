@@ -169,4 +169,71 @@ def activate(e,s,b,user,mode):
     if not practice and production:
         from .production import reclaim
         reclaim(e,s,data)
-    return e.dispatch(s,target,native,row,data,identity=None if identity=="off" else identity)
+    if not practice and layer(s) and b.get("adjust") is True and "movement" in b and b["movement"]!=data["currentEffect"]["mode"]:
+        return combined(e,s,dict(op="areaApply",confirm=True,areas=layer(s)["areas"],
+                                  movement=b["movement"],brightness=b.get("brightness"),speed=b.get("speed")),user,mode)
+    return e.dispatch(s,target,native,row,data,identity=None if identity=="off" else identity,
+                      area_layer=layer(s) if b.get("adjust") is True else None)
+
+
+def layer(s):
+    saved=s.get("areaLayer")
+    return saved if saved and saved["review"]==s["review"] else None
+
+
+def combined(e,s,b,user,mode):
+    """Compile a temporary area composition against an immutable playback snapshot."""
+    from .designer import compile_design, design
+    from .production import available
+    from .settings import areas
+    from trimlight_edge import compile_live
+    if (mode!="control" or not available(e,s) or not permitted(s["users"][user]) or
+            s["pending"] or personal_owner(s) not in (None,user)):
+        abort(403)
+    actual=s.get("playback") or {}
+    fx=actual.get("effect")
+    lib.require(s["review"] and actual.get("mode")==1 and fx and fx["category"]==1,
+                "Activate a custom color preset first.")
+    prior=layer(s)
+    base=prior["base"] if prior else fx
+    doc=s["record"]["document"]
+    groups=areas(doc)
+    changes=b["areas"]
+    lib.require(type(changes) is dict and len(changes)<=len(groups) and len(lib.encode(changes))<=65536,"Check selected areas.")
+    moves=lib.number(b["movement"],0,16)
+    edits=[]
+    for key,steps in changes.items():
+        lib.require(key in {str(i) for i in range(len(groups))} and type(steps) is list and
+                    1<=len(steps)<=30,"Choose valid areas and 1–30 colors.")
+        colors=[]
+        for step in steps:
+            lib.require(type(step) is dict and set(step)=={"color","count"} and type(step["color"]) is str,
+                        "Check area colors and lengths.")
+            colors.extend([lib.color(step["color"])]*lib.number(step["count"],1,60))
+        for first,last in groups[int(key)]["ranges"]:
+            for bulb in range(first,last+1):
+                value=f"#{colors[(bulb-first)%len(colors)]:06X}"
+                if edits and edits[-1][1]+1==bulb and edits[-1][2]==value:
+                    edits[-1][1]=bulb
+                else:
+                    edits.append([bulb,bulb,value])
+    sequence=[dict(color="#000000" if p["disable"] else f'#{p["color"]:06X}',count=p["count"])
+              for p in base["pixels"] if p["count"]]
+    draft=dict(whole=True,mode=moves,
+               brightness=fx["brightness"] if b.get("brightness") is None else lib.number(b["brightness"]),
+               speed=fx["speed"] if b.get("speed") is None else lib.number(b["speed"]),
+               areas=[dict(steps=sequence)],overrides=edits)
+    raw,preview=compile_design(doc,draft)
+    if b["op"]=="areaPreview":
+        return preview
+    if b["op"]=="areaSave":
+        return design(e,s,dict(op="create",name=b["name"],draft=draft,shared=False),user)
+    if b["op"]!="areaApply" or b.get("confirm") is not True:
+        abort(403)
+    lib.require(preview["compatible"],preview["reason"])
+    effect=compile_live(raw,lib.zones(doc["zones"])) if changes else dict(base,mode=moves,
+            brightness=fx["brightness"],speed=fx["speed"])
+    row,data=manual_read(e,s)
+    lib.require(current(e,data)==actual,"Playback changed. Refresh before applying areas.")
+    saved=dict(base=base,areas=changes) if changes else None
+    return e.dispatch(s,dict(mode=1,effect=effect),None,row,data,area_layer=saved)

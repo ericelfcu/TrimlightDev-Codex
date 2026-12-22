@@ -111,7 +111,7 @@ class Production(unittest.TestCase):
             raise TimeoutError("never export")
         self.api.preview=Mock(side_effect=lost)
         self.boundary(17)
-        self.assertFalse(self.engine.running)
+        self.assertTrue(self.engine.running)
         production.maintain(self.engine)
         self.login("control")
         self.assertTrue(self.state["authority"])
@@ -126,7 +126,8 @@ class Production(unittest.TestCase):
         production.maintain(self.engine)
         self.login("control")
         self.assertTrue(self.state["pending"])
-        self.assertFalse(self.state["authority"])
+        self.assertTrue(self.state["authority"])
+        self.assertTrue(self.state["pending"])
         self.api.mode.assert_called_once()
         self.assertFalse(self.api.writes)
 
@@ -160,7 +161,9 @@ class Production(unittest.TestCase):
         self.api.data["currentEffect"]["brightness"]-=1
         production.maintain(self.engine)
         self.engine.tick()
-        self.assertFalse(self.engine.running)
+        self.assertTrue(self.engine.running)
+        self.login("control")
+        self.assertTrue(self.state["pending"])
         self.assertEqual(self.api.writes,[("mode",1)])
 
     def test_active_definition_and_unrelated_edits(self):
@@ -254,3 +257,178 @@ class Production(unittest.TestCase):
         self.step("plan",plan=self.plan)
         self.assertTrue(self.state["manual"])
         self.assertEqual(len(self.api.writes),3)
+
+    def test_december_21_production_sequence(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from v2.engine import UTC
+        def at(h,m=0,day=21):
+            self.now=datetime(2026,12,day,h,m,tzinfo=ZoneInfo("America/Chicago")).astimezone(UTC)
+        at(6,50)
+        with self.engine.session() as s:
+            s["cursor"]=self.now.timestamp()
+            self.engine.save(s)
+        self.login("control")
+        self.step("switch",target=1,confirm=True)
+        self.plan["zone"]="America/Chicago"
+        self.plan["rules"].append(dict(self.plan["rules"][0],start="06:53",end="06:55"))
+        self.step("plan",plan=self.plan,automatic=True)
+        self.api.log.clear()
+        at(6,53)
+        self.engine.tick()
+        at(6,55)
+        self.engine.tick()
+        self.assertEqual([x[0] for x in self.api.writes],["preview","mode"])
+        self.login("control")
+        at(9,10)
+        self.step("activate",identity=self.ids["Nebraska"],confirm=True)
+        at(9,12)
+        self.step("switch",target=0,confirm=True)
+        self.step("plan",plan=self.plan)
+        mode=self.api.mode
+        self.api.mode=Mock()
+        self.api.log.clear()
+        at(17)
+        self.engine.tick()
+        for minute in (1,3,5,7):
+            at(17,minute)
+            production.maintain(self.engine)
+            self.engine.tick()
+        self.api.mode.assert_called_once()
+        self.assertFalse(self.api.writes)
+        self.api.mode=mode
+        self.login("control")
+        self.assertTrue(self.state["authority"])
+        self.assertFalse(self.state["pending"])
+        self.assertIn("unchanged prior mode",str(self.state["history"]))
+        at(17,46)
+        self.step("switch",target=1,confirm=True)
+        self.step("activate",identity=self.ids["Nebraska"],confirm=True)
+        self.step("activate",adjust=True,brightness=120,confirm=True)
+        self.step("activate",adjust=True,movement=5,speed=60,confirm=True)
+        self.assertTrue(self.state["manual"])
+        self.assertIn("Manual override",str(self.state["diagnostics"]))
+        self.engine=Engine(self.engine.root,self.device,lambda:self.now)
+        production.maintain(self.engine,True)
+        at(23)
+        self.engine.tick()
+        self.assertEqual(self.api.writes[-1],("mode",0))
+        at(6,53,22)
+        self.engine.tick()
+        self.assertEqual([x[0] for x in self.api.writes[-2:]],["mode","preview"])
+        self.assertEqual(self.original["daily"],self.api.data["daily"])
+
+    def area_preview(self,areas,movement=0):
+        res=self.post("areaPreview",areas=areas,movement=movement,revision=self.state["revision"])
+        self.assertEqual(res.status_code,200,res.get_json())
+        return res.get_json()
+
+    def test_family_areas_exact_multi_reset_save_and_expiry(self):
+        self.step("automatic",confirm=True)
+        self.boundary(17)
+        self.login("control","sam")
+        native=self.state["native"][0]["scheduleID"]
+        self.step("activate",identity=native,confirm=True)
+        doc=deepcopy(self.state["record"]["document"])
+        first=[dict(count=3,color="#ff0000"),dict(count=2,color="#000000")]
+        patches={"0":first,"1":[dict(count=1,color="#0000ff")]}
+        frame=self.area_preview(patches)
+        self.assertTrue(frame["compatible"])
+        zones=doc["zones"]
+        expected=[0x123456]*387
+        for i in range(zones[0]["Count"]):
+            expected[i]=0xff0000 if i%5<3 else 0
+        for i in range(zones[1]["Start"]-1,zones[1]["End"]):
+            expected[i]=255
+        self.assertEqual(frame["baseFrame"],expected)
+        self.step("areaApply",areas=patches,movement=0,confirm=True)
+        self.assertTrue(self.state["authority"])
+        self.assertTrue(self.state["manual"])
+        self.assertEqual(self.state["areaChanges"],patches)
+        from v2.designer import decode_static
+        self.assertEqual(decode_static(self.api.data["currentEffect"],387),expected)
+        self.step("areaSave",areas=patches,movement=0,name="Peaks")
+        self.assertIn("Peaks",self.state["record"]["document"]["presets"])
+        self.step("areaApply",areas={"1":patches["1"]},movement=1,confirm=True)
+        self.assertEqual(self.api.data["currentEffect"]["mode"],1)
+        self.assertEqual(self.api.data["currentEffect"]["pixels"][0]["color"],0x123456)
+        self.step("areaApply",areas={},movement=0,confirm=True)
+        self.assertEqual(self.state["areaChanges"],{})
+        self.assertEqual(self.api.data["currentEffect"]["pixels"][0]["color"],0x123456)
+        self.step("areaApply",areas=patches,movement=0,confirm=True)
+        self.boundary(23)
+        self.login("control","sam")
+        self.assertEqual(self.state["areaChanges"],{})
+        self.assertEqual(self.api.data["switchState"],0)
+        self.assertEqual(self.api.data["effects"],self.original["effects"])
+        self.assertEqual(self.state["record"]["document"]["presets"]["CandyCane"],doc["presets"]["CandyCane"])
+
+    def test_complex_candycane_no_approximation(self):
+        self.step("activate",identity=self.ids["CandyCane"],confirm=True)
+        self.api.log.clear()
+        patches={str(i):[dict(count=1,color="#000000"),dict(count=1,color="#00ffff")] for i in (0,1,2,17)}
+        result=self.area_preview(patches)
+        self.assertGreater(result["segments"],30)
+        self.assertFalse(result["compatible"])
+        self.step("areaApply",400,areas=patches,movement=0,confirm=True)
+        self.step("areaSave",areas=patches,movement=0,name="Preview peaks")
+        self.assertIn(self.state["record"]["identities"]["Preview peaks"],self.state["simulationOnly"])
+        self.assertFalse(self.api.writes)
+        self.step("areaApply",403,areas={},movement=0,confirm=False)
+        self.step("areaApply",400,areas={"-1":patches["17"]},movement=0,confirm=True)
+        self.login("observe")
+        self.step("areaApply",403,areas={},movement=0,confirm=True)
+
+    def test_boundary_reassesses_unresolved_manual(self):
+        self.step("automatic",confirm=True)
+        self.boundary(17)
+        self.login("control")
+        self.api.preview=Mock(side_effect=TimeoutError())
+        self.step("activate",identity=self.ids["Nebraska"],confirm=True)
+        self.assertTrue(self.state["pending"])
+        self.assertTrue(self.state["scheduler"]["authorized"])
+        self.assertNotEqual(self.state["scheduler"]["health"],"Active")
+        self.boundary(23)
+        self.api.preview.assert_called_once()
+        self.assertEqual(self.api.writes[-1],("mode",0))
+        self.login("control")
+        self.assertEqual(self.state["scheduler"]["health"],"Active")
+        self.assertFalse(self.state["pending"])
+
+    def test_grant_after_reconcile_and_explicit_pause(self):
+        self.step("automatic",confirm=True)
+        self.api.mode=Mock(side_effect=TimeoutError())
+        self.boundary(17)
+        self.login("control")
+        self.step("review")
+        self.step("reconcile",confirm=True)
+        self.assertTrue(self.state["authority"])
+        # bd1add5 reconciled playback but dropped only the run flag.
+        with self.engine.session() as s:
+            s["authority"]=False
+            self.engine.save(s)
+        self.engine=Engine(self.engine.root,self.device,lambda:self.now)
+        self.assertTrue(self.engine.running)
+        self.login("control")
+        self.step("pause")
+        self.engine=Engine(self.engine.root,self.device,lambda:self.now)
+        self.boundary(23)
+        self.assertFalse(self.engine.running)
+        self.login("control")
+        self.assertFalse(self.state["scheduler"]["authorized"])
+
+    def test_heartbeat_and_safe_diagnostics(self):
+        self.step("automatic",confirm=True)
+        self.boundary(17)
+        self.login("control")
+        self.step("activate",identity=self.ids["Nebraska"],confirm=True)
+        info=self.state["scheduler"]
+        self.assertEqual(info["health"],"Active")
+        self.assertEqual(info["enabled"],1)
+        self.assertEqual(info["overrideUntil"],self.state["next"]["time"])
+        self.assertEqual(info["next"]["action"],"Off")
+        self.assertIn("API accepted",str(self.state["diagnostics"]))
+        self.assertNotIn("mock-device",str(info))
+        self.now+=timedelta(minutes=3)
+        self.login("control")
+        self.assertEqual(self.state["scheduler"]["health"],"Worker heartbeat missing")

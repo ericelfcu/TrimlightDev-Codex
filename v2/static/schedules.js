@@ -14,6 +14,16 @@ function scheduleBoundary(rule,key) {
 }
 
 function scheduleSummary(parent) {
+  if(state.scheduler){
+    const s=state.scheduler;
+    el(parent,"strong","Scheduling · "+s.health+" · "+s.enabled+" enabled");
+    note(parent,s.winner?"Current window · "+(state.activeWindow||title(state.currentRule)):"No current window");
+    if(s.next)note(parent,"Next "+(s.health==="Active"?"":"planned ")+(state.next.identity==="off"?"Off":title(state.next.identity))+" · "+formatTime(s.next.time));
+    else note(parent,"No upcoming change in the forecast");
+    if(s.override)note(parent,"Manual override"+(s.overrideUntil?" until "+formatTime(s.overrideUntil):" · no upcoming boundary"));
+    if(s.pending)note(parent,"Unconfirmed "+s.pending.toLowerCase()+" command. Check the lights.");
+    return;
+  }
   if(state.authority){
     note(parent,"Current schedule · "+(state.activeWindow||title(state.currentRule))+(state.manual?" · overridden":""));
   }
@@ -186,7 +196,7 @@ function schedules(){
   const total=rules.filter(r=>r.enabled).length;
   const card=panel(root,"App automation");
   const heading=row(card);
-  el(heading,"span",state.ownership==="Recovery Required"?"Recovery Required":state.authority?"Running":"Paused",state.authority?"schedule-badge active":"schedule-badge");
+  el(heading,"span",state.scheduler?.health??(state.ownership==="Recovery Required"?"Recovery Required":state.authority?"Running":"Paused"),(state.scheduler?state.scheduler.health==="Active":state.authority)?"schedule-badge active":"schedule-badge");
   el(heading,"span",total+" of "+rules.length+(rules.length===1?" schedule enabled":" schedules enabled"));
   scheduleSummary(card);
   primaryControls(card,total);

@@ -422,7 +422,7 @@ function settings(){
         if(confirm("Release app scheduling to Native Timer? Lights may change immediately. Activating a preset can reclaim the current plan."))return send("returnTimer",{confirm:true});
       });
       btn(log,"Download safe diagnostics",()=>{
-        const data={status:state.connection,events:state.diagnostics};
+        const data={status:state.connection,scheduler:state.scheduler,events:state.diagnostics};
         const a=el(log,"a","");a.download="lighting-diagnostics.json";
         a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
         a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);

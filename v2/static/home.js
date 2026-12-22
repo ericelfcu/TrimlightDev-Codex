@@ -133,7 +133,10 @@ function render(target){
   const views={Home:home,Presets:library,Create:designer,Schedules:schedules,Settings:settings};
   for(const name of Object.keys(views))btn(nav,name,()=>render(name)).setAttribute("aria-current",String(name===page));
   if(state.production){
-    if(state.connection==="Recovering")note(main,"Recovering · checking the lights. Do not repeat the command.");
+    if(state.scheduler?.health==="Missed action")note(main,"Scheduled start missed. Select a preset to turn on now. The next scheduled change remains authorized.");
+    else if(state.scheduler?.health==="Worker heartbeat missing")note(main,"Schedule worker not responding. Check lights and Pi service.");
+    else if(state.connection==="Recovering")note(main,"Recovering · checking the lights. Do not repeat the command.");
+    else if(state.scheduleFault?.includes("Off"))note(main,"Scheduled Off unconfirmed. Check the lights now and review in Settings.");
     else if(state.pending||state.scheduleFault)note(main,state.admin?"Action required · check lights and review in Settings.":"Administrator action required.");
     else if(state.connection!=="Connected")note(main,state.connection+" · check actual lighting.");
   }else{
@@ -358,6 +361,86 @@ function patternView(parent,effect,name){
     (motion?" · speed "+effect.speed+" · illustrative motion":""));
 }
 
+function liveAreas(parent,fx){
+  const box=el(parent,"details","","area");el(box,"summary","Individual areas");
+  const groups=zones(), choices=el(box,"div","","areaChoices");
+  const checks=groups.map(g=>field(choices,g.name,false,"checkbox"));
+  const sequence=el(box,"div"), steps=[];
+  const movement=select(box,"Shared movement",motions.map((name,i)=>[i,name]),fx.mode);
+  note(box,"Each range repeats the selected colors. Movement, speed and brightness apply to the whole house. Moving patterns can cross area boundaries.");
+  const changes=structuredClone(state.areaChanges||{}), edits=el(box,"div");
+  const display=el(box,"div"), message=note(box,"");
+  message.setAttribute("role","status");
+  let serial=0, delay, stop=()=>{};
+  const body=()=>({movement:+movement.value,areas:changes});
+  const stage=btn(box,"Set selected areas",()=>{
+    const pattern=steps.map(x=>({color:x.color.value,count:+x.count.value}));
+    if(!checks.some(c=>c.checked))throw Error("Select at least one area.");
+    if(!pattern.length||steps.some(x=>!x.count.reportValidity()))throw Error("Use 1–60 bulbs per color.");
+    checks.forEach((c,i)=>{if(c.checked)changes[i]=pattern;c.checked=false;});
+    redraw();
+  });
+  const actions=row(box);
+  const apply=btn(actions,"Apply combined lighting",async()=>{
+    await send("areaApply",{...body(),confirm:true},"Home");
+    const area=main.querySelector("details.area");if(area)area.open=true;
+  },"accent");
+  const save=btn(actions,"Save combined preset",()=>{
+    const name=prompt("Name for the new personal preset");
+    if(name)return send("areaSave",{...body(),name},"Presets");
+  });
+  btn(actions,"Reset all areas",()=>{
+    for(const k of Object.keys(changes))delete changes[k];
+    checks.forEach(c=>c.checked=false);redraw();
+  });
+  const input=row(sequence);
+  function add(value){
+    if(steps.length>=30)throw Error("Use up to 30 colors.");
+    const line=row(input), color=field(line,"Color",value,"color"),count=field(line,"Bulbs",1,"number");
+    count.min=1;count.max=60;count.required=true;
+    const pair={color,count};steps.push(pair);
+    btn(line,"Remove",()=>{steps.splice(steps.indexOf(pair),1);line.remove();dirty();});
+    color.oninput=count.oninput=dirty;
+  }
+  add("#ffffff");
+  btn(sequence,"Add color",()=>{add("#ff0000");dirty();});
+  btn(sequence,"Add dark bulbs",()=>{add("#000000");dirty();});
+  function dirty(){
+    ++serial;clearTimeout(delay);apply.disabled=save.disabled=true;
+    message.textContent="Choose areas and tap Set selected areas to update the preview.";
+  }
+  checks.forEach(c=>c.onchange=dirty);
+  movement.onchange=()=>checks.some(c=>c.checked)?dirty():redraw();
+  function redraw(){
+    const n=++serial;stop();clearTimeout(delay);
+    edits.replaceChildren();display.replaceChildren();
+    for(const [id,values] of Object.entries(changes)){
+      const line=row(edits);
+      el(line,"strong",groups[+id].name);
+      el(line,"small",values.map(x=>(x.color==="#000000"?"Dark":x.color)+" × "+x.count).join(" · "));
+      btn(line,"Reset "+groups[+id].name,()=>{delete changes[id];checks.forEach(c=>c.checked=false);redraw();});
+    }
+    apply.disabled=save.disabled=true;
+    message.textContent="Checking combined lighting…";
+    delay=setTimeout(async()=>{
+      try{
+        const data=await request({op:"areaPreview",...body()});
+        if(n!==serial||!box.isConnected)return;
+        const canvas=el(display,"canvas");canvas.setAttribute("aria-label","Combined lighting preview");
+        const paint=()=>{stop();stop=animate(canvas,matchMedia("(prefers-reduced-motion: reduce)").matches?
+          {...data,motion:0}:data,data.speed);};
+        photoChoice(display,paint);paint();
+        message.textContent=data.segments+" of 30 segments · "+(data.compatible?
+          "Ready to apply. Scheduled changes replace these overrides.":
+          "Preview only. "+data.reason+" Try static movement, a solid base or longer color runs. You can save this as a preview-only design.");
+        apply.disabled=!data.compatible;save.disabled=false;
+      }catch(err){if(n===serial)message.textContent=err.message;}
+    },180);
+  }
+  box.ontoggle=()=>{if(box.open)redraw();else{++serial;stop();clearTimeout(delay);}};
+  registerCleanup(()=>{++serial;clearTimeout(delay);stop();});
+}
+
 function quick(parent,a){
   const p=panel(parent,"Quick controls");
   const choices=[...identities().map(([name,id])=>[id,name]),
@@ -437,7 +520,8 @@ function quick(parent,a){
       if(name)return send("create",{playback:true,name,shared:false});
     });
   }else note(p,"Activate a preset to adjust its current lighting.");
-  if(a.mode===0||a.effect?.category===1&&!a.effect.mode)areaControl(p,a);
+  if(a.mode===1&&!a.personal&&!a.unknown&&a.effect?.category===1)liveAreas(p,a.effect);
+  else if(a.mode===0)areaControl(p,a);
   else note(p,"Turn off or select a static pattern before changing an individual area.");
 }
 
@@ -448,8 +532,9 @@ function followHousehold(){
     if(checking||!ready())return;
     checking=true;
     try{
-      const {revision}=await request({op:"version"});
-      if(!ready()||revision===state.revision)return;
+      const {revision,heartbeat}=await request({op:"version"});
+      if(!ready()||revision===state.revision&&(!state.scheduler||
+         heartbeat===state.scheduler.heartbeat&&(!heartbeat||Date.now()-Date.parse(heartbeat)<125000)))return;
       const original=state;
       const [next,key]=await request({op:"state"});
       if(!ready()||original!==state)return;

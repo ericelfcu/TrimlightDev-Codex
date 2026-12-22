@@ -139,6 +139,7 @@ def change_areas(s, body):
         return [i for i,b in enumerate(new_bulbs) if b<=bulbs]
 
     if changed:
+        s["areaLayer"]=None
         for draft in tracks.values():
             if draft["whole"]:
                 continue

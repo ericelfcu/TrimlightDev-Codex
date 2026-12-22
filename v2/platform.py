@@ -87,7 +87,10 @@ class Physical(Controller):
         guard=settings(data)
         expected=state_hash(dict(data,switchState=mode))
         try:
+            sent=time.monotonic()
             self.api.mode(device,mode)
+            # EdgeAPI only returns after HTTP 200 and an integer API code of 0.
+            log(f"ACT-02 mode {mode} · API accepted · {int((time.monotonic()-sent)*1000)} ms · playback unverified")
         except Exception as exc:
             rejected=isinstance(exc,EdgeError) and str(exc).startswith(("Cloud rejected request (code ","Authentication failed."))
             why=("Request rejected" if rejected else "Request not dispatched" if isinstance(exc,BeforeDispatch)

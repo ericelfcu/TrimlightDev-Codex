@@ -245,6 +245,7 @@ def serve(root,mode):
                 current=int(engine.clock().timestamp()//60)
                 if mode=="control" and current!=minute:
                     from .production import maintain
+                    engine.heartbeat=engine.clock()
                     maintain(engine, startup=minute is None)
                     if engine.running:
                         engine.tick()

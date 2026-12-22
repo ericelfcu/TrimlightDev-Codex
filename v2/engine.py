@@ -104,9 +104,18 @@ class Engine:
                 os.name != "nt" and (self.root.stat().st_uid != os.getuid() or self.root.stat().st_mode & 0o077)):
             raise PermissionError("Use a private data folder")
         self.controller, self.clock, self.pause = controller, clock, pause
+        self.heartbeat=None
         self.trial_deadline=None
         self.lock = threading.RLock()
         with self.session() as s:
+            from .production import approved
+            # Legacy ACT failures and manual reconciliation dropped the run flag
+            # but retained the bound grant. Explicit pause/release revokes it.
+            if (not s["authority"] and approved(self,s) and
+                    (s.get("pending") or s.get("review")) and not s.get("fallback")):
+                s.update(authority=True)
+                self.note(s,"Recovered previously approved schedule authority")
+                self.save(s)
             self.running = s["authority"]
             if s.get("trial") and s["authority"]:
                 message="Supervised test interrupted. Check lights. Automatic Off cancelled."
@@ -114,7 +123,7 @@ class Engine:
                 self.note(s,message)
                 self.save(s)
             if s["authority"] and not (getattr(controller,"automation_allowed", False) or
-                    pi_enabled(controller) and s.get("piApproval")==binding(s) and s["review"]
+                    pi_enabled(controller) and s.get("piApproval")==binding(s) and (s["review"] or approved(self,s))
                     and (s.get("piManaged") or s.get("isolation") and s.get("hostApproval")) and s["plan"]["owner"]=="dashboard"):
                 s.update(authority=False,held="Physical automation is locked. No schedules will run.")
                 self.note(s,s["held"])
@@ -123,7 +132,7 @@ class Engine:
                 s.update(authority=False,held="Unresolved native timer change. Review before recovery.")
                 self.save(s)
             if s.get("pending"):
-                s["authority"]=False
+                s["authority"]=approved(self,s)
                 if s["pending"].get("when") and s["pending"].get("target",{}).get("mode")==0:
                     s["scheduleFault"]="Scheduled Off interrupted. Check lights and reconcile."
                 self.note(s, "Interrupted command. Review playback before continuing.")
@@ -218,7 +227,7 @@ class Engine:
         self.note(s, "Scheduling ownership accepted")
         self.save(s)
 
-    def dispatch(self, s, target, native, row, data, when=None, identity=None):
+    def dispatch(self, s, target, native, row, data, when=None, identity=None, area_layer=None):
         from .platform import manual_state, wiring, ModeUnconfirmed
         physical = getattr(self.controller, "manual_only", False)
         primary = physical and s["authority"] and bool(s.get("isolation"))
@@ -267,7 +276,7 @@ class Engine:
                 owner = s["owners"][identity]
             elif not identity and not when:
                 owner = personal_owner(s)
-        from .production import begin, trace
+        from .production import begin, trace, approved
         if physical:
             if not when:
                 begin(self,s,"Manual override" if s["authority"] else "Interactive action")
@@ -305,7 +314,7 @@ class Engine:
                     or any(result.get(k) != data.get(k) for k in ("effects","ports","daily","calendar","ic","colorOrder"))):
                 raise ValueError()
         except Exception as problem:
-            s.update(authority=False, held="Outcome uncertain. Inspect controller and reconcile before resuming.")
+            s.update(authority=approved(self,s), held="Outcome uncertain. Inspect controller and reconcile before resuming.")
             if physical:
                 s.update(review=None, playback=None, activeIdentity=None)
                 if isinstance(problem, ActivationError):
@@ -321,19 +330,22 @@ class Engine:
                 s["scheduleFault"]=("Scheduled Off unconfirmed. Check the lights. " if target["mode"]==0 else "Scheduled playback unconfirmed. ")+s["held"]
             if physical:
                 trace(self,s,s["held"] if isinstance(problem,ActivationError) else "Readback mismatch")
+                s["connection"]="Action required"
                 if s["pending"] and s.get("automatic") and when:
                     if isinstance(problem,ModeUnconfirmed) or (
                             isinstance(problem,ActivationError) and str(problem).startswith(("[ACT-02","[ACT-05","[ACT-06"))):
                         s["connection"]="Recovering"
                     else:
                         s["pending"]["requireReview"]=True
-                s["connection"]="Action required"
             else:
                 self.note(s,s["held"])
             self.save(s)
             return False
+        s["areaLayer"]=dict(area_layer,review=digest(result)) if area_layer else None
         s.update(pending=None, playbackOwner=owner, review=digest(result), playback=self.current(result),
                  activeIdentity=identity if target["mode"] == 1 else None)
+        if s["authority"] and s.get("automatic"):
+            s.update(scheduleFault=None,held=None)
         if when:
             s["manual"] = None
             if s.get("trial"):
@@ -362,7 +374,10 @@ class Engine:
         self.note(s, "Reviewed matching playback" if matched else "Administrator accepted different playback")
         if matched:
             s["playbackOwner"] = s["pending"].get("owner")
-        s.update(pending=None, authority=False, connection="Connected",scheduleFault=None, activeIdentity=None, held="Scheduling paused. Review ownership.")
+        from .production import approved
+        keep=approved(self,s)
+        s.update(pending=None, authority=keep, connection="Connected",scheduleFault=None,
+                 activeIdentity=None, held=None if keep else "Scheduling paused. Review ownership.")
         self.save(s)
 
     def trial_valid(self,s,stamp):
@@ -371,12 +386,15 @@ class Engine:
 
     def tick(self):
         with self.session() as s:
-            if (not s["authority"] or s["pending"] or not getattr(self.controller, "writable", True)
+            self.heartbeat=self.clock()
+            if (not s["authority"] or not getattr(self.controller, "writable", True)
                     or not (getattr(self.controller, "automation_allowed", False) or pi_enabled(self.controller))):
                 return
             if s.get("automatic") and not s.get("trial") and pi_enabled(self.controller):
                 from .production import run
                 return run(self,s)
+            if s["pending"]:
+                return
             instant = self.clock()
             last = datetime.fromtimestamp(s["cursor"], UTC)
             if instant < last:
