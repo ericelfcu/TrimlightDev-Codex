@@ -17,7 +17,9 @@ function scheduleSummary(parent) {
   if(state.scheduler){
     const s=state.scheduler;
     el(parent,"strong","Scheduling · "+s.health+" · "+s.enabled+" enabled");
-    note(parent,s.winner?"Current window · "+(state.activeWindow||title(state.currentRule)):"No current window");
+    const windowRule=s.winner&&state.plan.rules[s.winner.number-1];
+    note(parent,windowRule?(s.authorized?"Current window · ":"Planned window · ")+
+      (windowRule.name||title(windowRule.identity)):"No current window");
     if(s.next)note(parent,"Next "+(s.health==="Active"?"":"planned ")+(state.next.identity==="off"?"Off":title(state.next.identity))+" · "+formatTime(s.next.time));
     else note(parent,"No upcoming change in the forecast");
     if(s.override)note(parent,"Manual override"+(s.overrideUntil?" until "+formatTime(s.overrideUntil):" · no upcoming boundary"));
