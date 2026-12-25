@@ -27,3 +27,20 @@ For static alternatives run `collection --static` followed by `collection --stat
 ## New collections
 
 Copy christmas.json and change the category, names, groups and presets. Use JSON only, up to 64 KiB, version 1, explicit total zones and bulbs, up to 32 named groups of one-based physical zone numbers and up to 32 shared presets per batch. Groups can overlap in the catalog. Each preset must cover every physical zone once. Each zone must match one logical area by exact range. Choose Static, Stars or Breath, whole percentages and lists of [color, run length] with 1–60 bulbs per step. The importer rejects extra fields, duplicate JSON keys, ambiguous assignments and incompatible frames. Reuse the same trusted Python tool, changing only the JSON filename in the shell function. Never execute code supplied as collection data.
+
+## Align the original five Christmas designs in place
+
+Install the alignment-capable Pi release first. Use the matching seasonal_import.py and unchanged christmas.json. Back up before upgrading and verify the installed release and household health. Choose a quiet time with no pending commands. In the same Bash session as the collection function above, use these **instead of** the normal creation commands.
+
+```bash
+collection --align-christmas
+# Check all 18 physical zone names, ranges, counts, colors and schedule references.
+collection --align-christmas --apply CODE
+sudo trimlight check && sudo trimlight health
+```
+
+Use the preview code for CODE. This update requires the original five shared presets and matching shortcuts. If a preset was changed or removed the update stops. It never recreates a missing preset. The tool validates all bulbs against the installed layout, checks the actual wire encoding and writes a verified backup before updating. It does not send commands. Current playback can continue until the next normal activation. Scheduling remains authorized as before. Refresh open browsers. Older releases cannot read aligned drafts, so do not downgrade with these drafts present.
+
+In Create or Edit, choose Custom Areas and set Pattern alignment for each group. Continuous runs through selected bulbs. Restart at each zone starts the sequence at each physical zone boundary. Alternate by zone uses one palette entry per selected physical zone in ascending number order, skipping unselected zones. It keeps lengths and bulb offsets for switching back but ignores them when alternating. Individual bulb overrides still take precedence. Older drafts with range resets retain that behavior until changed. Alignment governs the base frame. Moving effects can change the visible colors.
+
+For the reference counts, the first three designs each require 14 segments, Jewel Box 9 and Silent Night 8. The original continuous frames contain interior changes but no isolated single-bulb RGB reversals on the reference layout. For a persistent stray light, record the zone, bulb number and whether the discrepancy appears in the still preview or only during motion. Avoid adjusting wiring or mapping to compensate without evidence.

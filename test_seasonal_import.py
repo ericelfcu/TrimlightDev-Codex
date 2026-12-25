@@ -101,3 +101,72 @@ class SeasonalTests(unittest.TestCase):
         with self.assertRaisesRegex(imp.lib.LibraryError, "segments"):
             imp.plan(self.old, self.pack)
         self.assertEqual(pi.read_state(self.root)["revision"], 0)
+
+    def test_christmas_update_all_bulbs_and_schedule(self):
+        from v2.scheduling import target_for
+        original = imp.plan(self.old, self.pack)
+        key = original["record"]["identities"]["Midnight Snowfall"]
+        original["users"]["test"]["favorites"].append(key)
+        original["owners"][key] = "test"
+        original["plan"]["rules"][0]["identity"] = key
+        original["piApproval"] = binding(original)
+        with closing(sqlite3.connect(self.root/"edge"/"household.sqlite")) as db, db:
+            db.execute("UPDATE household SET body=?", (imp.lib.encode(original).decode(),))
+        token = imp.run(self.root, self.pack, align=True)
+        self.assertEqual(pi.read_state(self.root), original)
+        imp.run(self.root, self.pack, align=True, apply=token)
+        updated = pi.read_state(self.root)
+        self.assertEqual(updated["record"]["identities"], original["record"]["identities"])
+        for field in original.keys() - {"record","designs","revision"}:
+            self.assertEqual(original[field], updated[field])
+        backup, = (self.root/"snapshots").glob("*.json")
+        self.assertEqual(archives.read_archive(backup, False), original)
+        self.assertEqual(imp.plan(updated, self.pack, align=True), updated)
+        layout = imp.lib.zones(updated["record"]["document"]["zones"])
+        for item, count in zip(self.pack["presets"], (14,14,14,9,8)):
+            name = item["name"]
+            identity = updated["record"]["identities"][name]
+            target, _ = target_for(updated, dict(identity=identity), {}, False)
+            wire = target["effect"]
+            self.assertEqual(len(wire["pixels"]), count)
+            before = original["record"]["document"]["presets"][name]
+            after = updated["record"]["document"]["presets"][name]
+            for field in ("Mode","Speed","Brightness","Category"):
+                self.assertEqual(before[field], after[field])
+            expected = [None]*387
+            for group, steps in item["areas"].items():
+                for i, zone in enumerate(self.pack["groups"][group]):
+                    z = layout[zone-1]
+                    rgb = int(steps[i % len(steps)][0][1:],16)
+                    expected[z["Start"]-1:z["End"]] = [rgb]*z["Count"]
+            self.assertEqual(imp.designer.decode_static(dict(wire,mode=0),387), expected)
+            preview = imp.designer.preview_data(updated,name)
+            self.assertEqual(preview["baseFrame"], expected)
+            self.assertEqual(preview["frame"],[imp.designer.scale(c,wire["brightness"]) for c in expected])
+        original["designs"][key]["speed"] += 1
+        with self.assertRaises(imp.lib.LibraryError):
+            imp.plan(original, self.pack, align=True)
+        with self.assertRaises(imp.lib.LibraryError):
+            imp.plan(self.old, self.pack, align=True)
+
+    def test_mixed_alignment_uses_physical_not_logical_ranges(self):
+        doc = imp.lib.samples()
+        layout = imp.lib.zones(doc["zones"])
+        groups = imp.lib.initial_groups(layout)
+        groups[0]["ranges"] = [[1,49]]
+        groups.pop(1)
+        doc.update(version=2, groups=groups, motions={})
+        steps = [dict(color="#FF0000",count=3),dict(color="#0000FF",count=3)]
+        draft = dict(whole=False,brightness=255,speed=20,mode=0,continuous=True,areas=[
+            dict(groups=[0],alignment="restart",steps=steps),
+            dict(groups=[3,1],alignment="alternate",steps=steps),
+            dict(groups=[2,4],alignment="continuous",steps=steps)])
+        frame = imp.designer.compile_design(doc,draft)[1]["baseFrame"]
+        red, blue = 0xff0000, 255
+        self.assertEqual(frame[20:24],[red,red,red,blue])
+        self.assertEqual(frame[49:65],[red]*16)
+        self.assertEqual(frame[95:139],[blue]*44)
+        self.assertEqual(frame[65:95]+frame[139:163],([red]*3+[blue]*3)*9)
+        draft["areas"][0]["alignment"]="invalid"
+        with self.assertRaises(imp.lib.LibraryError):
+            imp.designer.compile_design(doc,draft)

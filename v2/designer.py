@@ -106,7 +106,7 @@ def compile_design(doc, draft, *, legacy=False):
     lib.require(type(offset) is int and 0 <= offset < size and type(continuous) is bool and
                 isinstance(edits,list) and len(edits)<=size, "Check offset and bulb edits.")
     for area in rows:
-        lib.require(isinstance(area, dict) and area.keys() <= {"name","groups","steps","mode","speed","offset"},
+        lib.require(isinstance(area, dict) and area.keys() <= {"name","groups","steps","mode","speed","offset","alignment"},
                     "Check group name, areas and colors.")
         if "name" in area:
             lib.label(area["name"])
@@ -129,6 +129,9 @@ def compile_design(doc, draft, *, legacy=False):
         lib.require(type(local) is int and 0<=local<size,"Check the group offset.")
         shift = (offset+local) % len(sequence)
         sequence = sequence[-shift:] + sequence[:-shift]
+        alignment = area.get("alignment", "continuous" if continuous else "range")
+        lib.require("alignment" not in area or (not whole and alignment in
+                    ("continuous", "restart", "alternate")), "Check pattern alignment.")
         if whole:
             frame = [sequence[i % len(sequence)] for i in range(size)]
             continue
@@ -146,9 +149,24 @@ def compile_design(doc, draft, *, legacy=False):
                 if independent:
                     tracks.append(dict(start=start, end=end, mode=lib.number(area.get("mode"),0,16),
                                        speed=lib.number(area.get("speed"))))
-        if continuous:
+        if alignment == "continuous":
             for n,i in enumerate(sorted(positions)):
                 frame[i] = sequence[n % len(sequence)]
+        elif alignment in ("restart", "alternate"):
+            # Logical selections may combine or split physical zones. Phase follows
+            # physical numbering, regardless of the order of the selection.
+            selected = set(positions)
+            palette = [lib.color(step["color"]) for step in steps]
+            ordinal = 0
+            for zone in layout:
+                start = zone["Start"] - 1
+                hits = selected.intersection(range(start, zone["End"]))
+                if not hits:
+                    continue
+                for i in hits:
+                    frame[i] = (palette[ordinal % len(palette)] if alignment == "alternate"
+                                else sequence[(i-start) % len(sequence)])
+                ordinal += 1
     touched = set()
     for entry in edits:
         lib.require(type(entry) is list and len(entry)==3, "Use start, end and color.")

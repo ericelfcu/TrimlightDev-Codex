@@ -21,7 +21,11 @@ def percent(n):
     return (255*n + 50)//100
 
 
-def plan(original, pack, static=False):
+def plan(original, pack, static=False, align=False):
+    if align:
+        require(not static and lib.revision(pack) ==
+                "466b50a8aeeb421493dd28a9256a7f3b6f4e85473813c4a33e21e60240ff7651",
+                "Use the original Christmas collection for the alignment update.")
     require(type(pack) is dict and set(pack) == {
         "version", "category", "zones", "bulbs", "groups", "presets"
     } and type(pack["version"]) is int and pack["version"] == 1, "Unknown collection format.")
@@ -54,6 +58,8 @@ def plan(original, pack, static=False):
                     "Group name already has different assignments: " + name)
         equivalent = next((g for g in shortcuts if set(g["groups"]) == set(members)), None)
         print(name, ids, "reuse " + equivalent["name"] if equivalent else "new")
+        if align:
+            require(equivalent, "Missing or changed shortcut: " + name)
         if not equivalent:
             shortcuts.append(dict(name=name, groups=members))
     require(len(shortcuts) <= 32, "Too many reusable groups.")
@@ -77,7 +83,19 @@ def plan(original, pack, static=False):
                 steps=[dict(color=c, count=n) for c,n in steps]))
         require({i for a in draft["areas"] for i in a["groups"]} == set(indexes.values()),
                 "Assign every zone exactly once.")
+        if align:
+            prior = deepcopy(draft)
+            for area in draft["areas"]:
+                if len(area["steps"]) > 1:
+                    area["alignment"] = "alternate"
         raw, report = designer.compile_design(doc, draft)
+        if align:
+            for group, steps in item["areas"].items():
+                for ordinal, number in enumerate(sorted(pack["groups"][group])):
+                    z = zones[number-1]
+                    color = lib.color(steps[ordinal % len(steps)][0])
+                    require(report["baseFrame"][z["Start"]-1:z["End"]] == [color]*z["Count"],
+                            "Unexpected bulb color in zone " + str(number))
         print(name, motion, f'{item["brightness"]}% brightness, {item["speed"]}% speed,',
               report["segments"], "of 30 segments")
         require(report["compatible"], report["reason"])
@@ -90,6 +108,21 @@ def plan(original, pack, static=False):
         print("  Base frame:", " ".join(f'{p["count"]}x#{p["color"]:06X}' for p in designer.runs(report["baseFrame"])))
         record = state["record"]
         existing = next((n for n in doc["presets"] if n.casefold() == name.casefold()), None)
+        if align:
+            require(existing == name, "Missing original shared preset: " + name)
+            key = record["identities"][name]
+            saved = state.get("designs", {}).get(key)
+            require(not state.get("private", {}).get(key) and saved in (prior, draft) and
+                    doc["presets"][name] == dict(designer.compile_design(doc, saved)[0], Category=category),
+                    "Original preset changed. No overwrite: " + name)
+            if saved != draft:
+                doc = lib.change(doc, "edit", dict(name=name, source=name, preset=raw))
+                state["record"] = lib.snapshot(doc, record, "edit")
+                require(state["record"]["identities"] == record["identities"], "Identity changed.")
+                state["designs"][key] = draft
+                references = sum(r["identity"] == key for r in state["plan"]["rules"])
+                print("  Update in place. Schedule references:", references)
+                continue
         if existing:
             key = record["identities"][existing]
             require(existing == name and doc["presets"][name] == raw and
@@ -106,12 +139,12 @@ def plan(original, pack, static=False):
     return archives.validate_state(state)
 
 
-def run(root, pack, static=False, apply=None):
+def run(root, pack, static=False, apply=None, align=False):
     old = pi.read_state(root)
     require(old.get("schema") == archives.SCHEMA and old["record"], "Expected a configured V2 household.")
-    token = lib.revision([pack, static, old["record"], old.get("shortcuts", []), old.get("pin"),
+    token = lib.revision([pack, static, align, old["plan"], old["record"], old.get("shortcuts", []), old.get("pin"),
                           old.get("approvedWiring")])[:16]
-    new = plan(old, pack, static)
+    new = plan(old, pack, static, align)
     if new == old:
         print("Already installed. No changes.")
         return
@@ -149,13 +182,14 @@ def run(root, pack, static=False, apply=None):
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser()
+    parser.add_argument("--align-christmas", action="store_true")
     parser.add_argument("--static", action="store_true")
     parser.add_argument("--apply")
     args = parser.parse_args()
     try:
         data = sys.stdin.buffer.read(65537)
         require(len(data) <= 65536, "Collection exceeds 64 KiB.")
-        run(pi.ROOT, archives.parse(data), args.static, args.apply)
+        run(pi.ROOT, archives.parse(data), args.static, args.apply, args.align_christmas)
     except lib.LibraryError as exc:
         sys.exit(str(exc))
     except Exception as exc:

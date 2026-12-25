@@ -27,12 +27,11 @@ function designer(source,variation){
   const more=btn(sequence,"Add group",()=>{add();update();});
   const edits=new Map();
   for(const [a,b,c] of saved?.overrides||[])for(let i=a;i<=b;i++)edits.set(i,c);
-  let offset,continuous,strip,drawStrip;
+  let offset,strip,drawStrip;
   if(old?.Type!=="Builtin"){
     if(!legacy){
     offset=field(sequence,"Starting offset · shift right by bulbs",saved?.offset??0,"number");
     offset.min=0;offset.max=doc().zones.at(-1).End-1;
-    continuous=field(sequence,"Continue across selected areas in bulb order",saved?.continuous,"checkbox");
     note(sequence,"Offset wraps the pattern. Unchecked restarts at each selected range.");
     }
     const advanced=el(sequence,"details");
@@ -120,7 +119,7 @@ function designer(source,variation){
     }
     if(legacy)return {name:source,definition:readDefinition(overrides)};
     const whole=scope.value==="whole";
-    return {whole,offset:+offset.value,continuous:continuous.checked,overrides,independent:!whole&&independent.checked,mode:+mode.value,speed:+speed.value,
+    return {whole,offset:+offset.value,continuous:!!saved?.continuous,overrides,independent:!whole&&independent.checked,mode:+mode.value,speed:+speed.value,
       brightness:+brightness.value,areas:activeBlocks().map(x=>x.read())};
   }
   function activeBlocks(){
@@ -151,7 +150,20 @@ function designer(source,variation){
     const assignment=el(inside,"div");
     const label=field(assignment,"Group name",area?.name||"Group "+(blocks.length+1));
     label.maxLength=64;
+    const alignments=[["continuous","Continuous"],["restart","Restart at each zone"],["alternate","Alternate by zone"]];
+    const previous=area?.alignment??(saved&&area&&!saved.continuous?"range":"continuous");
+    if(previous==="range")alignments.push(["range","Original · restart at each area range"]);
+    const alignment=select(assignment,"Pattern alignment",alignments,previous);
+    const hint=note(assignment,"");
     const phase=field(assignment,"Group offset in bulbs",area?.offset??0,"number");
+    function explain(){
+      const solid=alignment.value==="alternate";
+      phase.disabled=solid;
+      hint.textContent=solid?"One color per selected physical zone in bulb order. Lengths and offsets are kept but ignored.":
+        alignment.value==="restart"?"Repeat from the start of each physical zone.":
+        alignment.value==="continuous"?"Continue across selected bulbs in physical order.":"Keep this design’s original range boundaries.";
+    }
+    alignment.addEventListener("change",explain);explain();
     phase.min=0;phase.max=size()-1;
     const shortcuts=row(assignment);
     const chips=el(assignment,"div","","chips");
@@ -220,6 +232,7 @@ function designer(source,variation){
     btn(inside,"Add color",()=>{step("#ffffff");update();});
     const remove=btn(inside,"Remove group",()=>{group.remove();update();});
     blocks.push({group,title,assignment,label,groupMotion,remove,checks,read:()=>({
+      ...(scope.value!=="whole"&&alignment.value!=="range"?{alignment:alignment.value}:{}),
       name:label.value.trim(),...(scope.value!=="whole"&&+phase.value?{offset:+phase.value}:{}),groups:scope.value==="whole"?[]:checks.flatMap((c,i)=>c.checked?[i]:[]),
       mode:+movement.value,speed:+pace.value,steps:Array.from(steps.children,p=>sequence.find(x=>x.p===p).read())})});
   }
@@ -236,7 +249,6 @@ function designer(source,variation){
     independent.parentElement.hidden=whole;
     sharedMotion.hidden=!whole&&independent.checked;
     if(!legacy){
-      continuous.parentElement.hidden=whole;
       more.hidden=whole;
       const active=activeBlocks();
       const assigned=new Set(active.flatMap(x=>x.read().groups));

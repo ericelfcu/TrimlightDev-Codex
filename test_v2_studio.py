@@ -203,6 +203,15 @@ class StudioBrowserTests(TestCase):
             page.context.route("**/*",route_to_fixture)
             page.on("pageerror",lambda err:errors.append(str(err)))
             page.goto(ORIGIN)
+            # Exercise the actual photo draw path with a synthetic backdrop.
+            colors = page.evaluate("""() => {
+              const fills=[];
+              const ctx={drawImage(){},beginPath(){},arc(){},stroke(){},fill(){fills.push(this.fillStyle)}};
+              const image={width:800,height:400,points:[[[0,0],[100,200]],[[500,0],[800,200]]]};
+              draw({getContext:()=>ctx},[1,2,3,4],[{ranges:[[3,4]]},{ranges:[[1,2]]}],0,image);
+              return fills;
+            }""")
+            self.assertEqual(colors, ["#000003","#000004","#000001","#000002"])
 
             def button(label):
                 return page.get_by_role("button",name=label,exact=True)
@@ -217,7 +226,11 @@ class StudioBrowserTests(TestCase):
             page.get_by_label("Group name").fill("Garages")
             button("All peaks").click()
             page.get_by_label("Group offset in bulbs").fill("1")
+            page.get_by_label("Pattern alignment").select_option("restart")
             button("Duplicate group").click()
+            expect(page.get_by_label("Pattern alignment").last).to_have_value("restart")
+            page.get_by_label("Pattern alignment").last.select_option("alternate")
+            expect(page.get_by_label("Pattern alignment").first).to_have_value("restart")
             expect(page.get_by_label("Group offset in bulbs").last).to_have_value("1")
             button("Left peak").last.click()
             button("Move to this group").click()
