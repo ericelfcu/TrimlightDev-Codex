@@ -244,6 +244,12 @@ def serve(root,mode):
         engine=platform.open_engine(root,mode,pi_scheduler=True)
         require(not engine.controller.automation_allowed)
         engine.controller.clock_ready=synchronized
+        if mode=="control" and os.environ.get("TRIMLIGHT_MATTER_SOCKET")=="1":
+            from . import matter
+            try:
+                matter.serve(engine)
+            except (OSError, KeyError):
+                print("Optional Matter socket unavailable", flush=True)
         app=create(engine,mode,pi_hosts=HOSTS)
         server=create_server(app,host="127.0.0.1",port=8765,
                              max_request_body_size=13*1024*1024)

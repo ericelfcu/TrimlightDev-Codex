@@ -403,6 +403,7 @@ function settings(){
   personalSettings(main);
   photoSettings(main);
   if(state.admin){
+    if(state.matter)matterSettings(main,state.matter);
     if(state.remote)remoteSettings(main,state.remote);
     membersSettings(main);
     areaSettings(main);
@@ -480,4 +481,58 @@ function remoteSettings(parent,status){
   note(box,"On the Pi follow TAILSCALE.md. Restrict household grants first, enable MagicDNS and HTTPS, then run sudo trimlight remote on followed by the exact Pi hostname ending in .ts.net.");
   note(box,"To disable only remote access, run sudo trimlight remote off on the Pi. If unavailable, check device approval, expiry, tailscale status and tailscale serve status. Allow one minute for updates. Sign in separately at each address.");
   btn(box,"Refresh access status",()=>send("state"));
+}
+
+function matterSettings(parent,m){
+  const p=settingsSection(parent,"Matter");
+  note(p,(m.enabled?"Enabled":"Disabled")+" · "+(m.online?"Service connected · "+m.fabrics+" fabrics":"Service offline"));
+  note(p,"Experimental. Anyone authorized by the paired ecosystem can operate exposed lights. Manual changes last until the next scheduled event.");
+  note(p,"Exterior House Lights is always included when enabled. Choose up to 15 more. Presets and solid colors are momentary On actions. Areas use white or dark on static lighting.");
+  const choices=Object.entries(m.choices).map(([id,name])=>
+    [id,field(p,id.split("-")[0]+" · "+name,m.selected.includes(id),"checkbox")]);
+  const colors=field(p,"Optional whole-house RGB actions · six hex digits separated by spaces",m.colors.join(" "));
+  const actions=row(p);
+  btn(actions,"Enable and save",()=>{
+    if(confirm("Allow the paired ecosystem to control these physical lights?"))
+      return send("matter.enable",{selected:choices.filter(([,c])=>c.checked).map(([id])=>id),
+        colors:colors.value.toUpperCase().split(/\s+/).filter(Boolean)});
+  });
+  if(m.enabled)btn(actions,"Disable Matter",()=>send("matter.disable"));
+  const secret=el(p,"div");
+  let clear;
+  const hide=()=>{clearTimeout(clear);secret.replaceChildren();};
+  registerCleanup(hide);
+  if(m.enabled&&m.online&&!m.fabrics){
+    btn(actions,"Open pairing for 3 minutes",async()=>{
+      if(!confirm("Allow a nearby Matter administrator to pair? Keep the setup code private."))return;
+      await request({op:"matter.open",confirm:true});
+      note(secret,"Wait a few seconds, then show the pairing code.");
+    });
+    btn(actions,"Show pairing code",async()=>{
+      hide();
+      const {code,qr,seconds}=await request({op:"matter.codes"});
+      if(!p.isConnected)return;
+      const n=Math.sqrt(qr.length),cv=el(secret,"canvas");
+      cv.width=cv.height=(n+8)*6;
+      cv.style.width="min(100%, 240px)";
+      const ctx=cv.getContext("2d");
+      ctx.fillStyle="white";ctx.fillRect(0,0,cv.width,cv.height);
+      ctx.fillStyle="black";
+      for(let i=0;i<qr.length;i++)if(qr[i]==="1")ctx.fillRect((4+i%n)*6,(4+Math.floor(i/n))*6,6,6);
+      note(secret,"Private setup code · "+code);
+      btn(secret,"Hide",hide);clear=setTimeout(hide,seconds*1000);
+    });
+  }
+  btn(actions,"Refresh status",()=>send("state"));
+  btn(actions,"Reset pairing",()=>{
+    if(confirm("Revoke all Matter fabrics and clear endpoint selections? Pair again to resume."))
+      return send("matter.reset",{confirm:true});
+  });
+  for(const line of m.activity)note(p,line);
+  btn(p,"Download Matter diagnostics",()=>{
+    const {enabled,online,fabrics,activity}=m;
+    const url=URL.createObjectURL(new Blob([JSON.stringify({enabled,online,fabrics,activity})],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="matter-status.json";a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  });
 }

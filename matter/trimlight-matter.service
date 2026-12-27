@@ -1,0 +1,42 @@
+[Unit]
+Description=Optional local Trimlight Matter bridge
+After=network-online.target trimlight-v2.service
+Wants=network-online.target trimlight-v2.service
+StartLimitIntervalSec=0
+
+[Service]
+User=trimlight-matter
+Group=trimlight-matter
+WorkingDirectory=/opt/trimlight-matter
+StateDirectory=trimlight-matter
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/trimlight-matter
+Environment=LAN=@LAN@
+ExecStart=/usr/bin/node /opt/trimlight-matter/service.mjs
+Restart=always
+RestartSec=10
+TimeoutStopSec=20
+UMask=0077
+StandardOutput=null
+StandardError=null
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNetworkInterfaces=@LAN@ lo
+IPAddressDeny=any
+IPAddressAllow=localhost link-local multicast fc00::/7 @LAN4@
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=512M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

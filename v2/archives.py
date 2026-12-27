@@ -193,6 +193,7 @@ def restore(engine, s, saved):
     require(not (s["revision"] or s["users"] or s["record"] or s["authority"] or s["pending"] or s["pin"]),
             "Restore to an empty destination only.")
     s.update(deepcopy(saved))
+    s.pop("matter", None)  # A copied household does not authorize a previous fabric.
     s.update(schema=SCHEMA, automatic=False, fallback=None, retryAt=None, recalculate=False, authority=False, hostApproval=None, piApproval=None, isolation=None, review=None, held="Restored paused. Review state and ownership.")
     engine.note(s, "Household copied from backup")
     engine.save(s)

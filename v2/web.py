@@ -159,6 +159,11 @@ def command(e,s,b,user,mode):
     u=s["users"][user]
     op=b["op"]
     admin=u["admin"]
+    if op.startswith("matter."):
+        if (not admin or mode!="control" or not hasattr(e,"matter") or
+                not isinstance(g.scope,str)):
+            abort(403)
+        return e.matter.admin(s,b,user)
     if op in ("areaPreview","areaApply","areaSave"):
         return lighting.combined(e,s,b,user,mode)
     if op=="automatic":
@@ -411,6 +416,8 @@ def create(engine,mode,*,pi_hosts=None):
                         return jsonify(result)
                 result=view(engine,s,name,mode)
                 if pi_hosts and result["admin"]:
+                    if hasattr(engine,"matter") and isinstance(g.scope,str):
+                        result["matter"]=engine.matter.status(s)
                     result["remote"]=dict(remote.status()[0],local=list(pi_hosts))
                 response=jsonify(result,csrf)
                 if op=="login":

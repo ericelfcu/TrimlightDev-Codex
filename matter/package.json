@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "@matter/main": "0.18.2",
+    "qrcode": "1.5.4"
+  }
+}
