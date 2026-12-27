@@ -1,0 +1,129 @@
+#!/bin/sh
+set -eu
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[ "$(id -u)" = 0 ] || { echo 'Run with sudo.'; exit 1; }
+base=/opt/trimlight-v2/current
+conf=/etc/trimlight-v2
+data=/var/lib/trimlight-v2
+ca=/var/lib/trimlight-tls/caddy/pki/authorities/local/root.crt
+cd "$base"
+exec 9>/run/trimlight-admin.lock
+if [ "${1:-}" = remote ] && [ "${2:-}" = tick ]; then
+    # Never renew a report without the lock. Only a busy scheduled tick is benign.
+    flock -n -E 75 9 || { rc=$?; [ "$rc" = 75 ] && exit 0; exit "$rc"; }
+    set -- remote refresh
+else
+    flock -w 5 9 || { echo 'Another maintenance task is running. Wait and try again.'; exit 1; }
+fi
+service() {
+    runuser -u trimlight-v2 -- env -i PATH="$PATH" "$base/env/bin/python" -E -s -B -m v2.pi "$@"
+}
+configure() {
+    case "$1" in trimlight.local|192.168.22.63) ;; *) exit 2;; esac
+    case "$2" in observe|control) ;; *) exit 2;; esac
+    /usr/bin/python3 -I - <<'PYTHON'
+from pathlib import Path
+conf=Path("/etc/trimlight-v2")
+template=Path("deploy/pi/Caddyfile").read_text()
+(conf/"Caddyfile.new").write_text(template.replace("@KEY@",(conf/"proxy").read_text().strip()))
+PYTHON
+    mv "$conf/Caddyfile.new" "$conf/Caddyfile"
+    printf 'V2_ORIGIN=https://%s\nMODE=%s\n' "$1" "$2" > "$conf/runtime.new"
+    mv "$conf/runtime.new" "$conf/runtime"
+}
+host() { sed -n 's|^V2_ORIGIN=https://||p' "$conf/runtime"; }
+stop() { systemctl stop trimlight-https.service trimlight-v2.service; }
+start() {
+    systemctl enable trimlight-v2.service trimlight-https.service
+    systemctl restart trimlight-v2.service
+    systemctl restart trimlight-https.service
+    echo 'Check sudo trimlight health before use.'
+}
+case "${1:-}" in
+    native-export|native-reattach) service "$1" ;;
+    native-window)
+        gate=/run/trimlight-native-window
+        case "${2:-}" in
+            off) rm -f "$gate"; exit 0 ;;
+            test|accepted) ;;
+            *) echo 'Use native-window test, accepted or off'; exit 2 ;;
+        esac
+        [ -t 0 ] && [ "$#" = 3 ] || exit 2
+        printf '%s\n' "$3" | grep -Eq '^[a-f0-9]{64}$' || exit 2
+        echo "15 minutes. Confirm independent recovery and owner supervision. Accepted also permits Pi ownership after validation."
+        printf 'Type AUTHORIZE %s to proceed: ' "$2"
+        read -r reply
+        [ "$reply" = "AUTHORIZE $2" ] || exit 1
+        temp=$(mktemp /run/trimlight-grant.XXXXXX)
+        printf '%s %s\n' "$2" "$3" >"$temp"
+        chgrp trimlight-v2 "$temp"
+        chmod 640 "$temp"
+        mv -T "$temp" "$gate" ;;
+    remote)
+        shift
+        install -d -o root -g trimlight-v2 -m2750 /run/trimlight-access
+        exec /usr/bin/python3 -I -B deploy/pi/access.py "$@" ;;
+    configure-install)
+        if [ "${3:-}" = control ] && service authorized; then
+            configure "${2:-trimlight.local}" control
+        else
+            configure "${2:-trimlight.local}" observe
+        fi ;;
+    import)
+        [ ! -e "$data/edge" ] || { echo 'Destination exists. No overwrite.'; exit 1; }
+        service import
+        systemctl enable --now trimlight-backup.timer ;;
+    check|restore-test) service "$1" ;;
+    enroll)
+        [ -z "${TRIMLIGHT_OFFLINE+x}" ] || exit 1
+        service check
+        stop
+        configure "$(host)" observe
+        service release
+        env -i PATH="$PATH" "$base/env/bin/python" -E -s -B -m v2 enroll
+        echo 'Encrypted. Start observation explicitly.' ;;
+    observe)
+        service check
+        configure "${2:-$(host)}" observe
+        start ;;
+    control)
+        [ "$(sed -n 's/^MODE=//p' "$conf/runtime")" = observe ] || exit 1
+        service ready
+        if ! service authorized; then
+            printf 'Stop Windows and all other writers. Type DESIGNATE PI to authorize this board: '
+            read -r reply
+            [ "$reply" = 'DESIGNATE PI' ] && [ -t 0 ] || exit 1
+            stop
+            service designate
+        else
+            stop
+            service ready
+        fi
+        configure "$(host)" control
+        start ;;
+    release)
+        [ -t 0 ] || exit 1
+        printf 'Pause scheduling and stop all writers. Type RELEASE PI to transfer manual control: '
+        read -r reply
+        [ "$reply" = 'RELEASE PI' ] || exit 1
+        stop
+        configure "$(host)" observe
+        service release
+        echo "Pi stopped. Verify before starting Windows." ;;
+    stop)
+        systemctl disable --now trimlight-https.service trimlight-v2.service
+        configure "$(host)" observe ;;
+    backup) service backup manual ;;
+    portable) service backup portable ;;
+    health)
+        systemctl is-active --quiet trimlight-v2.service
+        systemctl is-active --quiet trimlight-https.service
+        service check
+        for name in trimlight.local 192.168.22.63; do
+            curl --fail --silent --show-error --noproxy '*' --max-time 12 --cacert "$ca" --resolve "$name:443:192.168.22.63" "https://$name/" -o /dev/null
+            echo "HTTPS healthy https://$name · no controller request"
+        done ;;
+    certificate) runuser -u trimlight-tls -- cat "$ca" ;;
+    *) echo 'Use import, check, enroll, observe [trimlight.local|192.168.22.63], control, health, stop, backup, portable, restore-test or certificate.'; exit 2 ;;
+esac

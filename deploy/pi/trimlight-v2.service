@@ -1,0 +1,37 @@
+[Unit]
+Description=Trimlight Household (scheduling by approval)
+After=network-online.target time-sync.target
+Wants=network-online.target time-sync.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+User=trimlight-v2
+Group=trimlight-v2
+WorkingDirectory=/opt/trimlight-v2/current
+StateDirectory=trimlight-v2
+StateDirectoryMode=0700
+EnvironmentFile=/etc/trimlight-v2/runtime
+LoadCredentialEncrypted=edge:/etc/credstore.encrypted/trimlight-v2
+LoadCredential=proxy:/etc/trimlight-v2/proxy
+ExecStart=/opt/trimlight-v2/current/env/bin/python -E -s -B -u -m v2.pi serve
+Restart=on-failure
+WatchdogSec=300
+NotifyAccess=main
+RestartSec=10
+TimeoutStopSec=150
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

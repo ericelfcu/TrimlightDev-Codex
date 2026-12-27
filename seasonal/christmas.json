@@ -1,0 +1,22 @@
+{
+  "version": 1, "category": "Christmas", "zones": 18, "bulbs": 387,
+  "groups": {
+    "All Peaks": [9,10,15,16,17,18],
+    "All Lower Rooflines": [1,2,3,4,5,6,7,8,11,12,13,14],
+    "Garage Peaks": [15,16],
+    "Bedroom Peaks": [17,18],
+    "Sunroom Peaks": [9,10]
+  },
+  "presets": [
+    {"name":"Christmas at the Lodge","movement":"Breath","brightness":75,"speed":15,
+     "areas":{"All Peaks":[["#FFE0A0",1]],"All Lower Rooflines":[["#D90818",24],["#00883D",24]]}},
+    {"name":"Midnight Snowfall","movement":"Stars","brightness":80,"speed":20,
+     "areas":{"All Peaks":[["#245BFF",1]],"All Lower Rooflines":[["#E0F5FF",30],["#FFFFFF",30]]}},
+    {"name":"Santa's Workshop","movement":"Static","brightness":90,"speed":25,
+     "areas":{"All Peaks":[["#00C840",1]],"All Lower Rooflines":[["#FF0018",24],["#FFFFFF",24]]}},
+    {"name":"Christmas Jewel Box","movement":"Breath","brightness":70,"speed":12,
+     "areas":{"Garage Peaks":[["#E00020",1]],"Bedroom Peaks":[["#00B848",1]],"Sunroom Peaks":[["#245BFF",1]],"All Lower Rooflines":[["#FFCF80",1]]}},
+    {"name":"Silent Night","movement":"Stars","brightness":45,"speed":10,
+     "areas":{"All Peaks":[["#FFD58C",1]],"All Lower Rooflines":[["#1028A0",1]]}}
+  ]
+}

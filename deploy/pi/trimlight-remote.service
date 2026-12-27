@@ -1,0 +1,31 @@
+[Unit]
+Description=Private Trimlight Serve gateway
+After=trimlight-v2.service
+ConditionPathExists=/etc/trimlight-v2/gateway.json
+
+[Service]
+Type=exec
+DynamicUser=yes
+User=trimlight-remote
+RuntimeDirectory=trimlight-remote
+RuntimeDirectoryMode=0700
+Environment=HOME=/run/trimlight-remote
+Environment=XDG_CONFIG_HOME=/run/trimlight-remote XDG_DATA_HOME=/run/trimlight-remote
+LoadCredential=gateway.json:/etc/trimlight-v2/gateway.json
+ExecStartPre=/usr/bin/test ${HOME} = /run/trimlight-remote
+ExecStartPre=/usr/bin/test -w /run/trimlight-remote
+ExecStart=/usr/bin/caddy run --config %d/gateway.json
+UMask=0077
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

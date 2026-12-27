@@ -1,0 +1,25 @@
+[Unit]
+Description=Trimlight V2 household and event worker
+After=network-online.target time-sync.target
+Wants=network-online.target time-sync.target
+
+[Service]
+User=trimlight-v2
+StateDirectory=trimlight-v2
+StateDirectoryMode=0700
+WorkingDirectory=/opt/trimlight-v2
+Environment=MODE=practice
+ExecStart=/opt/trimlight-v2/env/bin/python -B -m v2 serve --root /var/lib/trimlight-v2 --mode ${MODE}
+Restart=always
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target
