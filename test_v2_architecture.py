@@ -87,7 +87,13 @@ class Patterns(unittest.TestCase):
         p=f.ok("preview",draft=d)
         result=f.ok("create",draft=d,name="Glow",category="Architectural",shared=True)
         key=result["record"]["identities"]["Glow"]
-        f.ok("settings.anchors",anchors=[],confirm=True)
+        f.ok("settings.anchors",anchors=points[:1],confirm=True)
+        single=pattern("peak",[21])
+        view=f.ok("create",draft=single,name="Peak",shared=True)
+        active=view["record"]["identities"]["Peak"]
+        single["architecture"]["master"]=75
+        changed=f.ok("edit",source="Peak",name="Peak",draft=single,shared=True)
+        self.assertEqual(changed["record"]["identities"]["Peak"],active)
         f.e=fixture.Engine(f.root,fixture.Simulator())
         f.connect()
         family=f.login("sam")
@@ -104,6 +110,10 @@ class Patterns(unittest.TestCase):
             from v2.pi import portable
             from v2.scheduling import target_for, ScheduleError
             self.assertEqual(portable(restored)["designs"][key],d)
+            self.assertEqual(restored["roofAnchors"],points[:1])
+            target,_=target_for(restored,dict(identity=active),{},False)
+            self.assertEqual(target["effect"]["brightness"],191)
+            self.assertEqual(decode_static(target["effect"],387),compile_design(lib.samples(),single)[1]["baseFrame"])
             with self.assertRaises(ScheduleError):
                 target_for(restored,dict(identity=key),{},False)
             other=fixture.Engine(f.root.parent/"fresh",fixture.Simulator())

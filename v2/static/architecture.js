@@ -19,7 +19,7 @@ function architecturalSettings(parent){
   el(anchorBox,"summary","Roof anchors · "+saved.length+" saved");
   note(anchorBox,"Choose a mapped photograph and tap a bulb, or enter its number. The gap option uses the next physical bulb. Check the highlighted location before saving.");
   const picker=select(anchorBox,"Anchor photograph",[["","Numbers only"],...state.photos.map((p,i)=>[i,p.name])],"");
-  const cv=el(anchorBox,"canvas");cv.hidden=true;
+  const cv=document.createElement("canvas");
   cv.setAttribute("aria-label","Select an anchor on the roof");
   const editor=row(anchorBox);
   const anchorName=field(editor,"Anchor name","Peak "+(saved.length+1));
@@ -47,14 +47,14 @@ function architecturalSettings(parent){
   }
   picker.onchange=async()=>{
     const requestId=++loading;
-    cv.hidden=true;pts.clear();backdrop=null;
+    cv.remove();pts.clear();backdrop=null;
     if(!picker.value)return;
     try{
       const img=await readImage(+picker.value);
       if(requestId!==loading||!root.isConnected)return;
       backdrop=img;
       mappedBulbs(zones(),img,(x,y,i)=>pts.set(i+1,[x,y]));
-      cv.hidden=false;mark();
+      anchorBox.insertBefore(cv,editor);mark();
     }catch{error("Could not load anchor photograph.");}
   };
   cv.onclick=e=>{
