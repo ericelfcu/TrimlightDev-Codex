@@ -76,6 +76,10 @@ def validate_state(s):
     require(all(all(i in ids and (not private.get(i) or s["owners"].get(i)==name)
                     for i in u["favorites"]) for name,u in s["users"].items()))
     require(not any(private.get(rule["identity"]) for rule in s["plan"]["rules"]))
+    if "roofAnchors" in s:
+        from .architecture import anchors
+        require(bool(s["record"]))
+        anchors(s["roofAnchors"],lib.zones(s["record"]["document"]["zones"])[-1]["End"])
     photos, shortcuts = s.get("photos", []), s.get("shortcuts", [])
     from .settings import PHOTO_LIMIT, valid_thumbnail
     require(type(photos) is list and len(photos)<=PHOTO_LIMIT and type(shortcuts) is list and len(shortcuts)<=32)
@@ -98,7 +102,13 @@ def validate_state(s):
     if designs:
         from .designer import compile_design
         for i, draft in designs.items():
-            _, report = compile_design(s["record"]["document"],draft,legacy=i in simulation)
+            raw, report = compile_design(s["record"]["document"],draft,legacy=i in simulation)
+            if "architecture" in draft:
+                record=s["record"]
+                name=next(n for n,k in record["identities"].items() if k==i)
+                stored=record["document"]["presets"][name]
+                require({k:v for k,v in stored.items() if k not in ("Description","Tags","Category","Favorite")} ==
+                        {k:v for k,v in raw.items() if k!="Description"}, "Architectural preset differs from preview.")
             require((i in simulation) == (not report["compatible"]))
     if "archive" in s:
         center_backup.validate(s["archive"])

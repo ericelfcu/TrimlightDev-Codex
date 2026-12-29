@@ -83,6 +83,9 @@ def report(frame, power, mode, speed, segments, tracks, reason=""):
 
 
 def compile_design(doc, draft, *, legacy=False):
+    if isinstance(draft,dict) and "architecture" in draft:
+        from .architecture import compile_architecture
+        return compile_architecture(doc,draft)
     layout = lib.zones(doc["zones"])
     groups = doc.get("groups") or lib.initial_groups(layout)
     size = layout[-1]["End"]
@@ -273,7 +276,7 @@ def practice_target(s, identity):
 def draft_preview(doc,draft):
     """Return separately compiled variations. Never substitute one on save or apply."""
     result=compile_design(doc,draft)[1]
-    if result["compatible"] or draft.get("independent"):
+    if result["compatible"] or draft.get("independent") or "architecture" in draft:
         return result
     options=[]
     seen={tuple(result["baseFrame"])}
@@ -305,6 +308,9 @@ def design(engine,s,b,user):
     op = b["op"]
     record = s["record"]
     doc = record["document"]
+    advanced = isinstance(b.get("draft"),dict) and "architecture" in b["draft"]
+    if advanced and not s["users"][user]["admin"]:
+        abort(403)
     if op=="preview" and "draft" in b:
         return draft_preview(doc,b["draft"])
     if op not in ("create","edit","delete","share","preview"):
@@ -313,6 +319,10 @@ def design(engine,s,b,user):
     source = name if op in ("preview","share") else b.get("source")
     identity = record["identities"].get(source)
     if source is not None and not visible(s,identity,user):
+        abort(403)
+    if op=="edit" and "architecture" in s.get("designs",{}).get(identity,{}) and not advanced:
+        abort(403)
+    if advanced and op=="edit" and "architecture" not in s.get("designs",{}).get(identity,{}):
         abort(403)
     definition=b.get("definition")
     if definition is not None:
@@ -332,6 +342,8 @@ def design(engine,s,b,user):
             return raw_preview(doc,dict(raw,Mode=b["mode"],Speed=b["speed"],Brightness=b["brightness"]))
         return preview_data(s,name)
     scheduled=op=="edit" and any(rule["identity"]==identity for rule in s["plan"]["rules"])
+    if scheduled and advanced:
+        abort(409,"Save a new architectural preset and reassign the schedule separately.")
     if op!="create":
         if not identity or not s["users"][user]["admin"] and s["owners"].get(identity)!=user:
             abort(403)

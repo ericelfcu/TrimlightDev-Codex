@@ -140,6 +140,9 @@ def view(e,s,user,mode):
         result["automationStatus"]=result["scheduler"]["health"]
         result["manual"]=result["scheduler"]["override"]
     if not u["admin"]:
+        for key,draft in result["designs"].items():
+            if "architecture" in draft:
+                result["designs"][key]={"architecture":True}
         result["plan"]={k:v for k,v in s["plan"].items() if k!="location"}
     return result
 

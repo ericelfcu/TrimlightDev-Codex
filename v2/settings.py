@@ -29,6 +29,7 @@ def info(e, s, user):
                   shortcuts=s.get("shortcuts", []), photoLimit=PHOTO_LIMIT,
                   photos=[dict(name=p["name"],key=image_key(p),mapped=[i for i,line in enumerate(p["points"]) if line]) for p in s.get("photos", [])])
     if member["admin"]:
+        result["roofAnchors"]=s.get("roofAnchors",[])
         result["members"] = [dict(name=name, admin=x["admin"], scheduleAccess=x.get("scheduleAccess") is True, liveAccess=x.get("liveAccess") is True, disabled=x.get("disabled", False))
                              for name, x in s["users"].items()]
     return result
@@ -181,6 +182,11 @@ def command(e, s, b, user, mode):
         reset(member,b["password"])
     elif not member["admin"]:
         abort(403)
+    elif op=="anchors":
+        from .architecture import anchors
+        anchors(b["anchors"],lib.zones(s["record"]["document"]["zones"])[-1]["End"])
+        require(b.get("confirm") is True,"Confirm household anchor changes.")
+        s["roofAnchors"]=deepcopy(b["anchors"])
     elif op in ("reset","enable","role","liveAccess","scheduleAccess"):
         name=b["name"]
         if name==user or b.get("confirm") is not True:

@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main, feature/trimlight-control-center-v1]
   push:
-    branches: [main, feature/trimlight-control-center-v1]
+    branches: [main, feature/trimlight-control-center-v1, feature/v2-architectural-lighting]
 permissions:
   contents: read
 jobs:
@@ -164,11 +164,12 @@ jobs:
           suite = unittest.defaultTestLoader.loadTestsFromNames([
               "test_v2_acceptance.AcceptanceTests.test_browser",
               "test_v2_studio.StudioBrowserTests.test_custom_groups",
+              "test_v2_studio.StudioBrowserTests.test_architecture",
               "test_v2_live.LiveManual.test_phone_confirmation"])
           result = unittest.TextTestRunner(verbosity=2).run(suite)
           for test, trace in result.errors + result.failures:
               print("::error::" + trace[-1500:].replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D"))
-          sys.exit(not result.wasSuccessful() or bool(result.skipped) or result.testsRun != 3)
+          sys.exit(not result.wasSuccessful() or bool(result.skipped) or result.testsRun != 4)
       - uses: actions/upload-artifact@v4
         with:
           name: V2-screens-${{ matrix.browser }}

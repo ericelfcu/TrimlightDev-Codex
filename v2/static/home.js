@@ -184,6 +184,9 @@ function draw(canvas,frame,map=zones(),offset=0,backdrop=photo){
     ctx.fill();ctx.strokeStyle="#73839a";ctx.stroke();
   };
   if(!backdrop){frame.forEach((_,i)=>dot(i%cols*25+13,Math.floor(i/cols)*25+15,i));return;}
+  mappedBulbs(map,backdrop,(x,y,i)=>dot(x*canvas.width,y*canvas.height,i));
+}
+function mappedBulbs(map,backdrop,visit){
   for(const group of map){
     const pts=backdrop.points?.[map.indexOf(group)]||group.points||[];
     if(!pts.length)continue;
@@ -191,7 +194,7 @@ function draw(canvas,frame,map=zones(),offset=0,backdrop=photo){
     bulbs.forEach((bulb,i)=>{
       const t=i*(pts.length-1)/Math.max(1,bulbs.length-1), a=Math.floor(t),b=Math.min(a+1,pts.length-1);
       const at=k=>(pts[a][k]+(pts[b][k]-pts[a][k])*(t-a))/10000;
-      dot(at(0)*canvas.width,at(1)*canvas.height,bulb);
+      visit(at(0),at(1),bulb);
     });
   }
 }
@@ -748,7 +751,9 @@ function library(){
       if(controls()&&(!previewOnly(id)||state.mode==="practice"))btn(r,"Activate",()=>activate(id,state.preferences.brightness??undefined),"accent");
       btn(r,"Duplicate",()=>{const n=prompt("Name your personal copy");if(n)return send("create",{source:name,name:n});});
       if(state.admin||mine){
-        btn(r,"Edit",()=>{render("Create");main.replaceChildren();designer(name);});
+        if(state.designs[id]?.architecture){
+          if(state.admin)btn(r,"Edit",()=>{architecturalSource=name;settingsTab="Architectural lighting";render("Settings");});
+        }else btn(r,"Edit",()=>{render("Create");main.replaceChildren();designer(name);});
         if(mine)btn(r,priv?"Share":"Make personal",()=>confirm("Change visibility of "+name+"?")&&send("share",{name,shared:!!priv}));
         btn(r,"Delete",()=>confirm("Delete "+name+"?")&&send("delete",{source:name,name,confirm:name}),"danger");
       }

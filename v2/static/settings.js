@@ -403,6 +403,7 @@ function settings(){
   personalSettings(main);
   photoSettings(main);
   if(state.admin){
+    architecturalSettings(main);
     if(state.matter)matterSettings(main,state.matter);
     if(state.remote)remoteSettings(main,state.remote);
     membersSettings(main);

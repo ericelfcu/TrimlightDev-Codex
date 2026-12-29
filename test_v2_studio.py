@@ -165,6 +165,12 @@ class StudioTests(TestCase):
 
 class StudioBrowserTests(TestCase):
     def test_custom_groups(self):
+        self.studio(False)
+
+    def test_architecture(self):
+        self.studio(True)
+
+    def studio(self, architectural):
         import os
         import shutil
         from playwright.sync_api import sync_playwright, expect
@@ -175,6 +181,9 @@ class StudioBrowserTests(TestCase):
         fixture.setUp()
         with fixture.engine.session() as state:
             state["shortcuts"]=[dict(name="All peaks",groups=[0,1]),dict(name="Left peak",groups=[1])]
+            if architectural:
+                from test_v2_settings import JPEG
+                state["photos"]=[dict(name="Roof",image=JPEG,points=[[[0,5000],[10000,5000]]]+[[] for _ in range(17)])]
             fixture.engine.save(state)
         errors = []
 
@@ -215,6 +224,39 @@ class StudioBrowserTests(TestCase):
 
             def button(label):
                 return page.get_by_role("button",name=label,exact=True)
+
+            if architectural:
+                page.get_by_label("Account").fill("admin")
+                page.get_by_label("Password").fill(PASSWORD)
+                button("Sign in").click()
+                button("Settings").click()
+                page.get_by_text("Architectural lighting",exact=True).click()
+                page.get_by_text("Roof anchors · 0 saved").click()
+                page.get_by_label("Anchor photograph").select_option("0")
+                canvas=page.get_by_label("Select an anchor on the roof")
+                canvas.click()
+                self.assertGreater(int(page.get_by_label("Anchor bulb").input_value()),1)
+                page.get_by_label("Between this bulb and next").check()
+                button("Add anchor").click()
+                page.once("dialog",lambda dialog:dialog.accept())
+                button("Save household anchors").click()
+                expect(page.get_by_text("Roof anchors · 1 saved")).to_be_visible()
+                button("Architectural Glow").click()
+                page.get_by_label("Pattern layout").select_option("continuous")
+                button("Preview complete pattern").click()
+                save=button("Save new shared preset")
+                expect(save).to_be_enabled()
+                button("Add bulb override").click()
+                expect(save).to_be_disabled()
+                page.get_by_label("Bulb %",exact=True).fill("50")
+                button("Preview complete pattern").click()
+                page.get_by_text("Inspect calculated colors").click()
+                expect(page.get_by_text("#73440e · with master #73440e")).to_be_visible()
+                save.click()
+                expect(page.get_by_text("Architectural Glow",exact=True).first).to_be_visible()
+                self.assertEqual(errors,[])
+                browser.close()
+                return
 
             page.get_by_label("Account").fill("family")
             page.get_by_label("Password").fill(PASSWORD)
