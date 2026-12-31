@@ -1,5 +1,4 @@
 """Static architectural patterns. Coordinates are physical, never logical-area indices."""
-from bisect import bisect_right
 
 import trimlight_library as lib
 from .archives import require
@@ -15,7 +14,8 @@ def anchors(rows, size):
     require(type(rows) is list and len(rows) <= 2*size-1, "Check roof anchors.")
     seen = set()
     for row in rows:
-        require(type(row) is dict and set(row)=={"name","at"}, "Invalid roof anchor.")
+        require(type(row) is dict and set(row) in ({"name","at"},{"name","at","priority"})
+                and row.get("priority","normal") in ("low","normal","high"), "Invalid roof anchor.")
         lib.label(row["name"])
         at = integer(row["at"], 2, 2*size)
         require(at not in seen, "Two anchors have the same position.")
@@ -94,13 +94,12 @@ def peaks(size, points, counts):
     return frame,changes
 
 
-def compile_architecture(doc,draft):
-    from .designer import compile_design
+def prepare(doc,draft):
     require(set(draft)=={"whole","architecture"} and draft["whole"] is True,
             "Use the architectural editor.")
     require(len(lib.encode(draft))<=64*1024, "Design is too large. Use fewer overrides.")
     spec=draft["architecture"]
-    require(type(spec) is dict and set(spec)=={"version","alignment","master","palette","zones","bulbs","anchors"}
+    require(type(spec) is dict and set(spec)-{"choice"}=={"version","alignment","master","palette","zones","bulbs","anchors"}
             and integer(spec["version"],1,1)==1, "Check architectural pattern format.")
     layout=lib.zones(doc["zones"])
     size=layout[-1]["End"]
@@ -127,9 +126,22 @@ def compile_architecture(doc,draft):
         require(bulb not in edits,"Duplicate bulb override.")
         edits[bulb]=(None if edit["color"] is None else rgb_value(edit["color"]),
                      integer(edit["level"],0,100))
+    from .optimization import Renderer
+    return Renderer(spec,size,points,counts,colors,levels,master,starts,edits)
+
+
+def compile_architecture(doc,draft):
+    from .designer import compile_design
+    renderer=prepare(doc,draft)
+    spec=renderer.spec
+    size,points,counts=renderer.size,renderer.points,renderer.counts
+    layout=lib.zones(doc["zones"])
     alignment=spec["alignment"]
+    require(("choice" in spec)==(alignment=="optimized"),"Select a pattern first.")
     changes=[]
-    if alignment=="peak":
+    if alignment=="optimized":
+        pattern,changes=renderer.pattern(spec["choice"])
+    elif alignment=="peak":
         pattern,changes=peaks(size,points,counts)
     else:
         require(alignment in ("continuous","zone"), "Check pattern alignment.")
@@ -137,18 +149,17 @@ def compile_architecture(doc,draft):
         pattern=[unit[(b-(1 if alignment=="continuous" else z["Start"]))%len(unit)]
                  for z in layout for b in range(z["Start"],z["End"]+1)]
     overrides=[]
-    for bulb,index in enumerate(pattern,1):
-        replacement,level=edits.get(bulb,(None,100))
-        zone=bisect_right(starts,bulb)-1
-        rgb=dim(colors[index] if replacement is None else replacement,
-                levels[index]*zone_levels[zone]*level)
+    for bulb,rgb in enumerate(renderer.render(pattern),1):
         color=f"#{rgb:06X}"
         if overrides and overrides[-1][2]==color:
             overrides[-1][1]=bulb
         else:
             overrides.append([bulb,bulb,color])
     raw,preview=compile_design(doc,dict(whole=True,mode=0,speed=127,
-        brightness=(master*255+50)//100,areas=[dict(steps=[dict(color="#000000",count=1)])],
+        brightness=renderer.power,areas=[dict(steps=[dict(color="#000000",count=1)])],
         overrides=overrides))
+    if alignment=="optimized":
+        require(preview["compatible"] and len(set(preview["frame"]))>=2,"This selection no longer fits. Search again.")
+        preview["alignment"]=renderer.measure(preview["frame"])
     preview["expanded"]=changes
     return raw,preview
