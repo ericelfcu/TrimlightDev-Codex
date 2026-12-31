@@ -17,7 +17,7 @@ function architecturalSettings(parent){
   }
   const anchorBox=el(root,"details");
   el(anchorBox,"summary","Roof anchors · "+saved.length+" saved");
-  note(anchorBox,"Choose a mapped photograph and tap a bulb, or enter its number. The gap option uses the next physical bulb. Check the highlighted location before saving.");
+  note(anchorBox,"Choose a mapped photograph and tap a bulb, or enter its number. Photo positions are estimates. For a gap, select the lower bulb number. Check the highlighted location before saving.");
   const picker=select(anchorBox,"Anchor photograph",[["","Numbers only"],...state.photos.map((p,i)=>[i,p.name])],"");
   const cv=document.createElement("canvas");
   cv.setAttribute("aria-label","Select an anchor on the roof");
@@ -25,15 +25,27 @@ function architecturalSettings(parent){
   const anchorName=field(editor,"Anchor name","Peak "+(saved.length+1));
   const id=number(editor,"Anchor bulb",1,size,1);
   const gap=field(editor,"Between this bulb and next",false,"checkbox");
+  const priority=select(editor,"Peak priority",[["high","High"],["normal","Normal"],["low","Low"]],"normal");
   const feedback=note(anchorBox,"");
   let backdrop,pts=new Map(),loading=0,edit=null;
   const anchors=structuredClone(saved);
+  const detail=el(anchorBox,"div","","row");
+  detail.setAttribute("aria-label","Nearby mapped bulbs");
+  const pending=note(anchorBox,"");
+  pending.setAttribute("role","status");
   const at=()=>2*id.valueAsNumber+Number(gap.checked);
   function mark(){
     const k=at(),n=Math.floor(k/2);
     const zone=layout.find(z=>n>=z.Start&&n<=z.End);
     feedback.textContent=!zone||k>size*2?"Check bulb position.":position(k)+" · "+zone.Name;
+    detail.replaceChildren();
     if(!backdrop)return;
+    for(let i=n-2;i<=n+3;i++){
+      if(!pts.has(i))continue;
+      const active=i===n||gap.checked&&i===n+1;
+      btn(detail,String(i),()=>{id.value=i;mark();},active?"accent":"");
+      if(i===n&&gap.checked&&pts.has(n+1))el(detail,"strong","◆");
+    }
     draw(cv,Array(size).fill(0xaaaaaa),zones(),0,backdrop);
     const ctx=cv.getContext("2d");
     function ring(key,color){
@@ -42,12 +54,29 @@ function architecturalSettings(parent){
       ctx.beginPath();ctx.arc((a[0]+b[0])*cv.width/2,(a[1]+b[1])*cv.height/2,9,0,Math.PI*2);
       ctx.strokeStyle=color;ctx.lineWidth=3;ctx.stroke();return true;
     }
+    // Highlight the local neighborhood without covering the entire roof in labels.
+    ctx.font="bold 19px sans-serif";
+    ctx.textAlign="center";
+    for(let bulb=n-2;bulb<=n+3;bulb++){
+      const pt=pts.get(bulb);
+      if(!pt)continue;
+      const x=pt[0]*cv.width,y=pt[1]*cv.height;
+      const tx=Math.max(24,Math.min(cv.width-24,x+(bulb===n?-18:bulb===n+1?18:0)));
+      const ty=Math.max(21,Math.min(cv.height-5,y+(bulb%2?32:-23)));
+      ctx.fillStyle="#061124";ctx.fillRect(tx-24,ty-19,48,24);
+      ctx.fillStyle=bulb===n||gap.checked&&bulb===n+1?"#00ffbc":"white";
+      ctx.fillText(String(bulb),tx,ty);
+    }
     anchors.forEach(a=>ring(a.at,"#ffd464"));
+    if(gap.checked&&pts.has(n)&&pts.has(n+1)){
+      ring(n*2,"white");ring(n*2+2,"white");
+    }
     if(!ring(k,"#00ffbc"))feedback.textContent+=" · Not mapped in this photograph";
   }
   picker.onchange=async()=>{
     const requestId=++loading;
     cv.remove();pts.clear();backdrop=null;
+    mark();
     if(!picker.value)return;
     try{
       const img=await readImage(+picker.value);
@@ -67,21 +96,26 @@ function architecturalSettings(parent){
     mark();
   };
   id.oninput=gap.onchange=mark;
+  for(const delta of [-1,1])btn(editor,delta<0?"Previous bulb":"Next bulb",()=>{
+    id.value=Math.max(1,Math.min(size-Number(gap.checked),+id.value+delta));mark();
+  });
   const add=btn(anchorBox,"Add anchor",()=>{
     const name=anchorName.value.trim();
     if(!name||!id.reportValidity()||at()>size*2)throw Error("Enter a name and valid bulb or gap.");
     if(anchors.some(a=>a!==edit&&a.at===at()))throw Error("This location already has an anchor.");
-    if(edit)Object.assign(edit,{name,at:at()});else anchors.push({name,at:at()});
+    if(edit)Object.assign(edit,{name,at:at(),priority:priority.value});else anchors.push({name,at:at(),priority:priority.value});
     reset();
   });
   const list=el(anchorBox,"div");
   function reset(){
+    pending.textContent=JSON.stringify(anchors)===JSON.stringify(saved)?"Household anchors saved · "+saved.length:"Unsaved anchor changes · Save household anchors before designing.";
+    priority.value="normal";
     edit=null;add.textContent="Add anchor";anchorName.value="Peak "+(anchors.length+1);
     list.replaceChildren();mark();
     for(const a of anchors){
       const r=row(list);
-      btn(r,a.name+" · "+position(a.at),()=>{
-        edit=a;anchorName.value=a.name;id.value=Math.floor(a.at/2);gap.checked=!!(a.at%2);
+      btn(r,a.name+" · "+position(a.at)+" · "+(a.priority||"normal"),()=>{
+        edit=a;priority.value=a.priority||"normal";anchorName.value=a.name;id.value=Math.floor(a.at/2);gap.checked=!!(a.at%2);
         add.textContent="Update anchor";mark();
       });
       btn(r,"Remove",()=>{anchors.splice(anchors.indexOf(a),1);reset();});
@@ -107,14 +141,14 @@ function architecturalSettings(parent){
     const form=el(body,"div");
     const name=field(form,"Architectural preset name",title);
     const category=field(form,"Category",original?doc().presets[original].Category||"":title==="Christmas Classic"?"Christmas":"Architectural");
-    const mode=select(form,"Pattern layout",[["continuous","Continuous"],["zone","Restart at each zone"],["peak","Peak aligned"]],spec.alignment);
+    const mode=select(form,"Pattern layout",[["continuous","Continuous"],["zone","Restart at each zone"],["peak","Peak aligned"],["optimized","Optimized peak alignment"]],spec.alignment);
     const master=number(form,"Master brightness %",spec.master,100);
     const reference=note(form,"");
     let frozen=spec.anchors;
     function describe(){reference.textContent="Pattern anchors · "+(frozen.map(a=>a.name+" ("+a.at/2+")").join(", ")||"None saved");}
     describe();
     btn(form,"Use current household anchors",()=>{frozen=saved;describe();invalidate();});
-    note(form,"Peak alignment centers the first color. An extra center bulb is added when needed for symmetry. Intermediate colors mirror on both sides. The final color fills the adjustable spacing.");
+    note(form,"Exact Peak aligned centers the first color. An extra center bulb is added when needed for symmetry. Intermediate colors mirror on both sides. The final color fills the adjustable spacing.");
     const palette=el(form,"div");
     function step(c){
       const r=row(palette);
@@ -139,30 +173,87 @@ function architecturalSettings(parent){
     spec.bulbs.forEach(override);
     btn(form,"Add bulb override",()=>{override({id:1,level:100});invalidate();});
     note(form,"Local brightness percentages multiply. A replacement color retains the pattern’s brightness levels.");
-    let ticket=0,verified;
+    let ticket=0,verified,choice=spec.choice;
+    const tools=el(body,"div");
+    const candidates=el(body,"div");
+    const describeChoice=c=>c==="exact"?"Exact peak spacing":("Phase "+c.phase+" · final color runs "+c.gaps.join(", ")+(c.extra?" · widen first "+c.extra+" accent(s) by one":""));
+    function alignment(parent,rows){
+      for(const a of rows){
+        const name=frozen.find(x=>x.at===a.at).name;
+        note(parent,name+" · "+position(a.at)+" · "+a.priority+" · "+a.left+" left / "+a.right+
+          " right · target "+a.target+" each · "+(!a.error?"Aligned":a.center?"Off center":"Center missed"));
+      }
+    }
+    note(tools,"Optimized mode keeps the palette order for repeating motifs. Searches static rotations, exact placement and repeating motifs with up to 15 accents. Last color varies by up to 4 bulbs in motifs. Ranked by weighted peak error, spacing deviation, then segments. Limited search, no guarantee of optimality.");
+    btn(tools,"Find compatible patterns",async()=>{
+      invalidate();
+      const draft=read(),t=ticket;
+      status.textContent="Comparing patterns…";
+      let result;
+      try{result=await request({op:"preview",draft,optimize:true});}
+      catch(e){if(t===ticket)status.textContent=e.message;return;}
+      if(t!==ticket||!tools.isConnected)return;
+      status.textContent=(result.options.length?"Select an option, then preview before saving.":"No compatible pattern found. Try fewer overrides or longer runs.")+
+        " Tested "+result.tested+" candidates · limit "+result.limit+".";
+      result.options.forEach((option,i)=>{
+        const card=panel(candidates,"Option "+(i+1)+" · "+option.segments+" of 30 segments");
+        note(card,describeChoice(option.choice));
+        note(card,"Weighted error "+option.loss+" · average spacing change "+option.deviation+" bulbs");
+        alignment(card,option.alignment);
+        stripView(card,option.frame);
+        btn(card,"Select option "+(i+1),()=>{
+          invalidate(true);choice=option.choice;
+          status.textContent="Selected option "+(i+1)+" · "+describeChoice(choice)+". Preview before saving.";
+        });
+      });
+    });
+    tools.hidden=mode.value!=="optimized";
+    function stripView(parent,frame){
+      const strip=el(parent,"canvas");strip.setAttribute("aria-label","Complete architectural pattern");
+      draw(strip,frame,zones(),0,null);
+      if(mode.value==="optimized"||mode.value==="peak"){
+        const ctx=strip.getContext("2d");
+        ctx.strokeStyle="#00ffbc";ctx.lineWidth=2;
+        for(const {at} of frozen){
+          for(const bulb of new Set([Math.floor(at/2),Math.ceil(at/2)])){
+            const i=bulb-1;
+            ctx.strokeRect(i%32*25+2,Math.floor(i/32)*25+4,22,22);
+          }
+        }
+      }
+    }
     const status=note(body,"Preview to check the pattern before saving.");
     status.setAttribute("role","status");
     const output=el(body,"div"),actions=row(body);
-    function invalidate(){
+    function invalidate(keep=false){
+      tools.hidden=mode.value!=="optimized";
+      if(keep!==true){choice=null;candidates.replaceChildren();}
       ticket++;verified=null;output.replaceChildren();status.textContent="Preview your changes.";
       for(const button of saves)button.disabled=true;
     }
-    form.oninput=form.onchange=invalidate;
+    form.oninput=form.onchange=e=>{
+      // Titles and categories do not change the calculation.
+      if(e.target!==name&&e.target!==category)invalidate();
+    };
     function read(){
       for(const i of form.querySelectorAll("input"))if(!i.reportValidity())throw Error("Check your settings.");
       const rows=p=>Array.from(p.children,c=>c.read());
       return {whole:true,architecture:{version:1,master:+master.value,alignment:mode.value,
-        anchors:frozen,zones:inputs.map(i=>+i.value),palette:rows(palette),bulbs:rows(bulbs)}};
+        ...(mode.value==="optimized"&&choice?{choice}:{}),anchors:frozen,zones:inputs.map(i=>+i.value),palette:rows(palette),bulbs:rows(bulbs)}};
     }
     btn(actions,"Preview complete pattern",async()=>{
-      invalidate();
+      invalidate(true);
+      if(mode.value==="optimized"&&!choice)throw Error("Find compatible patterns and select an option first.");
       const t=ticket,draft=read(),data=await request({op:"preview",draft});
       if(t!==ticket||!actions.isConnected)return;
       status.textContent=data.frame.length+" bulbs · "+data.segments+" of 30 segments · "+
         (data.compatible?"Static · fits Edge":"Preview only · "+data.reason)+
         (data.expanded.length?" · Extra center bulb at "+data.expanded.join(", "):"");
-      const strip=el(output,"canvas");strip.setAttribute("aria-label","Complete architectural pattern");
-      draw(strip,data.frame,zones(),0,null);
+      if(data.alignment){
+        note(output,describeChoice(choice));
+        alignment(output,data.alignment);
+      }
+      stripView(output,data.frame);
       const details=el(output,"details");el(details,"summary","Inspect calculated colors");
       const inspect=number(details,"Inspect bulb",1,size,1),value=note(details,"");
       inspect.oninput=()=>{const i=+inspect.value-1;value.textContent=data.frame[i]===undefined?"":hex(data.baseFrame[i])+" · with master "+hex(data.frame[i]);};
@@ -171,6 +262,7 @@ function architecturalSettings(parent){
       verified=JSON.stringify(draft);
       for(const button of saves)button.disabled=false;
     },"accent");
+    if(choice)status.textContent="Saved selection · "+describeChoice(choice)+". Preview to inspect.";
     function save(edit){
       const draft=read(),value=name.value.trim();
       if(!verified||verified!==JSON.stringify(draft))throw Error("Preview your changes first.");

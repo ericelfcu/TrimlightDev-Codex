@@ -312,6 +312,9 @@ def design(engine,s,b,user):
     if advanced and not s["users"][user]["admin"]:
         abort(403)
     if op=="preview" and "draft" in b:
+        if advanced and b.get("optimize") is True:
+            from .optimization import search
+            return search(doc,b["draft"])
         return draft_preview(doc,b["draft"])
     if op not in ("create","edit","delete","share","preview"):
         abort(400)
@@ -340,7 +343,11 @@ def design(engine,s,b,user):
         raw = doc["presets"][name]
         if "mode" in b:
             return raw_preview(doc,dict(raw,Mode=b["mode"],Speed=b["speed"],Brightness=b["brightness"]))
-        return preview_data(s,name)
+        result=preview_data(s,name)
+        if not s["users"][user]["admin"]:
+            result.pop("alignment",None)
+            result.pop("expanded",None)
+        return result
     scheduled=op=="edit" and any(rule["identity"]==identity for rule in s["plan"]["rules"])
     if scheduled and advanced:
         abort(409,"Save a new architectural preset and reassign the schedule separately.")

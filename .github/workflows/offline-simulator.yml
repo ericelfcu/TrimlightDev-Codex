@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main, feature/trimlight-control-center-v1]
   push:
-    branches: [main, feature/trimlight-control-center-v1, feature/v2-architectural-lighting]
+    branches: [main, feature/trimlight-control-center-v1, feature/v2-architectural-lighting, feature/v2-optimized-peak-alignment]
 permissions:
   contents: read
 jobs:
